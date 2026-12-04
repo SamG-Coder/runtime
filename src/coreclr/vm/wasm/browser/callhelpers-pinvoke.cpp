@@ -796,6 +796,7 @@ extern "C" {
     void RuntimeHelper_StubHelpers_ThrowInteropParamException (int32_t, int32_t, void *) __asm__("StubHelpers_ThrowInteropParamException");
     void RuntimeHelper_StubHelpers_ValidateByref (void *, void *, void *) __asm__("StubHelpers_ValidateByref");
     void RuntimeHelper_StubHelpers_ValidateObject (void *, void *, void *) __asm__("StubHelpers_ValidateObject");
+    void * RuntimeHelper_SystemJS_CreateDelegateEntrypoint (void *, void *) __asm__("SystemJS_CreateDelegateEntrypoint");
     void RuntimeHelper_SystemJS_MarkAsyncMain () __asm__("SystemJS_MarkAsyncMain");
     void RuntimeHelper_SystemJS_RejectMainPromise (void *, int32_t, void *, int32_t) __asm__("SystemJS_RejectMainPromise");
     void RuntimeHelper_SystemJS_ResolveMainPromise (int32_t) __asm__("SystemJS_ResolveMainPromise");
@@ -1302,6 +1303,7 @@ static const Entry s_RuntimeHelpers[] = {
     { "StubHelpers_ThrowInteropParamException", (void*)&RuntimeHelper_StubHelpers_ThrowInteropParamException },
     { "StubHelpers_ValidateByref", (void*)&RuntimeHelper_StubHelpers_ValidateByref },
     { "StubHelpers_ValidateObject", (void*)&RuntimeHelper_StubHelpers_ValidateObject },
+    { "SystemJS_CreateDelegateEntrypoint", (void*)&RuntimeHelper_SystemJS_CreateDelegateEntrypoint },
     { "SystemJS_MarkAsyncMain", (void*)&RuntimeHelper_SystemJS_MarkAsyncMain },
     { "SystemJS_RejectMainPromise", (void*)&RuntimeHelper_SystemJS_RejectMainPromise },
     { "SystemJS_ResolveMainPromise", (void*)&RuntimeHelper_SystemJS_ResolveMainPromise },

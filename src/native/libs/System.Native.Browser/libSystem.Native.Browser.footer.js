@@ -22,6 +22,7 @@ function libDotnetFactory() {
         "$BROWSER_UTILS",
         "SystemJS_ExecuteTimerCallback",
         "SystemJS_ExecuteBackgroundJobCallback",
+        "SystemJS_ExecuteDelegateEntrypoint",
         "SystemJS_ExecuteFinalizationCallback",
         "SystemJS_ExecuteDiagnosticServerCallback",
         "SystemJS_ScheduleDiagnosticServer",

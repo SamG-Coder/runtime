@@ -28,6 +28,7 @@ export type EmsAmbientSymbolsType = EmscriptenModuleInternal & {
     _GetDotNetRuntimeContractDescriptor: () => void;
     _SystemJS_ExecuteTimerCallback: () => void;
     _SystemJS_ExecuteBackgroundJobCallback: () => void;
+    _SystemJS_ExecuteDelegateEntrypoint: (delegateHandle: number, args: number, count: number, result: number) => void;
     _SystemJS_ExecuteFinalizationCallback: () => void;
     _SystemJS_ExecuteDiagnosticServerCallback: () => void;
     _SystemJS_ScheduleDiagnosticServer: (delayMs: number) => void;

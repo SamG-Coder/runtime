@@ -732,6 +732,7 @@ static const Entry s_RuntimeHelpers[] =
     DllImportEntry(StubHelpers_ValidateByref)
     DllImportEntry(StubHelpers_ValidateObject)
 #ifdef TARGET_BROWSER
+    DllImportEntry(SystemJS_CreateDelegateEntrypoint)
     DllImportEntry(SystemJS_MarkAsyncMain)
     DllImportEntry(SystemJS_RejectMainPromise)
     DllImportEntry(SystemJS_ResolveMainPromise)

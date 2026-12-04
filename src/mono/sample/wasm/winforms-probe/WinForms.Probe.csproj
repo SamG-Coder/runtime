@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- WinWAM probe: the unchanged .NET 12 WinForms assemblies on the CoreCLR browser runtime built
+       from this fork. Reports how far WinForms gets and whether a delegate can become a native
+       function pointer (Mono's browser runtime could not do that for WinForms' window procedures). -->
+  <Import Project="..\DefaultBrowserSample.targets" />
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <PublishTrimmed>false</PublishTrimmed>
+    <NoWarn>$(NoWarn);CA1416;MSB3277</NoWarn>
+    <WinDesktop>$(RepoRoot).dotnet\shared\Microsoft.WindowsDesktop.App\12.0.0-alpha.1.26557.102\</WinDesktop>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" HintPath="$(WinDesktop)System.Windows.Forms.dll" />
+    <Reference Include="System.Windows.Forms.Primitives" HintPath="$(WinDesktop)System.Windows.Forms.Primitives.dll" />
+    <Reference Include="System.Drawing.Common" HintPath="$(WinDesktop)System.Drawing.Common.dll" />
+    <Reference Include="System.Private.Windows.Core" HintPath="$(WinDesktop)System.Private.Windows.Core.dll" />
+    <Reference Include="System.Private.Windows.GdiPlus" HintPath="$(WinDesktop)System.Private.Windows.GdiPlus.dll" />
+    <Reference Include="Microsoft.Win32.SystemEvents" HintPath="$(WinDesktop)Microsoft.Win32.SystemEvents.dll" />
+    <Reference Include="Accessibility" HintPath="$(WinDesktop)Accessibility.dll" />
+  </ItemGroup>
+  <PropertyGroup>
+    <WasmBuildNative>true</WasmBuildNative>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativeFileReference Include="native\callback.c" />
+  </ItemGroup>
+</Project>

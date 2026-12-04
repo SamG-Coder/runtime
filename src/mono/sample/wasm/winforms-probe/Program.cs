@@ -1,0 +1,68 @@
+// WinWAM probe on the CoreCLR browser runtime (.NET 12, this fork).
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+static class Program
+{
+    delegate nint WndProcDelegate(nint hwnd, uint msg, nint wparam, nint lparam);
+    delegate double MixedDelegate(long a, float b, double c, int d);
+
+    [DllImport("callback")] static extern nint CallWndProc(nint proc, nint hwnd, uint msg, nint wparam, nint lparam);
+    [DllImport("callback")] static extern double CallMixed(nint proc);
+    static WndProcDelegate keep;
+    static int instanceCalls;
+    sealed class Holder { public nint Proc(nint h, uint m, nint w, nint l) { instanceCalls++; return h + (nint)m + w + l; } }
+
+    static void Step(string name, Func<object> body)
+    {
+        try { Console.WriteLine($"OK    {name}: {body()}"); }
+        catch (Exception e)
+        {
+            var inner = e;
+            while (inner.InnerException != null) inner = inner.InnerException;
+            Console.WriteLine($"FAIL  {name}: {inner.GetType().Name}: {inner.Message}");
+        }
+    }
+
+    static int Main()
+    {
+        Console.WriteLine($"Runtime: {RuntimeInformation.FrameworkDescription}");
+        // Mono's blocker: an ordinary delegate over an instance method as a native function pointer
+        // (how WinForms' NativeWindow makes its WNDPROC), then called back through that pointer.
+        Step("GetFunctionPointerForDelegate(instance delegate)", () =>
+        {
+            keep = new Holder().Proc;
+            nint fp = Marshal.GetFunctionPointerForDelegate(keep);
+            return $"0x{fp:x}";
+        });
+        Step("call back through it (GetDelegateForFunctionPointer)", () =>
+        {
+            nint fp = Marshal.GetFunctionPointerForDelegate(keep);
+            var back = Marshal.GetDelegateForFunctionPointer<WndProcDelegate>(fp);
+            return $"{back(1, 2, 3, 4)} (expected 10), instance calls={instanceCalls}";
+        });
+        Step("native C calls the delegate (WNDPROC shape)", () =>
+        {
+            nint fp = Marshal.GetFunctionPointerForDelegate(keep);
+            return $"{CallWndProc(fp, 100, 0x000F, 20, 30)} (expected 165), instance calls={instanceCalls}";
+        });
+        Step("same delegate, same pointer", () => Marshal.GetFunctionPointerForDelegate(keep) == Marshal.GetFunctionPointerForDelegate(keep));
+        Step("native C calls a delegate with i64/f32/f64/i32", () =>
+        {
+            MixedDelegate mixed = (a, b, c, d) => a / 1000000 + b + c + d;
+            GC.KeepAlive(mixed);
+            nint fp = Marshal.GetFunctionPointerForDelegate(mixed);
+            double r = CallMixed(fp);
+            GC.KeepAlive(mixed);
+            return $"{r} (expected {5000000000L / 1000000 + 1.5f + 2.25 + -7})";
+        });
+        Step("non-blittable delegate is refused clearly", () => Marshal.GetFunctionPointerForDelegate(new Func<string, int>(s => s.Length)));
+        Step("load System.Windows.Forms", () => typeof(Form).Assembly.FullName);
+        Step("Color/Rectangle (managed)", () => Rectangle.Inflate(new Rectangle(0, 0, 10, 10), 2, 2));
+        Step("Application.EnableVisualStyles", () => { Application.EnableVisualStyles(); return "done"; });
+        Step("new Form()", () => new Form { Text = "probe" }.Text);
+        return 0;
+    }
+}

@@ -14,6 +14,9 @@ extern "C" void SystemJS_RejectMainPromise(const char16_t *message, int messageL
 extern "C" void SystemJS_ScheduleTimer(int shortestDueTimeMs);
 extern "C" void SystemJS_ScheduleBackgroundJob();
 extern "C" void SystemJS_DiagnosticServerQueueJob(size_t (*cb)(void *data), void *data);
+// WinWAM: instantiates a wasm entry point for a delegate (see BrowserDelegateEntrypoints.CoreCLR.cs);
+// returns its function table index, or 0.
+extern "C" intptr_t SystemJS_CreateDelegateEntrypoint(intptr_t delegateHandle, const char* signature);
 
 #endif
 

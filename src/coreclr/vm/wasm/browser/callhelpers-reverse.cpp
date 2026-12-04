@@ -623,6 +623,45 @@ static void Call_System_Private_CoreLib_System_Globalization_CalendarData_EnumCa
     }
 }
 
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid = nullptr;
+static void* R2RCode_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid = (void*)(intptr_t)-1;
+static void Call_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid(void * arg0, void * arg1, int32_t arg2, void * arg3)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.BrowserDelegateEntrypoints, System.Private.CoreLib", "ExecuteDelegateEntrypoint", &MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid);
+    }
+    // Prefer the R2R native entrypoint when this callback was compiled (partial R2R).
+    // Resolve once and cache; if the method gains native code later, the interpreter
+    // fallback below reports it and refreshes the cache.
+    void* r2r = __atomic_load_n(&R2RCode_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, __ATOMIC_ACQUIRE);
+    if (r2r == (void*)(intptr_t)-1)
+    {
+        r2r = GetR2RNativeCodeForUnmanagedCallersOnly(MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid);
+        __atomic_store_n(&R2RCode_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, r2r, __ATOMIC_RELEASE);
+    }
+    if (r2r != nullptr)
+    {
+        ((void(*)(void *, void *, int32_t, void *))r2r)(arg0, arg1, arg2, arg3);
+        return;
+    }
+
+    int64_t args[4] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2, (int64_t)arg3 };
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, (int8_t*)args, sizeof(args), nullptr, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid);
+    if (nativeCode != nullptr)
+    {
+        __atomic_store_n(&R2RCode_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, nativeCode, __ATOMIC_RELEASE);
+        ((void(*)(void *, void *, int32_t, void *))nativeCode)(arg0, arg1, arg2, arg3);
+        return;
+    }
+}
+
+extern "C" void SystemJS_ExecuteDelegateEntrypoint(void * arg0, void * arg1, int32_t arg2, void * arg3)
+{
+    Call_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid(arg0, arg1, arg2, arg3);
+}
+
 static MethodDesc* MD_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32 = nullptr;
 static int32_t Call_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2)
 {
@@ -1658,6 +1697,7 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 271519467, "CreateTargetInvocationException#3:System.Private.CoreLib:System:Exception", { &MD_System_Private_CoreLib_System_Exception_CreateTargetInvocationException_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Exception_CreateTargetInvocationException_I32_I32_I32_RetVoid } },
     { 3064803797, "CreateTypeInitializationException#4:System.Private.CoreLib:System:Exception", { &MD_System_Private_CoreLib_System_Exception_CreateTypeInitializationException_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Exception_CreateTypeInitializationException_I32_I32_I32_I32_RetVoid } },
     { 1196551088, "EnumCalendarInfoCallback#2:System.Private.CoreLib:System.Globalization:CalendarData", { &MD_System_Private_CoreLib_System_Globalization_CalendarData_EnumCalendarInfoCallback_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Globalization_CalendarData_EnumCalendarInfoCallback_I32_I32_RetVoid } },
+    { 2076080912, "ExecuteDelegateEntrypoint#4:System.Private.CoreLib:System.Runtime.InteropServices:BrowserDelegateEntrypoints", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid } },
     { 2401666169, "ExecuteInDefaultAppDomain#3:System.Private.CoreLib:System:Environment", { &MD_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32 } },
     { 2605868264, "GetCodeInfo#6:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid } },
     { 3084636701, "GetCustomMarshalerInstance#5:System.Private.CoreLib:System.StubHelpers:MngdRefCustomMarshaler", { &MD_System_Private_CoreLib_System_StubHelpers_MngdRefCustomMarshaler_GetCustomMarshalerInstance_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StubHelpers_MngdRefCustomMarshaler_GetCustomMarshalerInstance_I32_I32_I32_I32_I32_RetVoid } },
