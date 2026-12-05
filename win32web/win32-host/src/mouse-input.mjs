@@ -1,3 +1,5 @@
+import { layeredPassesMouse } from "./window-layered.mjs";
+import { isCloaked } from "./dwm-host.mjs";
 import { attachCursor, cursorState, defaultSetCursor, systemCursorHandle } from "./window-cursor.mjs";
 import { closeEnabled } from "./system-menu.mjs";
 import { createWindowFrame } from "./window-frame.mjs";
@@ -158,7 +160,9 @@ function createMouseState(windows) {
     function hitTest(x, y) {
         // Win32Web: the topmost visible top-level window under the point, from the tracked z-order.
         const order = windows.zOrder();
-        const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y))
+        // Win32Web: a layered window passes the mouse through where it is transparent (window-layered.mjs).
+        const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y) &&
+            !layeredPassesMouse(windows, hwnd, geometry(hwnd).outer, x, y) && !isCloaked(windows, hwnd))
             .sort((a, b) => order.indexOf(a) - order.indexOf(b));
         if (tops.length === 0) return null;
         let target = tops[0];
@@ -607,6 +611,8 @@ function createMouseState(windows) {
                     const answer = send(parent, mouseActivate, wParam, lParam);
                     if (answer !== 0) return answer;
                 }
+                // Win32Web (documented): a WS_EX_NOACTIVATE top-level window is not activated by a click.
+                if ((windows.getWindowLong(wParam >>> 0, -20, () => {}) & 0x08000000) !== 0) return 3; // MA_NOACTIVATE
                 if (low(lParam) !== caption) return 1; // MA_ACTIVATE
                 if (high(lParam) === 0x0201) return 3; // MA_NOACTIVATE: a caption press activates through WM_NCLBUTTONDOWN
                 throw Error("StandardWasm: DefWindowProcW(WM_MOUSEACTIVATE) on the caption for this button is not implemented by this host");

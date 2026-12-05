@@ -671,6 +671,15 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             objects.delete(handle >>> 0);
             return Ok;
         }),
+        // Win32Web: GdipFlush(graphics, intention). This host draws each call into the target as it is made, so
+        // there is nothing pending: Ok for a Graphics (ObjectBusy while its DC is out, as other calls), else
+        // InvalidParameter. Both FlushIntentionFlush (0) and FlushIntentionSync (1) are accepted.
+        GdipFlush: entry("GdipFlush", (state, handle, intention) => {
+            const graphics = objectOf(handle, "graphics");
+            if (!graphics || (intention !== 0 && intention !== 1)) return InvalidParameter;
+            if (graphics.dcOut) return ObjectBusy;
+            return Ok;
+        }),
         GdipGetDC: entry("GdipGetDC", (state, handle, out) => {
             const graphics = objectOf(handle, "graphics");
             if (!graphics || (out >>> 0) === 0) return InvalidParameter;
@@ -877,6 +886,13 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         }),
 
         // ---------------------------------------------------- brushes
+        // Win32Web: GdipCloneBrush, a new handle with a copy of the brush's state.
+        GdipCloneBrush: entry("GdipCloneBrush", (state, handle, out) => {
+            const brush = objectOf(handle, ...brushKinds);
+            if (!brush || (out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipCloneBrush", out, mint(structuredClone(brush)));
+            return Ok;
+        }),
         GdipCreateSolidFill: entry("GdipCreateSolidFill", (state, argb, out) =>
             createInto("GdipCreateSolidFill", out, { kind: "solid", color: argb >>> 0 })(state)),
         GdipSetSolidFillColor: entry("GdipSetSolidFillColor", (state, handle, argb) => {

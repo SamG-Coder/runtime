@@ -155,6 +155,22 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         }
         return 1;
     };
+    // DisableProcessWindowsGhosting: Windows stops replacing a hung window with a ghost window. This host
+    // never ghosts a window (a busy app blocks its own page), so there is nothing to disable.
+    registry["user32!DisableProcessWindowsGhosting"] = () => undefined;
+    // GetMonitorInfoA: the same for MONITORINFO (40 bytes); MONITORINFOEXA (72) has an ANSI device name.
+    registry["user32!GetMonitorInfoA"] = (state, monitor, pointer) => {
+        const at = pointer >>> 0, view = new DataView(memory.buffer);
+        if ((monitor >>> 0) !== primaryMonitor || at === 0) { state.system = 87; return 0; }
+        const size = view.getUint32(at, true);
+        if (size !== 40 && size !== 72) { state.system = 87; return 0; }
+        [...screenRect(), ...workArea(), 1].forEach((value, i) => view.setInt32(at + 4 + 4 * i, value, true)); // MONITORINFOF_PRIMARY
+        if (size === 72) {
+            const device = "\\\\.\\DISPLAY1"; // the device name \\.\DISPLAY1
+            for (let i = 0; i < 32; i++) view.setUint8(at + 40 + i, i < device.length ? device.charCodeAt(i) : 0);
+        }
+        return 1;
+    };
 
     // CreateDCW for the display ("DISPLAY") or its monitor (\\.\DISPLAY1, from GetMonitorInfoW): a DC
     // with the screen's device capabilities (GetDeviceCaps), deleted with DeleteDC. WinForms' Screen

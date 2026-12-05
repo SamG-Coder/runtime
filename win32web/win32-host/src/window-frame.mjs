@@ -45,10 +45,14 @@ addSystemMetrics(frameMetrics);
 const captionStyle = 0x00c00000, systemMenuStyle = 0x00080000, thickFrameStyle = 0x00040000;
 const minimizeBox = 0x00020000, maximizeBox = 0x00010000, childStyle = 0x40000000;
 const toolWindow = 0x00000080, modalFrame = 0x00000001, windowEdge = 0x00000100;
-const supportedExtended = toolWindow | modalFrame | windowEdge | 0x00010000 | 0x00040000; // + CONTROLPARENT, APPWINDOW
+// + CONTROLPARENT, APPWINDOW; Win32Web: + LAYERED, which changes how the window is composed, not its frame.
+// + TRANSPARENT and NOACTIVATE, which change hit testing and activation, not the frame.
+const supportedExtended = toolWindow | modalFrame | windowEdge | 0x00010000 | 0x00040000 | 0x00080000 | 0x00000020 | 0x08000000;
 const HT = { nowhere: 0, client: 1, caption: 2, systemMenu: 3, minimize: 8, maximize: 9, left: 10, right: 11, top: 12,
     topLeft: 13, topRight: 14, bottom: 15, bottomLeft: 16, bottomRight: 17, border: 18, close: 20 };
 const getIcon = 0x007f, close = 0x0010, sysCommand = 0x0112, ncCalcSize = 0x0083, scClose = 0xf060;
+
+const fixedToolFrame = what => Error("Win32Web: " + what + " the frame of a fixed tool window (not recorded) is not implemented by this host");
 
 // The recorded families, or null for a window this module does not frame.
 function frameFamily(style, extendedStyle) {
@@ -56,7 +60,10 @@ function frameFamily(style, extendedStyle) {
     if ((extendedStyle & ~supportedExtended) !== 0)
         throw Error(`StandardWasm: the non-client frame for extended style 0x${(extendedStyle >>> 0).toString(16)} is not implemented by this host`);
     const thick = (style & thickFrameStyle) !== 0, tool = (extendedStyle & toolWindow) !== 0;
-    if (tool && !thick) throw Error("StandardWasm: the non-client frame of a fixed tool window is not implemented by this host");
+    // Win32Web: a fixed (not sizable) tool window, as a style-0 tool window is (Windows adds WS_CAPTION to an
+    // overlapped window). Its client area follows getNonClientInsets; its frame's pixels and hit zones are not
+    // recorded, so painting or hit testing one (once it is shown) is a named error (fixedToolFrame).
+    if (tool && !thick) return "fixedTool";
     return tool ? "tool" : thick ? "sizable" : "fixed";
 }
 
@@ -147,6 +154,7 @@ export function createWindowFrame(windows) {
     function hitTest(hwnd, x, y) {
         const family = familyOf(hwnd);
         if (!family) return undefined;
+        if (family === "fixedTool") throw fixedToolFrame("WM_NCHITTEST");
         const geometry = windows.getWindowGeometry(hwnd);
         if (!geometry) throw Error("StandardWasm: WM_NCHITTEST on a framed window without geometry");
         const [left, top, right, bottom] = geometry.outer;
@@ -222,6 +230,7 @@ export function createWindowFrame(windows) {
     // Draws the frame of a visible framed top-level window (see the design above).
     function paint(memory, hwnd, active) {
         const family = familyOf(hwnd);
+        if (family === "fixedTool") throw fixedToolFrame("painting");
         const target = family && sharedWindowSurfaces(windows).frameDC(hwnd);
         if (!target) return;
         const gdi = windows.gdi();

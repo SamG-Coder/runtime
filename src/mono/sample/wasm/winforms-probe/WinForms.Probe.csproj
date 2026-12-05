@@ -25,6 +25,9 @@
          runtime without threads it creates its window on the UI thread instead of a pump thread. -->
     <Reference Include="Microsoft.Win32.SystemEvents" HintPath="$(RepoRoot)artifacts/bin/Microsoft.Win32.SystemEvents/Release/net12.0-windows/Microsoft.Win32.SystemEvents.dll" />
     <Reference Include="Accessibility" HintPath="$(WinDesktop)Accessibility.dll" />
+    <!-- Resources a .NET (not .NET Framework) build embeds as preserialized data (bitmaps, icons in a
+         resx) are read through System.Resources.Extensions, part of WindowsDesktop.App. -->
+    <Reference Include="System.Resources.Extensions" HintPath="$(WinDesktop)System.Resources.Extensions.dll" />
   </ItemGroup>
   <PropertyGroup>
     <WasmBuildNative>true</WasmBuildNative>
