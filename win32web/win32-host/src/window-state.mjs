@@ -1121,6 +1121,14 @@ export function createRedrawWindow(memory, windows, setError) {
 }
 
 export function createDefaultWindowProcedure(memory, windows) {
+    // The thread's pending Alt and F10 taps (Wine's menu_sys_key and f10_key): set by the key's press, cleared by any
+    // other key, character or mouse button, acted on by its release.
+    const menuKeys = { alt: false, f10: false };
+    const rootOf = hwnd => {
+        let top = hwnd >>> 0;
+        while (windows.getWindowLong(top, -16, () => {}) & childStyle) top = windows.getWindowAttributes(top).parent >>> 0;
+        return top;
+    };
     return function defWindowProcW(hwnd, message, wparam, lparam) {
         if (message === 0) return 0; // WM_NULL
         if (!windows.hasWindow(hwnd)) {
@@ -1147,13 +1155,31 @@ export function createDefaultWindowProcedure(memory, windows) {
         // Win32Web: WM_KEYDOWN, WM_KEYUP and WM_CHAR do nothing by default (the EDIT recording answers WM_KEYUP 0),
         // except that releasing the Menu key (VK_APPS) asks for a context menu: WM_CONTEXTMENU(hwnd, -1) (documented;
         // Wine's DefWindowProc).
-        if (message === 0x0101 && (wparam & 0xffff) === 0x5d) { windows.dispatchWindowMessage(hwnd, 0x007b, hwnd, -1); return 0; }
-        if (message === 0x0100 || message === 0x0101 || message === 0x0102) return 0;
+        if (message === 0x0101 && (wparam & 0xffff) === 0x5d) { windows.dispatchWindowMessage(hwnd, 0x007b, hwnd, -1); menuKeys.alt = menuKeys.f10 = false; return 0; }
+        // Releasing Alt or F10 pressed on its own asks the top-level window for keyboard menu mode:
+        // WM_SYSCOMMAND(SC_KEYMENU, 0) (documented; Wine's DefWindowProc keeps the same two flags). WinForms' MenuStrip
+        // activates on it (ToolStripManager.ProcessMenuKey).
+        if (message === 0x0101 || message === 0x0105) { // WM_KEYUP, WM_SYSKEYUP
+            const key = wparam & 0xffff;
+            const menuKey = ((key === 0x12 || key === 0xa4 || key === 0xa5) && menuKeys.alt) || (key === 0x79 && menuKeys.f10);
+            menuKeys.alt = menuKeys.f10 = false;
+            if (menuKey) windows.dispatchWindowMessage(rootOf(hwnd), 0x0112, 0xf100, 0);
+            return 0;
+        }
+        if (message === 0x0100) { if ((wparam & 0xffff) === 0x79) menuKeys.f10 = true; return 0; } // WM_KEYDOWN
+        if (message === 0x0102) return 0; // WM_CHAR
+        // A mouse button cancels a pending Alt or F10 tap.
+        if (message === 0x0201 || message === 0x0204 || message === 0x0207) menuKeys.alt = menuKeys.f10 = false;
         // Win32Web (documented; Wine's DefWindowProc, TO RECORD): the system keys. Alt+F4 sends the top-level window
         // WM_SYSCOMMAND(SC_CLOSE). Alt+Space (WM_SYSCHAR ' ') sends WM_SYSCOMMAND(SC_KEYMENU, ' '), which opens the
         // system menu. Releasing Alt or F10 alone, and Alt with another letter, would activate a menu bar's mnemonic
         // (SC_KEYMENU); the host's windows have no menu bar (SetMenu with a menu is a named error), so nothing happens.
         if (message === 0x0104) { // WM_SYSKEYDOWN
+            const key = wparam & 0xffff;
+            if (lparam & (1 << 29)) { // Alt is down: a first Alt press starts a tap, anything else ends it
+                menuKeys.alt = (key === 0x12 || key === 0xa4 || key === 0xa5) && !menuKeys.alt;
+                menuKeys.f10 = false;
+            } else if (key === 0x79) menuKeys.f10 = true;
             // Shift+F10 asks for a context menu, Shift+Escape opens the system menu (documented; Wine's DefWindowProc).
             const shift = keyboardState(windows)[0x10] & 0x80;
             if ((wparam & 0xffff) === 0x79 && shift) { windows.dispatchWindowMessage(hwnd, 0x007b, hwnd, -1); return 0; }
@@ -1164,8 +1190,8 @@ export function createDefaultWindowProcedure(memory, windows) {
             }
             return 0;
         }
-        if (message === 0x0105) return 0; // WM_SYSKEYUP
         if (message === 0x0106) { // WM_SYSCHAR
+            menuKeys.alt = false;
             if ((wparam & 0xffff) === 0x20) {
                 let top = hwnd >>> 0;
                 while (windows.getWindowLong(top, -16, () => {}) & childStyle) top = windows.getWindowAttributes(top).parent >>> 0;

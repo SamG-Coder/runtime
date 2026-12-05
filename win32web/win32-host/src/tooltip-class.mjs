@@ -528,7 +528,9 @@ export function createToolTipClass(context) {
                 const info = readToolInfo(lparam);
                 const tool = tip.tools[findTool(tip, info.hwnd, info.id)];
                 if (!tool) return 0;
-                if (!(tool.flags & TTF_TRACK)) throw failTip("TTM_TRACKACTIVATE for a tool without TTF_TRACK is not implemented");
+                // Deactivating hides the tip only if this tool is being tracked; WinForms' ToolTip.Hide deactivates every
+                // tool it removes, tracking or not (documented; Wine's comctl32 does not check TTF_TRACK either).
+                if (wparam && !(tool.flags & TTF_TRACK)) throw failTip("TTM_TRACKACTIVATE(TRUE) for a tool without TTF_TRACK is not implemented");
                 if (wparam) {
                     if (!(tool.flags & TTF_ABSOLUTE)) throw failTip("tracking tips without TTF_ABSOLUTE are not implemented");
                     tip.tracking = tool;
