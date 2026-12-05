@@ -165,6 +165,18 @@ export function createWindowShow(windows) {
         }
     }
 
+    // Win32Web (documented; Wine's ShowWindow): hiding a child that holds the focus, or contains the window
+    // that does, gives the focus to the child's parent after the hide. A hidden window that holds the
+    // activation (a top-level window) would have to activate another window, which stays a diagnostic.
+    const childHoldsFocus = hwnd => {
+        if (!isChild(hwnd) || windows.getActiveWindow() === hwnd) return false;
+        for (let current = windows.getFocus(); current !== 0; current = parentOf(current)) if (current === hwnd) return true;
+        return false;
+    };
+    function revertFocusToParent(hwnd) {
+        if (windows.hasWindow(hwnd)) windows.setFocus(parentOf(hwnd), () => {});
+    }
+
     function hideContainsFocusOrActivation(hwnd) {
         const contains = target => {
             for (let current = target; current !== 0; current = parentOf(current)) if (current === hwnd) return true;
@@ -189,12 +201,14 @@ export function createWindowShow(windows) {
         const child = isChild(hwnd);
         if (command === 0) {
             if (!wasVisible) return result;
-            if (hideContainsFocusOrActivation(hwnd))
-                throw diagnostic("user32!ShowWindow(SW_HIDE) on a window that holds the focus or activation");
+            const focused = childHoldsFocus(hwnd);
+            if (!focused && hideContainsFocusOrActivation(hwnd))
+                throw diagnostic("user32!ShowWindow(SW_HIDE) on a window that holds the activation");
             windows.dispatchWindowMessage(hwnd, showWindowMessage, 0, 0);
             if (!windows.hasWindow(hwnd)) return result;
             if (!parentChainVisible(hwnd)) setVisible(hwnd, false);
             else positionChange(state, hwnd, hideFlags, { change: true });
+            if (focused) revertFocusToParent(hwnd);
             return result;
         }
         if (![1, 4, 5, 8, 9, 10].includes(command))
@@ -238,9 +252,11 @@ export function createWindowShow(windows) {
             throw diagnostic(`user32!SetWindowPos showing or hiding with flags 0x${flags.toString(16)}`);
         const show = (flags & showFlag) !== 0;
         const wasVisible = (style(hwnd) & visibleStyle) !== 0;
-        if (!show && wasVisible && !destroying && hideContainsFocusOrActivation(hwnd))
-            throw diagnostic("user32!SetWindowPos(SWP_HIDEWINDOW) on a window that holds the focus or activation");
+        const focused = !show && wasVisible && !destroying && childHoldsFocus(hwnd);
+        if (!show && wasVisible && !destroying && !focused && hideContainsFocusOrActivation(hwnd))
+            throw diagnostic("user32!SetWindowPos(SWP_HIDEWINDOW) on a window that holds the activation");
         positionChange(state, hwnd, flags, { change: show !== wasVisible, extra: parentChainVisible(hwnd) ? 0 : noRedraw });
+        if (focused) revertFocusToParent(hwnd);
         return 1;
     }
 

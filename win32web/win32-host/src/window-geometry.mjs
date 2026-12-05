@@ -136,9 +136,11 @@ export function createWindowGeometry(windows) {
             const newHeight = requestFlags & noSize ? outer[3] - outer[1] : Math.max(0, requestHeight);
             const moved = left !== outer[0] || top !== outer[1];
             const sized = newWidth !== outer[2] - outer[0] || newHeight !== outer[3] - outer[1];
-            // Win32Web: a visible child that moves or restacks: Windows carries its pixels and repaints what it uncovers;
-            // the host repaints a superset instead (decision 0134): its parent under its old rectangle (siblings
-            // included) and the whole child where it now is.
+            // Win32Web: a visible child may move and restack (WinForms' Anchor and Dock layout moves children on
+            // every resize). It does not carry its pixels: the parent repaints the area it left and the child,
+            // with the siblings under its new place, repaints at the new one, before WM_WINDOWPOSCHANGED. That is
+            // a superset of what Windows exposes after SWP_NOCOPYBITS (decision 0134). TO RECORD: the exact
+            // order of the parent's and the child's WM_PAINT against Windows.
             const visibleChild = isChild(hwnd) && windows.isWindowVisible(hwnd);
             const restacked = (requestFlags & noZOrder) === 0 &&
                 (isChild(hwnd) ? windows.restackChild(hwnd, after >>> 0) : windows.restackTopLevel(hwnd, after >>> 0));
@@ -188,9 +190,12 @@ export function createWindowGeometry(windows) {
                 }
             }
             if (visibleChild && (moved || restacked) && (requestFlags & noRedraw) === 0) {
-                windows.visibilityPainter?.()?.hidden(hwnd, [screenOuter]);
+                const painter = windows.visibilityPainter?.();
+                if (!painter) throw diagnostic("SetWindowPos", "moving a visible child without the window paint host");
+                painter.hidden(hwnd, [screenOuter]);
                 if (!windows.hasWindow(hwnd)) return 1;
-                windows.invalidateShownWindow(hwnd);
+                painter.shown(hwnd);
+                if (!windows.hasWindow(hwnd)) return 1;
             }
             writeInts(memory, frame, [hwnd, after, left, top, newWidth, newHeight, changed]);
             windows.dispatchWindowMessage(hwnd, windowPosChanged, 0, frame);

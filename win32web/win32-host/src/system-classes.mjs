@@ -32,6 +32,7 @@
 import { systemCursorHandle } from "./window-cursor.mjs";
 import { createEditClass } from "./edit-class.mjs";
 import { createProgressClass } from "./progress-class.mjs";
+import { createToolTipClass } from "./tooltip-class.mjs";
 import { createListBoxClass } from "./listbox-class.mjs";
 import { createScrollBarClass } from "./scrollbar-class.mjs";
 import { systemMetric } from "./system-metrics.mjs";
@@ -69,7 +70,10 @@ const BP_PUSHBUTTON = 1, PBS_NORMAL = 1, PBS_HOT = 2, PBS_PRESSED = 3, PBS_DISAB
 const TMT_TEXTCOLOR = 3803, TRANSPARENT = 1, WM_CTLCOLORSTATIC = 0x0138;
 const DT_CENTER = 0x1, DT_RIGHT = 0x2, DT_VCENTER = 0x4, DT_WORDBREAK = 0x10, DT_SINGLELINE = 0x20, DT_EXPANDTABS = 0x40,
     DT_CALCRECT = 0x400, DT_NOPREFIX = 0x800, DT_HIDEPREFIX = 0x100000;
-const COLOR_3DSHADOW = 16, COLOR_3DHILIGHT = 20;
+const COLOR_3DSHADOW = 16, COLOR_3DHILIGHT = 20, COLOR_WINDOWFRAME = 6, COLOR_BTNTEXT = 18;
+const DFC_BUTTON = 4, DFCS_BUTTONCHECK = 0x0, DFCS_BUTTONRADIO = 0x4, DFCS_BUTTON3STATE = 0x8, DFCS_BUTTONPUSH = 0x10,
+    DFCS_INACTIVE = 0x100, DFCS_PUSHED = 0x200, DFCS_CHECKED = 0x400, DFCS_FLAT = 0x4000;
+const UISF_HIDEFOCUS = 0x1, UISF_HIDEACCEL = 0x2, BS_FLAT = 0x8000, BS_LEFT = 0x100, BS_VCENTER = 0xc00, BS_MULTILINE = 0x2000;
 const SS_TYPEMASK = 0x1f, SS_LEFT = 0, SS_CENTER = 1, SS_RIGHT = 2, SS_NOPREFIX = 0x80;
 const BS_PUSHBUTTON = 0, BS_DEFPUSHBUTTON = 1, BS_CHECKBOX = 2, BS_AUTOCHECKBOX = 3, BS_RADIOBUTTON = 4, BS_3STATE = 5,
     BS_AUTO3STATE = 6, BS_GROUPBOX = 7, BS_AUTORADIOBUTTON = 9, BS_OWNERDRAW = 0xb, BS_NOTIFY = 0x4000, BS_TYPEMASK = 0xf;
@@ -286,6 +290,7 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
     // PBS_DEFAULTED, else PBS_NORMAL. Focus changes nothing visible: no focus rectangle while
     // cues are hidden.
     function paintPushButton(hwnd, hdc) {
+        if (!buttonThemed(hwnd)) { paintClassicPushButton(hwnd, hdc); return; }
         const parent = parentOf(hwnd), state = stateOf(hwnd), [width, height] = clientSize(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
         withFrame(frame => {
@@ -330,6 +335,103 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         });
     }
 
+    // Whether the Button theme class opens for the window: false when visual styles are off.
+    function buttonThemed(hwnd) {
+        return withFrame(frame => {
+            const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame, "Button"));
+            if (theme) call("uxtheme!CloseThemeData", theme);
+            return theme !== 0;
+        });
+    }
+
+    // Visual styles off: user32's (comctl32 v5's) classic buttons, the documented classic look with Wine's
+    // geometry (button.c PB_Paint, CB_Paint, BUTTON_DrawLabel; TO RECORD against a Windows oracle). No
+    // NM_CUSTOMDRAW and no DrawThemeParentBackground: those are comctl32 v6's.
+    // The label: the text in the window's font, transparently, in COLOR_BTNTEXT; disabled, embossed as
+    // DrawState's DSS_DISABLED draws it (COLOR_BTNHIGHLIGHT one pixel down and right, then COLOR_BTNSHADOW);
+    // prefixes hidden while the UI state hides accelerators (UISF_HIDEACCEL). Returns the text's rectangle.
+    function drawClassicLabel(hwnd, hdc, rect, format, frame) {
+        const text = windows.getWindowTitle(hwnd) ?? "";
+        if (!text) return null;
+        const cues = send(hwnd, WM_QUERYUISTATE, 0, 0);
+        format |= cues & UISF_HIDEACCEL ? DT_HIDEPREFIX : 0;
+        const saved = call("gdi32!SaveDC", hdc);
+        try {
+            const font = fonts.get(hwnd >>> 0);
+            if (font) call("gdi32!SelectObject", hdc, font);
+            call("gdi32!SetBkMode", hdc, TRANSPARENT);
+            const label = writeString(frame + 64, text);
+            const draw = (box, color) => {
+                call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", color));
+                call("user32!DrawTextW", hdc, label, -1, writeRect(frame + 32, box), format);
+            };
+            if (windows.isWindowEnabled(hwnd)) draw(rect, COLOR_BTNTEXT);
+            else {
+                draw([rect[0] + 1, rect[1] + 1, rect[2] + 1, rect[3] + 1], COLOR_3DHILIGHT);
+                draw(rect, COLOR_3DSHADOW);
+            }
+            // The text's own extent, for the focus rectangle: DT_CALCRECT from the rectangle's left and top, then
+            // placed as the format places it (centred, or vertically centred).
+            call("user32!DrawTextW", hdc, label, -1, writeRect(frame + 32, rect), (format & ~(DT_VCENTER | DT_CENTER)) | DT_CALCRECT);
+            const width = view().getInt32(frame + 40, true) - rect[0], height = view().getInt32(frame + 44, true) - rect[1];
+            const left = format & DT_CENTER ? rect[0] + Math.trunc((rect[2] - rect[0] - width) / 2) : rect[0];
+            const top = format & DT_VCENTER ? rect[1] + Math.trunc((rect[3] - rect[1] - height) / 2) : rect[1];
+            return [left, top, left + width, top + height];
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
+    }
+    const focusShown = (hwnd, state) => (state & BST_FOCUS) !== 0 && !(send(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+
+    // Classic push buttons: the parent's WM_CTLCOLORBTN (asked, its brush unused: the colours are fixed);
+    // BS_DEFPUSHBUTTON first draws a one-pixel COLOR_WINDOWFRAME frame and the rest inside it; then
+    // DrawFrameControl(DFC_BUTTON, DFCS_BUTTONPUSH) with DFCS_PUSHED while pushed (DFCS_FLAT for the default
+    // button) and DFCS_CHECKED for a checked state; the label centred on one line inside the edges, one
+    // pixel down and right while pushed; with focus shown, a focus rectangle 3 pixels inside the edge.
+    function paintClassicPushButton(hwnd, hdc) {
+        const parent = parentOf(hwnd), state = stateOf(hwnd), [width, height] = clientSize(hwnd);
+        if (style(hwnd) & BS_FLAT) throw fail("BUTTON", "classic (visual styles off) BS_FLAT push buttons are not implemented");
+        withFrame(frame => {
+            if (parent) send(parent, WM_CTLCOLORBTN, hdc, hwnd);
+            let rect = [0, 0, width, height];
+            const isDefault = (style(hwnd) & BS_TYPEMASK) === BS_DEFPUSHBUTTON, pushed = (state & BST_PUSHED) !== 0;
+            if (isDefault) {
+                call("user32!FillRect", hdc, writeRect(frame, rect), call("user32!GetSysColorBrush", COLOR_WINDOWFRAME));
+                rect = [1, 1, width - 1, height - 1];
+            }
+            const flags = DFCS_BUTTONPUSH | (pushed ? (isDefault ? DFCS_FLAT : DFCS_PUSHED) : 0) |
+                (state & BST_CHECKMASK ? DFCS_CHECKED : 0);
+            call("user32!DrawFrameControl", hdc, writeRect(frame, rect), DFC_BUTTON, flags);
+            const shift = pushed ? 1 : 0;
+            drawClassicLabel(hwnd, hdc, [rect[0] + 2 + shift, rect[1] + 2 + shift, rect[2] - 2 + shift, rect[3] - 2 + shift],
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE, frame);
+            if (focusShown(hwnd, state)) call("user32!DrawFocusRect", hdc, writeRect(frame, [rect[0] + 3, rect[1] + 3, rect[2] - 3, rect[3] - 3]));
+        });
+    }
+
+    // Classic check boxes, three-state boxes and radio buttons: the parent's WM_CTLCOLORSTATIC brush over the
+    // client area; the 13 x 13 glyph at the left, centred vertically, as DrawFrameControl(DFC_BUTTON,
+    // DFCS_BUTTONRADIO / DFCS_BUTTONCHECK, or DFCS_BUTTON3STATE while indeterminate) with DFCS_CHECKED when
+    // checked or indeterminate, DFCS_PUSHED while pushed and DFCS_INACTIVE when disabled; the label from x 16
+    // (the themed layout's measured offset; TO RECORD the classic one), centred vertically on one line; with
+    // focus shown, a focus rectangle around the text widened by a pixel each side.
+    function paintClassicCheck(hwnd, hdc, type) {
+        const parent = parentOf(hwnd), state = stateOf(hwnd), [width, height] = clientSize(hwnd);
+        const enabled = windows.isWindowEnabled(hwnd), check = state & BST_CHECKMASK;
+        withFrame(frame => {
+            const brush = parent ? send(parent, WM_CTLCOLORSTATIC, hdc, hwnd) : 0;
+            if (brush) call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), brush);
+            const kind = isRadio(type) ? DFCS_BUTTONRADIO : check === 2 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK;
+            const flags = kind | (check ? DFCS_CHECKED : 0) | (state & BST_PUSHED ? DFCS_PUSHED : 0) | (enabled ? 0 : DFCS_INACTIVE);
+            const top = Math.floor((height - CHECK_GLYPH) / 2);
+            call("user32!DrawFrameControl", hdc, writeRect(frame, [0, top, CHECK_GLYPH, top + CHECK_GLYPH]), DFC_BUTTON, flags);
+            const label = checkLabel(hwnd, hdc, width, height, frame + 256);
+            const text = drawClassicLabel(hwnd, hdc, label.rect, label.format, frame);
+            if (text && focusShown(hwnd, state))
+                call("user32!DrawFocusRect", hdc, writeRect(frame, [Math.max(0, text[0] - 1), Math.max(0, text[1]), Math.min(width, text[2] + 1), Math.min(height, text[3])]));
+        });
+    }
+
     // Draws the button's text in `rect` with the window's font: in the part state's TMT_TEXTCOLOR when
     // the theme defines one (the disabled states), else in the DC colour the parent's WM_CTLCOLOR*
     // answer set; transparently, prefixes hidden. `scratch` is guest space for the colour and text.
@@ -364,9 +466,12 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
     //   boxes only) in blocks of four, each normal, hot, pressed, disabled. Focus draws nothing while
     //   keyboard cues are hidden.
     function paintCheck(hwnd, hdc, type) {
-        const layout = style(hwnd) & CHECK_LAYOUT_STYLES;
+        // BS_LEFT and BS_VCENTER name the default placement (WinForms' FlatStyle.System sets them, with
+        // BS_MULTILINE); any other placement, image or look is diagnosed.
+        const layout = style(hwnd) & CHECK_LAYOUT_STYLES & ~(BS_LEFT | BS_VCENTER | BS_MULTILINE);
         if (layout) throw fail("BUTTON", "painting a check box or radio button with style bits 0x" + layout.toString(16) +
             " (text placement, multiline, push-like, image or flat) is not implemented");
+        if (!buttonThemed(hwnd)) { paintClassicCheck(hwnd, hdc, type); return; }
         const parent = parentOf(hwnd), state = stateOf(hwnd), [width, height] = clientSize(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
         withButtonTheme(hwnd, theme => withFrame(frame => {
@@ -387,9 +492,30 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
             const top = Math.floor((height - CHECK_GLYPH) / 2);
             call("uxtheme!DrawThemeBackground", theme, hdc, part, partState,
                 writeRect(frame, [0, top, CHECK_GLYPH, top + CHECK_GLYPH]), 0);
-            drawButtonText(hwnd, hdc, theme, part, partState, writeRect(frame, [CHECK_TEXT_LEFT, 0, width, height]),
-                DT_VCENTER | DT_SINGLELINE | DT_HIDEPREFIX, frame + 16);
+            const label = checkLabel(hwnd, hdc, width, height, frame + 64);
+            drawButtonText(hwnd, hdc, theme, part, partState, writeRect(frame, label.rect), label.format | DT_HIDEPREFIX, frame + 16);
         }));
+    }
+
+    // Where a check box's or radio button's label goes, from x 16: on one line centred vertically; with
+    // BS_MULTILINE word-wrapped in the width left, the wrapped block centred vertically (Wine's
+    // BUTTON_CalcLabelRect for BS_VCENTER, documented; TO RECORD against a Windows oracle).
+    function checkLabel(hwnd, hdc, width, height, scratch) {
+        if (!(style(hwnd) & BS_MULTILINE)) return { rect: [CHECK_TEXT_LEFT, 0, width, height], format: DT_VCENTER | DT_SINGLELINE };
+        const text = windows.getWindowTitle(hwnd) ?? "";
+        const saved = call("gdi32!SaveDC", hdc);
+        let textHeight;
+        try {
+            const font = fonts.get(hwnd >>> 0);
+            if (font) call("gdi32!SelectObject", hdc, font);
+            call("user32!DrawTextW", hdc, writeString(scratch + 16, text), -1, writeRect(scratch, [CHECK_TEXT_LEFT, 0, width, height]),
+                DT_WORDBREAK | DT_CALCRECT | DT_HIDEPREFIX);
+            textHeight = view().getInt32(scratch + 12, true);
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
+        const top = Math.max(0, Math.floor((height - textHeight) / 2));
+        return { rect: [CHECK_TEXT_LEFT, top, width, top + textHeight], format: DT_WORDBREAK };
     }
 
     // Native themed group boxes (Stage 499): WM_CTLCOLORSTATIC first, then DrawThemeParentBackground;
@@ -594,9 +720,12 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
             }
             case WM_PAINT: {
                 // Stage 520 (lane C3): a shown push button paints through BeginPaint's DC exactly
-                // what WM_PRINTCLIENT prints, with the same parent messages (recorded). The other
-                // types' WM_PAINT is not recorded yet.
+                // what WM_PRINTCLIENT prints, with the same parent messages (recorded). Check boxes,
+                // three-state boxes and radio buttons paint the same way, as WM_PRINTCLIENT does
+                // (documented; TO RECORD their WM_PAINT). Group boxes' and owner-drawn buttons' WM_PAINT is
+                // not recorded yet.
                 const type = buttonType(hwnd);
+                if (isCheckBox(type) || isRadio(type)) return paintWindow(hwnd, hdc => paintCheck(hwnd, hdc, type));
                 if (type !== BS_PUSHBUTTON && type !== BS_DEFPUSHBUTTON)
                     throw fail("BUTTON", "WM_PAINT of " + typeNames[type] + " buttons is not implemented yet (Stage 520 records push buttons)");
                 return paintWindow(hwnd, hdc => paintPushButton(hwnd, hdc));
@@ -687,6 +816,9 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         // Win32Web: comctl32's progress bar (progress-class.mjs).
         createProgressClass({ windows, call, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             style, clientSize, cursor: arrow }),
+        // Win32Web: comctl32's tooltip (tooltip-class.mjs).
+        createToolTipClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            style, clientSize, windowDC, cursor: arrow }),
         // Win32Web: user32's list box (listbox-class.mjs).
         createListBoxClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, cursor: arrow }),

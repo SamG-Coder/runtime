@@ -37,10 +37,12 @@ const HDS_BUTTONS = 0x2, HDS_HIDDEN = 0x8, HDS_DRAGDROP = 0x40, HDS_FILTERBAR = 
 const HDN_ITEMCHANGINGW = -320, HDN_ITEMCHANGEDW = -321, HDN_ITEMCLICKW = -322, HDN_DIVIDERDBLCLICKW = -325,
     HDN_BEGINTRACKW = -326, HDN_ENDTRACKW = -327, HDN_TRACKW = -328;
 const HP_HEADERITEM = 1, HP_HEADERSORTARROW = 4, HSAS_SORTEDUP = 1, HSAS_SORTEDDOWN = 2;
+const EDGE_RAISED = 0x5, EDGE_ETCHED = 0x6, BDR_RAISEDOUTER = 0x1, BF_LEFT = 0x1, BF_TOP = 0x2, BF_RIGHT = 0x4, BF_BOTTOM = 0x8,
+    BF_RECT = 0xf, BF_MIDDLE = 0x800, BF_SOFT = 0x1000, BF_FLAT = 0x4000;
 const HIS_NORMAL = 1, HIS_HOT = 2, HIS_PRESSED = 3, HIS_SORTEDNORMAL = 4;
 const HHT = { NOWHERE: 0x1, ONHEADER: 0x2, ONDIVIDER: 0x4, ONDIVOPEN: 0x8, TORIGHT: 0x400 };
 const DT_CENTER = 0x1, DT_RIGHT = 0x2, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_NOPREFIX = 0x800, DT_END_ELLIPSIS = 0x8000;
-const COLOR_WINDOWTEXT = 8, COLOR_GRAYTEXT = 17, TRANSPARENT = 1, textMargin = 6, dividerZone = 4;
+const COLOR_WINDOWTEXT = 8, COLOR_BTNFACE = 15, COLOR_GRAYTEXT = 17, COLOR_BTNTEXT = 18, TRANSPARENT = 1, textMargin = 6, dividerZone = 4;
 
 export function createHeaderClass(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
@@ -147,12 +149,62 @@ export function createHeaderClass(context) {
         return { index: -1, flags: x >= width ? HHT.TORIGHT : HHT.NOWHERE };
     }
 
+    // Visual styles off: comctl32 v5's header, the documented classic look with Wine's geometry (header.c
+    // HEADER_DrawItem, HEADER_Refresh; TO RECORD against a Windows oracle):
+    //   - HDS_BUTTONS: each item a raised button, DrawEdge(EDGE_RAISED, BF_RECT | BF_SOFT | BF_MIDDLE);
+    //     pressed, a flat one, DrawEdge(BDR_RAISEDOUTER, BF_RECT | BF_FLAT | BF_MIDDLE), its text one pixel
+    //     down and right. The space after the last item is the same raised edge without its right side.
+    //   - Without HDS_BUTTONS: COLOR_BTNFACE with an etched edge, DrawEdge(EDGE_ETCHED, BF_BOTTOM | BF_RIGHT);
+    //     the space after the last item has the etched bottom only.
+    //   - Text as the themed path places it, in COLOR_BTNTEXT (COLOR_GRAYTEXT disabled). No hot look.
+    // Not implemented, so diagnosed: the classic sort arrows (HDF_SORTUP / HDF_SORTDOWN).
+    function paintClassic(hwnd, hdc, frame) {
+        const header = headerOf(hwnd), [width, h] = clientSize(hwnd), all = spans(hwnd);
+        const enabled = windows.isWindowEnabled(hwnd), buttons = (style(hwnd) & HDS_BUTTONS) !== 0;
+        const saved = call("gdi32!SaveDC", hdc);
+        try {
+            if (header.font) call("gdi32!SelectObject", hdc, header.font);
+            call("gdi32!SetBkMode", hdc, TRANSPARENT);
+            call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", enabled ? COLOR_BTNTEXT : COLOR_GRAYTEXT));
+            const face = call("user32!GetSysColorBrush", COLOR_BTNFACE);
+            let end = 0;
+            for (const index of header.order) {
+                const item = header.items[index], [left, right] = all[index];
+                end = right;
+                if (right <= left) continue;
+                if (item.format & (HDF_SORTUP | HDF_SORTDOWN)) throw failHeader("the classic (visual styles off) sort arrows are not implemented");
+                const pressed = buttons && index === header.pressed;
+                if (!buttons) {
+                    call("user32!FillRect", hdc, writeRect(frame, [left, 0, right, h]), face);
+                    call("user32!DrawEdge", hdc, writeRect(frame, [left, 0, right, h]), EDGE_ETCHED, BF_BOTTOM | BF_RIGHT);
+                } else if (pressed) call("user32!DrawEdge", hdc, writeRect(frame, [left, 0, right, h]), BDR_RAISEDOUTER, BF_RECT | BF_FLAT | BF_MIDDLE);
+                else call("user32!DrawEdge", hdc, writeRect(frame, [left, 0, right, h]), EDGE_RAISED, BF_RECT | BF_SOFT | BF_MIDDLE);
+                if (item.text) {
+                    const shift = pressed ? 1 : 0;
+                    const align = (item.format & HDF_JUSTIFYMASK) === HDF_RIGHT ? DT_RIGHT : (item.format & HDF_JUSTIFYMASK) === HDF_CENTER ? DT_CENTER : 0;
+                    call("user32!DrawTextW", hdc, writeString(frame + 200, item.text), item.text.length,
+                        writeRect(frame + 32, [left + textMargin + shift, shift, right - textMargin + shift, h + shift]), align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                }
+            }
+            if (end < width) {
+                const rest = [end, 0, width, h];
+                if (buttons) call("user32!DrawEdge", hdc, writeRect(frame, rest), EDGE_RAISED, BF_LEFT | BF_TOP | BF_BOTTOM | BF_SOFT | BF_MIDDLE);
+                else {
+                    call("user32!FillRect", hdc, writeRect(frame, rest), face);
+                    call("user32!DrawEdge", hdc, writeRect(frame, rest), EDGE_ETCHED, BF_BOTTOM);
+                }
+            }
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
+    }
+
     function paint(hwnd, hdc) {
         const header = headerOf(hwnd), [width, h] = clientSize(hwnd), all = spans(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 160, "Header"));
-            if (!theme) throw failHeader("painting needs the Header theme class (visual styles off is not implemented)");
+            if (!theme) { paintClassic(hwnd, hdc, frame); return; }
             const saved = call("gdi32!SaveDC", hdc);
             try {
                 if (header.font) call("gdi32!SelectObject", hdc, header.font);

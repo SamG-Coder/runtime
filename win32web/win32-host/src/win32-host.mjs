@@ -13,7 +13,7 @@ import { createThreadHandleHost } from "./thread-handle-host.mjs";
 import { createWindowStationHost } from "./window-station-host.mjs";
 import { createSystemClasses } from "./system-classes.mjs";
 import { mouseState } from "./mouse-input.mjs";
-import { createDefaultWindowProcedure, createWindowClassState, createWindowCreation, createRedrawWindow,
+import { createDefaultWindowProcedure, createWindowClassState, createWindowCreation,
     createWindowRectQueries, createWindowState, windowImportNames } from "./window-state.mjs";
 
 export const win32ImportModule = "standardwasm:win32";
@@ -290,7 +290,6 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         getClassInfoW: classes.getClassInfoW,
         createWindowExW,
         ...createWindowRectQueries(memory, windows, setError),
-        redrawWindow: createRedrawWindow(memory, windows, setError),
         ...paint.imports,
         adjustWindowRectExForDpi: createAdjustWindowRectExForDpi(memory, setError),
         ...createThreadHandleHost(memory, () => windows.getCurrentThreadId(), setError),

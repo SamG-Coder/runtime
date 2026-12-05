@@ -82,6 +82,10 @@ static class Program
         Form form = null;
         // ?control=<Name>: the control gallery (ControlGallery.cs) instead of the probe's own form.
         string galleryControl = Environment.GetEnvironmentVariable("WIN32WEB_CONTROL");
+        // ?control=<Name>&sweep=<first step>: the settings sweep (ControlSweep.cs) over that control instead.
+        string sweepFrom = Environment.GetEnvironmentVariable("WIN32WEB_SWEEP");
+        if (!string.IsNullOrEmpty(galleryControl) && !string.IsNullOrEmpty(sweepFrom))
+            return ControlSweep.Run(galleryControl, int.Parse(sweepFrom), Step);
         if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
         // The default page: the showcase (Showcase.cs), every control Win32Web runs and its test windows.
         // ?demo=basic keeps the probe's original one-form test below.

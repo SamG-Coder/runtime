@@ -26,8 +26,8 @@ import { createSessionNotificationRegistry } from "./wtsapi-host.mjs";
 import { createTimeZoneRegistry } from "./time-zone-host.mjs";
 export { createWindowState } from "./window-state.mjs";
 
-export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone }) {
-    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...createOleRegistry({ apartment }),
+export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone, callFunction }) {
+    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...createOleRegistry({ apartment, windows, callFunction }),
         ...createAdvapiRegistry(registry ? { snapshot: registry } : {}), ...createFileRegistry({ filesystem }),
         ...createCommonControlsRegistry(), ...createImmRegistry({ windows }),
         ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry() };

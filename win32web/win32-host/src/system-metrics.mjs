@@ -32,6 +32,10 @@ export const mouseParameters = Object.freeze({
 
 // Later stages add their metrics (the non-client frame, Stage 443) to the same table.
 const metrics = new Map(Object.entries(mouseMetrics).map(([index, value]) => [Number(index), value]));
+// Win32Web: the launch is the console session of its own desktop, never a Remote Desktop one (WinForms asks
+// before choosing its classic painting paths): SM_REMOTESESSION and SM_REMOTECONTROL are 0.
+metrics.set(0x1000, 0);
+metrics.set(0x2001, 0);
 const parameters = new Map(Object.entries(mouseParameters).map(([action, value]) => [Number(action), value]));
 
 export function addSystemMetrics(values) {

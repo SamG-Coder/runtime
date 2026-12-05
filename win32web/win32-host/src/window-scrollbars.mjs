@@ -70,7 +70,7 @@ export function applyWindowScrollBars(registry, memory, windows, { gdi, mouse, s
                 if (!rect) continue;
                 gdi.fillRectWithBrush(hdc, local(rect), brush);
                 const bar = stateOf(hwnd, which);
-                drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric }, hwnd, hdc, local(rect), which === SB_VERT, bar,
+                drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric, classicDither: gdi?.classicDither }, hwnd, hdc, local(rect), which === SB_VERT, bar,
                     windows.isWindowEnabled(hwnd) && !bar.disabled);
             }
             if (rects.corner) gdi.fillRectWithBrush(hdc, local(rects.corner), brush);
@@ -147,6 +147,29 @@ export function applyWindowScrollBars(registry, memory, windows, { gdi, mouse, s
             },
         });
     }
+
+    // Win32Web: the hover look (the themed bar widens and shows its arrows while the pointer is over it): the
+    // part under the pointer is the bar's hot part, from the mouse host's pointer tracking; it clears when
+    // the pointer moves off the bar or out of the window.
+    let hotWindow = 0, hotWhich = null;
+    function clearHot() {
+        if (!hotWindow) return;
+        const window = hotWindow, bar = bars.get(window)?.[hotWhich];
+        hotWindow = 0; hotWhich = null;
+        if (bar?.hot && windows.hasWindow(window)) { bar.hot = null; repaint(window); }
+    }
+    mouse?.observePointer?.((hwnd, hit, [x, y]) => {
+        const which = hit === HTVSCROLL ? SB_VERT : hit === HTHSCROLL ? SB_HORZ : null;
+        if (which === null || !windows.hasWindow(hwnd) || !shown(hwnd, which)) { clearHot(); return; }
+        if (hotWindow !== (hwnd >>> 0) || hotWhich !== which) clearHot();
+        const rect = barRects(hwnd)[which];
+        if (!rect) return;
+        const bar = stateOf(hwnd, which), v = which === SB_VERT;
+        const layout = scrollBarLayout(v ? rect[3] - rect[1] : rect[2] - rect[0], v, bar, windows.isWindowEnabled(hwnd) && !bar.disabled, systemMetric);
+        const part = scrollBarPartAt(layout, v ? y - rect[1] : x - rect[0]);
+        hotWindow = hwnd >>> 0; hotWhich = which;
+        if (bar.hot !== part) { bar.hot = part; repaint(hwnd >>> 0); }
+    });
 
     const defWindowProc = registry["user32!DefWindowProcW"];
     registry["user32!DefWindowProcW"] = (state, hwnd, message, wParam, lParam) => {

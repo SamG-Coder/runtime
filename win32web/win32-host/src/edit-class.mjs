@@ -634,7 +634,14 @@ export function createEditClass(context) {
     // composited at full opacity over the client area.
     function themedFill(hwnd, hdc, width, height, frame) {
         const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 64, "Edit"));
-        if (!theme) throw failEdit("the default background needs the Edit theme class");
+        if (!theme) {
+            // Visual styles off: comctl32 v5's edit has no theme fill, so the default background is the
+            // WM_CTLCOLOREDIT brush, FillRect over the client area. The caller only gets here when that brush
+            // is COLOR_WINDOW's system brush, so the same brush is used (documented classic look; TO RECORD
+            // against a Windows oracle).
+            call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), call("user32!GetSysColorBrush", COLOR_WINDOW));
+            return;
+        }
         try {
             if (call("uxtheme!GetThemeColor", theme, EP_EDITTEXT, ETS_NORMAL, TMT_FILLCOLOR, frame + 48) !== 0)
                 throw failEdit("the Edit theme has no EP_EDITTEXT fill colour");
@@ -651,6 +658,13 @@ export function createEditClass(context) {
     // The themed client edge in the window's non-client area.
     function paintBorder(hwnd) {
         if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) return defWindowProc(hwnd, WM_NCPAINT, 1, 0);
+        // Visual styles off (no Edit theme for this window): the classic sunken edge DefWindowProc paints.
+        const themed = withFrame(frame => {
+            const handle = call("uxtheme!OpenThemeData", hwnd, writeString(frame, "Edit"));
+            if (handle) call("uxtheme!CloseThemeData", handle);
+            return handle !== 0;
+        });
+        if (!themed) return defWindowProc(hwnd, WM_NCPAINT, 1, 0);
         // With window scroll bars, DefWindowProc paints them (and the classic edge) first; the themed
         // border then covers only the edge ring, in the part for the bars shown (EP_EDITBORDER_HSCROLL 7,
         // _VSCROLL 8, _HVSCROLL 9; Win32Web, TO RECORD: the order against Windows' own).
