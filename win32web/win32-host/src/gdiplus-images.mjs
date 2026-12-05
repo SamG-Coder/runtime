@@ -296,6 +296,11 @@ export function createGdiplusImages(context) {
                 return bytes === 4 ? view.getUint32(at, true) : (view.getUint8(at) | view.getUint8(at + 1) << 8 | view.getUint8(at + 2) << 16) >>> 0;
             },
             set(x, y, value) {
+                if (aligned) {
+                    if (wordsBuffer !== memory.buffer) { wordsBuffer = memory.buffer; words = new Uint32Array(wordsBuffer); }
+                    words[(scan0 + y * stride) / 4 + x] = value >>> 0;
+                    return;
+                }
                 const view = new DataView(memory.buffer);
                 const at = scan0 + y * stride + x * bytes;
                 if (bytes === 4) view.setUint32(at, value >>> 0, true);
@@ -355,9 +360,24 @@ export function createGdiplusImages(context) {
     // A compositing surface (decision 0116's read/write) over a bitmap, for its Graphics.
     function surfaceOf(bitmap) {
         const store = storeOf(bitmap);
+        // Win32Web (performance): an aligned 32-bit bitmap is read and written a row at a time through one Uint32Array
+        // over the guest memory; PARGB and 32bppRGB store the compositor's words as they are (storedToComposite and
+        // compositeToStored are the identity for them), ARGB converts each pixel.
+        const { memory, scan0, stride, format } = bitmap;
+        const rows = formats.get(format).bytes === 4 && scan0 % 4 === 0 && stride % 4 === 0;
+        const identity = format === PixelFormat32bppPARGB || format === PixelFormat32bppRGB;
         return {
             width: bitmap.width, height: bitmap.height,
             read(x, y, width, height) {
+                if (rows) {
+                    const out = new Uint32Array(width * height), words = new Uint32Array(memory.buffer);
+                    for (let row = 0; row < height; row++) {
+                        const at = (scan0 + (y + row) * stride) / 4 + x;
+                        if (identity) out.set(words.subarray(at, at + width), row * width);
+                        else for (let column = 0; column < width; column++) out[row * width + column] = storedToComposite(format, words[at + column]);
+                    }
+                    return out;
+                }
                 const out = new Uint32Array(width * height);
                 for (let row = 0; row < height; row++)
                     for (let column = 0; column < width; column++)
@@ -365,6 +385,15 @@ export function createGdiplusImages(context) {
                 return out;
             },
             write(x, y, width, height, pixels) {
+                if (rows) {
+                    const words = new Uint32Array(memory.buffer);
+                    for (let row = 0; row < height; row++) {
+                        const at = (scan0 + (y + row) * stride) / 4 + x;
+                        if (identity) words.set(pixels.subarray(row * width, row * width + width), at);
+                        else for (let column = 0; column < width; column++) words[at + column] = compositeToStored(format, pixels[row * width + column]);
+                    }
+                    return;
+                }
                 for (let row = 0; row < height; row++)
                     for (let column = 0; column < width; column++)
                         store.set(x + column, y + row, compositeToStored(bitmap.format, pixels[row * width + column]));

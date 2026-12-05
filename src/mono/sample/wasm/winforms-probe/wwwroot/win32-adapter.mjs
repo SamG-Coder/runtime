@@ -90,8 +90,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     libraries.hasTarget = (token, signature) => hostHasTarget(token, signature) || managed(token);
     libraries.invoke = (token, signature, ...args) => {
         if (hostHasTarget(token, signature)) return hostInvoke(token, signature, ...args);
-        if (!managed(token)) throw Error('win32 bridge: call through unknown function pointer 0x' + (token >>> 0).toString(16));
-        return rt.table.get(token >>> 0)(...args);
+        // Win32Web (performance): one table read checks and calls the managed target.
+        const t = token >>> 0, target = t !== 0 && t < rt.table.length ? rt.table.get(t) : null;
+        if (typeof target !== 'function') throw Error('win32 bridge: call through unknown function pointer 0x' + t.toString(16));
+        return target(...args);
     };
 
     // Host exports reached through GetProcAddress: StandardWasm returns a host token, but .NET calls
@@ -441,8 +443,17 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     const missing = new Map();
     // probe: for a DllImport without ExactSpelling, the export names .NET on Windows tries, in order
     // (Unicode/Auto: EntryW, Entry; Ansi: Entry, EntryA; StubGen passes them); the first the host has is called.
+    // Win32Web (performance): each stub's (module, entry) resolves once (resolve() caches each name the same way; a
+    // stub always passes the same probe names), so a call is two Map lookups.
+    const stubs = new Map();
     function call(module, entry, args, probe) {
-        const f = probe ? probe.map(name => resolve(module, name)).find(found => found) : resolve(module, entry);
+        let entries = stubs.get(module);
+        if (!entries) stubs.set(module, entries = new Map());
+        let f = entries.get(entry);
+        if (f === undefined) {
+            f = (probe ? probe.map(name => resolve(module, name)).find(found => found) : resolve(module, entry)) ?? null;
+            entries.set(entry, f);
+        }
         if (!f) {
             const key = normalizeDll(module) + '!' + entry;
             missing.set(key, (missing.get(key) ?? 0) + 1);
