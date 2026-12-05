@@ -281,8 +281,16 @@ export function createGdiplusImages(context) {
     function storeOf(bitmap) {
         const { memory, scan0, stride, format } = bitmap;
         const bytes = formats.get(format).bytes;
+        // Win32Web (performance): an aligned 32-bit bitmap reads through one Uint32Array (made again only when the
+        // memory grows); the others through bytes.
+        const aligned = bytes === 4 && scan0 % 4 === 0 && stride % 4 === 0;
+        let words = null, wordsBuffer = null;
         return {
             get(x, y) {
+                if (aligned) {
+                    if (wordsBuffer !== memory.buffer) { wordsBuffer = memory.buffer; words = new Uint32Array(wordsBuffer); }
+                    return words[(scan0 + y * stride) / 4 + x];
+                }
                 const view = new DataView(memory.buffer);
                 const at = scan0 + y * stride + x * bytes;
                 return bytes === 4 ? view.getUint32(at, true) : (view.getUint8(at) | view.getUint8(at + 1) << 8 | view.getUint8(at + 2) << 16) >>> 0;
@@ -597,6 +605,42 @@ export function createGdiplusImages(context) {
         const straightForGamma = !!graphics.target?.gammaCompositing && !recolor;
         const du = Math.round(65536 * scaleX), dv = Math.round(65536 * scaleY);
         const u0 = Math.round(sx * 65536) - Math.round(left * 65536 * scaleX), v0 = Math.round(sy * 65536) - Math.round(top * 65536 * scaleY);
+        // Win32Web (performance): without gamma-corrected compositing the shader answers one packed premultiplied pixel
+        // (compositeMask's packed path, the same arithmetic), and each source pixel near the source rectangle is
+        // sampled (read, converted, recolored) once per draw.
+        if (!straightForGamma) {
+            const cacheLeft = Math.max(0, Math.floor(sx) - 2), cacheTop = Math.max(0, Math.floor(sy) - 2);
+            const cacheRight = Math.min(image.width, Math.ceil(sx + sw) + 2), cacheBottom = Math.min(image.height, Math.ceil(sy + sh) + 2);
+            const cacheWidth = Math.max(0, cacheRight - cacheLeft), cacheHeight = Math.max(0, cacheBottom - cacheTop);
+            const cache = new Uint32Array(cacheWidth * cacheHeight), filled = new Uint8Array(cacheWidth * cacheHeight);
+            const cached = (i, j) => {
+                if (i < cacheLeft || j < cacheTop || i >= cacheRight || j >= cacheBottom) return sample(i, j) >>> 0;
+                const k = (j - cacheTop) * cacheWidth + (i - cacheLeft);
+                if (!filled[k]) { cache[k] = sample(i, j) >>> 0; filled[k] = 1; }
+                return cache[k];
+            };
+            const packed = (x, y) => {
+                const u = u0 + x * du, v = v0 + y * dv;
+                if (identity || nearest) {
+                    const i = (u + 32768) >> 16, j = (v + 32768) >> 16;
+                    if (nearest && (j < sy || j >= sy + sh)) return 0;
+                    return cached(i, j);
+                }
+                const i = u >> 16, j = v >> 16, fx = (u >> 8) & 255, fy = (v >> 8) & 255;
+                const p00 = cached(i, j), p10 = cached(i + 1, j), p01 = cached(i, j + 1), p11 = cached(i + 1, j + 1);
+                let out = 0;
+                for (let shift = 24; shift >= 0; shift -= 8) {
+                    // Rows first, each rounded to 8 bits, then the column (measured, Stage 452).
+                    const upper = ((p00 >>> shift & 255) * (256 - fx) + (p10 >>> shift & 255) * fx + 128) >> 8;
+                    const lower = ((p01 >>> shift & 255) * (256 - fx) + (p11 >>> shift & 255) * fx + 128) >> 8;
+                    out = out * 256 + ((upper * (256 - fy) + lower * fy + 128) >> 8);
+                }
+                return out >>> 0;
+            };
+            packed.packed = true;
+            Raster.compositeMask(graphics.target, mask, packed, clipTest(graphics), false);
+            return Ok;
+        }
         const shade = (x, y) => {
             const u = u0 + x * du, v = v0 + y * dv;
             if (identity || nearest) {
@@ -699,20 +743,27 @@ export function createGdiplusImages(context) {
         const du = Math.round(65536 * inverse[0]), dv = Math.round(65536 * inverse[3]);
         const u0 = Math.round(65536 * inverse[4]), v0 = Math.round(65536 * inverse[5]);
         // Texture brushes interpolate bilinearly whatever the graphics' interpolation mode (measured).
-        return (x, y) => {
+        // Win32Web (performance): a packed shader (premultiplied 0xAARRGGBB; compositeMask's packed path), the same
+        // arithmetic per channel.
+        const shade = (x, y) => {
             const [u, v] = Raster.apply(inverse, x, y);
             if (direct) {
                 const p = at(u, v);
-                return p === null ? clear : [...unpack(p), false];
+                return p === null ? 0 : p >>> 0;
             }
             const fu = axisAligned ? u0 + x * du : Math.round(u * 65536), fv = axisAligned ? v0 + y * dv : Math.round(v * 65536);
             const i = Math.floor(fu / 65536), j = Math.floor(fv / 65536), fx = (fu >> 8) & 255, fy = (fv >> 8) & 255;
-            const corners = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)].map(p => unpack(p ?? 0));
-            return [0, 1, 2, 3].map(k => {
-                const upper = (corners[0][k] * (256 - fx) + corners[1][k] * fx + 128) >> 8, lower = (corners[2][k] * (256 - fx) + corners[3][k] * fx + 128) >> 8;
-                return (upper * (256 - fy) + lower * fy + 128) >> 8;
-            }).concat(false);
+            const p00 = at(i, j) ?? 0, p10 = at(i + 1, j) ?? 0, p01 = at(i, j + 1) ?? 0, p11 = at(i + 1, j + 1) ?? 0;
+            let out = 0;
+            for (let shift = 24; shift >= 0; shift -= 8) {
+                const upper = ((p00 >>> shift & 255) * (256 - fx) + (p10 >>> shift & 255) * fx + 128) >> 8;
+                const lower = ((p01 >>> shift & 255) * (256 - fx) + (p11 >>> shift & 255) * fx + 128) >> 8;
+                out = out * 256 + ((upper * (256 - fy) + lower * fy + 128) >> 8);
+            }
+            return out >>> 0;
         };
+        shade.packed = true;
+        return shade;
     });
 
     // ---------------------------------------------------------------- entries

@@ -44,34 +44,59 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         return entry;
     }
 
-    function paint(entry) {
+    // Win32Web: the window's full source words (entry.source), updated by whole frames and by partial frames
+    // ({ x, y, w, h }: only the changed box, presenter.mjs), and converted only where they changed.
+    function accept(entry, frame) {
+        const words = new Uint32Array(frame.pixels, 0, (frame.w ?? frame.width) * (frame.h ?? frame.height));
+        if (frame.x === undefined || entry.source?.length !== frame.width * frame.height || entry.sourceWidth !== frame.width) {
+            if (frame.x !== undefined) return false; // a partial frame for a size the page does not have: wait for a whole one
+            entry.source = words;
+            entry.sourceWidth = frame.width;
+            entry.box = [0, 0, frame.width, frame.height];
+            return true;
+        }
+        for (let row = 0; row < frame.h; row++)
+            entry.source.set(words.subarray(row * frame.w, row * frame.w + frame.w), (frame.y + row) * frame.width + frame.x);
+        entry.box = [frame.x, frame.y, frame.x + frame.w, frame.y + frame.h];
+        return true;
+    }
+
+    function paint(entry, whole = false) {
         const frame = entry.frame;
-        if (!frame) return;
+        if (!frame || !entry.source) return;
         const { canvas } = entry;
-        if (canvas.width !== frame.width || canvas.height !== frame.height) { canvas.width = frame.width; canvas.height = frame.height; }
+        if (canvas.width !== frame.width || canvas.height !== frame.height) { canvas.width = frame.width; canvas.height = frame.height; whole = true; }
         // 0x00RRGGBB little-endian words are bytes B, G, R, 0; ImageData wants R, G, B, A, which read as a
         // little-endian word is 0xAABBGGRR. One word at a time (Win32Web: the byte loop was the largest
         // cost of a live resize), reusing the ImageData while the size holds.
-        const source = new Uint32Array(frame.pixels, 0, frame.width * frame.height);
-        if (entry.image?.width !== frame.width || entry.image?.height !== frame.height)
+        const source = entry.source;
+        if (entry.image?.width !== frame.width || entry.image?.height !== frame.height) {
             entry.image = new ImageData(frame.width, frame.height);
+            whole = true;
+        }
         const target = new Uint32Array(entry.image.data.buffer);
+        const [boxLeft, boxTop, boxRight, boxBottom] = whole ? [0, 0, frame.width, frame.height] : entry.box;
+        const rowWidth = frame.width;
         // Win32Web: a layered window's colour key (COLORREF 0x00BBGGRR; window-layered.mjs) is transparent.
         const key = entry.colorKey ?? null;
         const keyWord = key === null ? -1 : ((key & 0xff) << 16) | (key & 0xff00) | ((key >>> 16) & 0xff);
         if (frame.alpha) {
             // An UpdateLayeredWindow window: premultiplied 0xAARRGGBB, unpremultiplied for ImageData.
-            for (let i = 0; i < source.length; i++) {
+            for (let y = boxTop; y < boxBottom; y++)
+            for (let i = y * rowWidth + boxLeft, end = y * rowWidth + boxRight; i < end; i++) {
                 const word = source[i], a = word >>> 24;
                 if (a === 0) { target[i] = 0; continue; }
+                // An opaque pixel needs no division (un(c) is c at alpha 255).
+                if (a === 255) { target[i] = (0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff)) >>> 0; continue; }
                 const un = c => Math.min(255, Math.round(c * 255 / a));
                 target[i] = ((a << 24) | (un(word & 0xff) << 16) | (un((word >>> 8) & 0xff) << 8) | un((word >>> 16) & 0xff)) >>> 0;
             }
-        } else for (let i = 0; i < source.length; i++) {
-            const word = source[i];
-            target[i] = (word & 0xffffff) === keyWord ? 0 : 0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff);
-        }
-        (entry.context ??= canvas.getContext("2d")).putImageData(entry.image, 0, 0);
+        } else for (let y = boxTop; y < boxBottom; y++)
+            for (let i = y * rowWidth + boxLeft, end = y * rowWidth + boxRight; i < end; i++) {
+                const word = source[i];
+                target[i] = (word & 0xffffff) === keyWord ? 0 : 0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff);
+            }
+        (entry.context ??= canvas.getContext("2d")).putImageData(entry.image, 0, 0, boxLeft, boxTop, boxRight - boxLeft, boxBottom - boxTop);
     }
 
     function layout(entry, window, z) {
@@ -83,7 +108,7 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         // Win32Web: a layered window's constant alpha and colour key (window-layered.mjs).
         element.style.opacity = window.alpha === null || window.alpha === undefined ? "" : String(window.alpha / 255);
         const colorKey = window.colorKey ?? null;
-        if (entry.colorKey !== colorKey) { entry.colorKey = colorKey; paint(entry); }
+        if (entry.colorKey !== colorKey) { entry.colorKey = colorKey; paint(entry, true); }
         element.style.zIndex = String(z);
         element.style.left = left / scale + "px";
         element.style.top = top / scale + "px";
@@ -122,8 +147,10 @@ export function createPresenterView(container, { ratio = () => globalThis.device
             if (!message) return false;
             if (message.frame) {
                 const entry = elementFor(message.frame.hwnd);
-                entry.frame = message.frame;
-                paint(entry);
+                if (accept(entry, message.frame)) {
+                    entry.frame = message.frame;
+                    paint(entry);
+                }
                 // A resized surface changes the canvas box.
                 const window = lastScene.find(candidate => candidate.hwnd === message.frame.hwnd);
                 if (window) layout(entry, window, lastScene.length - lastScene.indexOf(window));
