@@ -6,8 +6,8 @@
  },
  {
   "name": "LinkLabel",
-  "status": "FAIL",
-  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 13909192) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "Button",
@@ -31,8 +31,8 @@
  },
  {
   "name": "TextBoxMultiline",
-  "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm EDIT: multiline edits (ES_MULTILINE) are not implemented |     at fail (http://127.0.0.1:56729/win32-host/system-classes.mjs:105:37)"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "MaskedTextBox",
@@ -42,7 +42,7 @@
  {
   "name": "RichTextBox",
   "status": "FAIL",
-  "detail": "FAIL  new RichTextBox: Win32Exception: Cannot load the \"MsftEdit.DLL\" DLL into memory. | GetProcAddress DefWindowProcW -> table slot 9331 (stdcall:i32(p32,u32,u32,i32))"
+  "detail": "FAIL  new RichTextBox: Win32Exception: Cannot load the \"MsftEdit.DLL\" DLL into memory. | GetProcAddress DefWindowProcW -> table slot 9343 (stdcall:i32(p32,u32,u32,i32))"
  },
  {
   "name": "ComboBox",
@@ -101,8 +101,8 @@
  },
  {
   "name": "TrackBar",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "NumericUpDown",
@@ -136,28 +136,28 @@
  },
  {
   "name": "TabControl",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "ListView",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "TreeView",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "DataGridView",
-  "status": "FAIL",
-  "detail": "MISSING gdiplus!GdipGetClipBounds(2113929312, 69209840) | == threw: Error: win32Host: gdiplus!GdipGetClipBounds is not implemented"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "PropertyGrid",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:56729/win32-host/icon-host.mjs:116:65)"
+  "detail": "== threw: Error: StandardWasm gdiplus!GdipDrawImageRectRect: scaled or fractional drawing with InterpolationMode 6 (prefiltered Bicubic/HighQuality) is not implemented (source -0.5,-0.5,16,16 to device 0,0,7,8) |     at drawImage (http://127.0.0.1:59639/win32-host/gdiplus-images.mjs:333:19)"
  },
  {
   "name": "MenuStrip",
@@ -171,8 +171,8 @@
  },
  {
   "name": "StatusStrip",
-  "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:56729/win32-host/uxtheme-host.mjs:103:28)"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "ToolStripContainer",

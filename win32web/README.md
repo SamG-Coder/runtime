@@ -243,7 +243,7 @@ Still to do:
 `?control=<Name>` shows one standard control (`ControlGallery.cs`); `tools/gallery.mjs <wwwroot>
 <playwright-core dir> <outDir>` loads each in headless Edge, one page per control (a host gap ends the
 runtime, which managed code cannot catch), and writes `results.json` and a screenshot per control.
-`tools/gallery-results.json` is the latest run: 18 of 36 work.
+`tools/gallery-results.json` is the latest run: 33 of 37 work (see "Controls, second round" below).
 
 Working: Label, Button, CheckBox, RadioButton, TextBox, MaskedTextBox, GroupBox, Panel,
 FlowLayoutPanel, TableLayoutPanel, SplitContainer, PictureBox, MenuStrip, ToolStrip,
@@ -294,3 +294,30 @@ Gallery: 23 of 36. Remaining native controls: ComboBox (needs the list as a drop
 ListView, TreeView, DateTimePicker, MonthCalendar and RichTextBox (MsftEdit). Also: multiline EDIT,
 LinkLabel's measurable character ranges, GdipGetClipBounds, PropertyGrid's icon, StatusStrip's STATUS
 part 0.
+
+## Controls, second round (2026-12-05)
+
+`tools/gallery-results.json`: 33 of 37 gallery controls run. Still failing: RichTextBox (MsftEdit),
+DateTimePicker and MonthCalendar (no SysDateTimePick32 / SysMonthCal32 yet), and PropertyGrid (GDI+
+HighQualityBicubic image scaling, being recorded).
+
+New system classes in `win32-host/src/` (documented behaviour and Wine's geometry, marked TO RECORD
+where no Windows recording exists; anything not implemented is a named error):
+- **msctls_trackbar32** (`trackbar-class.mjs`): TrackBar.
+- **SysTabControl32** (`tabcontrol-class.mjs`): TabControl, one row of top tabs.
+- **SysTreeView32** (`treeview-class.mjs`): TreeView with lines, themed buttons, custom draw,
+  expansion and selection notifications, mouse and keyboard.
+- **SysHeader32** and **SysListView32** (`header-class.mjs`, `listview-class.mjs`): ListView's
+  Details view with themed column headers, column resizing, selection, custom draw and the LVM_*
+  queries WinForms uses.
+- **EDIT, multiline** (`edit-class.mjs`): line breaks, word wrap, vertical and horizontal scrolling,
+  window scroll bars, mouse selection and the navigation keys (TextBox with Multiline).
+
+General fixes found on the way:
+- Microsoft.Win32.Registry builds its Windows implementation for browser, so registry reads reach the
+  advapi32 host instead of a not-supported stub (LinkLabel).
+- uxtheme: a part without SIZINGTYPE stretches, as uxtheme does (it was drawn at its true size).
+- EDIT borders around window scroll bars use the recorded EP_EDITBORDER_HSCROLL/VSCROLL/HVSCROLL parts.
+- DefWindowProc: WM_SETREDRAW, and WM_KEYDOWN/WM_KEYUP/WM_CHAR defaults.
+- user32 DrawFocusRect; GDI+ GdipGetRegionScansCount and GdipGetRegionScans(I); 32-bpp icons
+  without an AND mask.
