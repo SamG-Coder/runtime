@@ -28,6 +28,7 @@ const codes = new Map([
     ["ArrowLeft", [0x25, true]], ["ArrowUp", [0x26, true]], ["ArrowRight", [0x27, true]], ["ArrowDown", [0x28, true]],
     ["Insert", [0x2d, true]], ["Delete", [0x2e, true]], ["Home", [0x24, true]], ["End", [0x23, true]],
     ["PageUp", [0x21, true]], ["PageDown", [0x22, true]],
+    ["PrintScreen", [0x2c, true]], ["Pause", [0x13]], ["ContextMenu", [0x5d, true]], ["MetaLeft", [0x5b, true]], ["MetaRight", [0x5c, true]],
     ["Semicolon", [0xba]], ["Equal", [0xbb]], ["Comma", [0xbc]], ["Minus", [0xbd]], ["Period", [0xbe]], ["Slash", [0xbf]],
     ["Backquote", [0xc0]], ["BracketLeft", [0xdb]], ["Backslash", [0xdc]], ["BracketRight", [0xdd]], ["Quote", [0xde]],
     ["IntlBackslash", [0xe2]],

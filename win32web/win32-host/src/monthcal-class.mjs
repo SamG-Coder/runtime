@@ -24,7 +24,16 @@
 // MCN_SELCHANGE / MCN_SELECT / MCN_GETDAYSTATE timing, navigation moving the selection by a month (without
 // MCS_NOSELCHANGEONNAV), the "Today:" caption (Windows' English resource), and colours set with MCM_SETCOLOR,
 // which the themed calendar does not use. Not implemented, so diagnosed: several months, week numbers,
-// MCS_NOTODAY, the zoomed-out (year, decade, century) views, other DPIs and calendars.
+// MCS_NOTODAY, other DPIs and calendars.
+// Win32Web, documented (Windows 7's calendar views; TO RECORD against a Windows oracle, including the cell
+// geometry, the labels' exact form and the zoom animation, which the host does not play): the zoomed-out views
+// MCMV_YEAR (the twelve months, abbreviated names), MCMV_DECADE (twelve years, the decade's ten and one either
+// side as trailing cells) and MCMV_CENTURY (twelve decades, "2000-2009", likewise). Their cells are a 4 x 3 grid
+// over the body and day-name rows [4, 33, 221, 139]. Clicking the title zooms out (not past MCMV_CENTURY),
+// clicking a cell zooms back in on it, the arrows move by a year, a decade or a century, and the footer's today
+// link returns to the month view with today selected. Each change sends MCN_VIEWCHANGE (NMVIEWCHANGE). The
+// selected cell is the one holding the selection, drawn as a selected grid cell; today's cell gets the today
+// frame. Arrows move between cells and Enter zooms in.
 
 import * as Dates from "./calendar-dates.mjs";
 
@@ -41,11 +50,12 @@ const MCM = { GETCURSEL: 0x1001, SETCURSEL: 0x1002, GETMAXSELCOUNT: 0x1003, SETM
 const CCM_SETUNICODEFORMAT = 0x2005, CCM_GETUNICODEFORMAT = 0x2006, CCM_SETVERSION = 0x2007, CCM_GETVERSION = 0x2008;
 const MCS_DAYSTATE = 0x1, MCS_MULTISELECT = 0x2, MCS_WEEKNUMBERS = 0x4, MCS_NOTODAYCIRCLE = 0x8, MCS_NOTODAY = 0x10,
     MCS_NOTRAILINGDATES = 0x40, MCS_SHORTDAYSOFWEEK = 0x80, MCS_NOSELCHANGEONNAV = 0x100;
-const MCN_SELECT = -746, MCN_GETDAYSTATE = -747, MCN_SELCHANGE = -749, NM_RELEASEDCAPTURE = -16;
+const MCN_SELECT = -746, MCN_GETDAYSTATE = -747, MCN_SELCHANGE = -749, MCN_VIEWCHANGE = -750, NM_RELEASEDCAPTURE = -16;
+const MCMV = { MONTH: 0, YEAR: 1, DECADE: 2, CENTURY: 3 };
 const MC_BORDERS = 2, MC_COLHEADERSPLITTER = 4, MC_GRIDCELLBACKGROUND = 5, MC_GRIDCELL = 6, MC_TRAILINGGRIDCELL = 8, MC_NAVNEXT = 10, MC_NAVPREV = 11;
 const MCGCB_SELECTED = 1, MCGCB_HOT = 2, MCGCB_SELECTEDHOT = 3, MCGCB_SELECTEDNOTFOCUSED = 4, MCGC_TODAY = 4, TMT_TEXTCOLOR = 3803;
 const MCHT = { NOWHERE: 0, TITLE: 0x10000, CALENDAR: 0x20000, TODAYLINK: 0x30000, NEXT: 0x1000000, PREV: 0x2000000 };
-const VK = { PRIOR: 0x21, NEXT: 0x22, END: 0x23, HOME: 0x24, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28 };
+const VK = { RETURN: 0x0d, SPACE: 0x20, PRIOR: 0x21, NEXT: 0x22, END: 0x23, HOME: 0x24, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28 };
 const DT_CENTER = 0x1, DT_RIGHT = 0x2, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_NOPREFIX = 0x800, TRANSPARENT = 1;
 const todayCaption = "Today: ";
 const COLOR_ACTIVECAPTION = 2, COLOR_WINDOW = 5, COLOR_WINDOWTEXT = 8, COLOR_GRAYTEXT = 17;
@@ -61,6 +71,29 @@ const layout = {
 const cellRect = (row, column) => [layout.gridLeft + column * layout.cellWidth, layout.gridTop + row * layout.rowHeight,
     layout.gridLeft + (column + 1) * layout.cellWidth, layout.gridTop + (row + 1) * layout.rowHeight];
 const inside = ([l, t, r, b], x, y) => x >= l && x < r && y >= t && y < b;
+// The zoomed-out views' 4 x 3 cells over the body [4, 33, 221, 139].
+const zoomArea = [4, 33, 221, 139];
+function zoomCellRect(index) {
+    const [l, t, r, b] = zoomArea, column = index % 4, row = Math.floor(index / 4);
+    return [l + Math.floor(column * (r - l) / 4), t + Math.floor(row * (b - t) / 3), l + Math.floor((column + 1) * (r - l) / 4), t + Math.floor((row + 1) * (b - t) / 3)];
+}
+// The cells of a zoomed-out view around `shown`: { label, start (the first day it covers), trailing, contains(date) }.
+function zoomCells(viewKind, shown) {
+    if (viewKind === MCMV.YEAR)
+        return Array.from({ length: 12 }, (_, i) => ({ label: Dates.abbreviatedMonthName(i + 1), start: { ...shown, month: i + 1, day: 1 }, trailing: false,
+            contains: date => date.year === shown.year && date.month === i + 1 }));
+    const span = viewKind === MCMV.DECADE ? 1 : 10, base = Math.floor(shown.year / (span * 10)) * span * 10 - span;
+    return Array.from({ length: 12 }, (_, i) => {
+        const first = base + i * span;
+        return { label: span === 1 ? String(first) : `${first}-\n${first + 9}`, start: { ...shown, year: first, month: 1, day: 1 },
+            trailing: i === 0 || i === 11, contains: date => date.year >= first && date.year < first + span };
+    });
+}
+function zoomTitle(viewKind, shown) {
+    if (viewKind === MCMV.YEAR) return String(shown.year);
+    const span = viewKind === MCMV.DECADE ? 10 : 100, base = Math.floor(shown.year / span) * span;
+    return `${base}-${base + span - 1}`;
+}
 
 export function createMonthCalendarClass(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
@@ -75,7 +108,7 @@ export function createMonthCalendarClass(context) {
             const now = Dates.today();
             calendars.set(hwnd >>> 0, calendar = { today: now, todaySet: false, selection: [now, now], shown: Dates.firstOfMonth(now),
                 maxSelection: 7, firstDay: null, range: [null, null], monthDelta: 1, colors: [], font: 0, setFont: 0, bold: 0,
-                focused: false, hot: null, selecting: null, dayStates: new Map() });
+                focused: false, hot: null, selecting: null, dayStates: new Map(), view: MCMV.MONTH, hotCell: -1 });
         }
         return calendar;
     }
@@ -176,11 +209,40 @@ export function createMonthCalendarClass(context) {
         }
     }
 
+    // The zoomed-out views (see the header).
+    function setView(hwnd, next) {
+        const calendar = stateOf(hwnd), previous = calendar.view;
+        if (next === previous) return;
+        calendar.view = next;
+        calendar.hotCell = -1;
+        invalidate(hwnd);
+        notify(hwnd, MCN_VIEWCHANGE, at => { view().setUint32(at + 12, previous, true); view().setUint32(at + 16, next, true); }, 20);
+    }
+    // A zoomed-out view's arrows: a year, a decade or a century.
+    const zoomStep = viewKind => viewKind === MCMV.YEAR ? 12 : viewKind === MCMV.DECADE ? 120 : 1200;
+    // Zooms in on a cell: a month of the year view shows that month; a year or decade, the next view in.
+    function zoomIn(hwnd, cell) {
+        const calendar = stateOf(hwnd);
+        if (calendar.view === MCMV.YEAR) { show(hwnd, cell.start); setView(hwnd, MCMV.MONTH); return; }
+        const year = calendar.view === MCMV.DECADE ? cell.start.year : cell.start.year + (calendar.shown.year % 10);
+        show(hwnd, { ...calendar.shown, year, day: 1 });
+        setView(hwnd, calendar.view - 1);
+    }
+
     function hitTest(hwnd, clientX, clientY) {
         const calendar = stateOf(hwnd), [ox, oy] = origin(hwnd), x = clientX - ox, y = clientY - oy;
         if (inside(layout.previous, x, y)) return { hit: MCHT.TITLE | MCHT.PREV | 3 };
         if (inside(layout.next, x, y)) return { hit: MCHT.TITLE | MCHT.NEXT | 3 };
         if (inside(layout.title, x, y)) return { hit: MCHT.TITLE };
+        if (calendar.view !== MCMV.MONTH) {
+            if (inside(zoomArea, x, y)) {
+                const cells = zoomCells(calendar.view, calendar.shown);
+                const index = cells.findIndex((_, i) => inside(zoomCellRect(i), x, y));
+                if (index >= 0) return { hit: MCHT.CALENDAR | 1, date: cells[index].start, cell: index };
+            }
+            if (!(style(hwnd) & MCS_NOTODAY) && inside(layout.footer, x, y)) return { hit: MCHT.TODAYLINK, date: calendar.today };
+            return inside(layout.calendar, x, y) ? { hit: 0x100000 } : { hit: MCHT.NOWHERE };
+        }
         if (inside(layout.dayRow, x, y)) return { hit: MCHT.CALENDAR | 2 };
         const column = Math.floor((x - layout.gridLeft) / layout.cellWidth), row = Math.floor((y - layout.gridTop) / layout.rowHeight);
         if (row >= 0 && row < 6 && column >= 0 && column < 7) {
@@ -203,6 +265,15 @@ export function createMonthCalendarClass(context) {
     // the bold font. No border, no hot cell.
     // Win32Web: the geometry is the recorded themed layout (225 x 160), not v5's font-dependent one (TO
     // RECORD: comctl32 v5's MCM_GETMINREQRECT and cell sizes for the control's font).
+    // A zoomed-out cell's label: one line centred, or two (a century view's decade) centred as a block.
+    function zoomText(hdc, frame, label, [l, t, r, b]) {
+        const lines = label.split("\n");
+        const lineHeight = withFrame(inner => { call("gdi32!GetTextExtentPoint32W", hdc, writeString(inner, "0"), 1, inner + 16); return view().getInt32(inner + 20, true); });
+        const top = t + Math.floor((b - t - lineHeight * lines.length) / 2);
+        lines.forEach((line, i) => call("user32!DrawTextW", hdc, writeString(frame + 200, line), line.length,
+            writeRect(frame + 32, [l, top + i * lineHeight, r, top + (i + 1) * lineHeight]), DT_CENTER | DT_SINGLELINE | DT_NOPREFIX));
+    }
+
     function paintClassic(hwnd, hdc, frame) {
         const calendar = fonts(hwnd), s = style(hwnd), [width, height] = monthCalendarSize, [ox, oy] = origin(hwnd);
         const sys = index => call("user32!GetSysColor", index);
@@ -218,10 +289,22 @@ export function createMonthCalendarClass(context) {
             call("gdi32!SetBkMode", hdc, TRANSPARENT);
             call("gdi32!SelectObject", hdc, calendar.bold);
             call("gdi32!SetTextColor", hdc, sys(COLOR_WINDOW));
-            text(Dates.formatDate(calendar.shown, Dates.yearMonthPicture()), layout.title, DT_CENTER | DT_VCENTER);
+            text(calendar.view === MCMV.MONTH ? Dates.formatDate(calendar.shown, Dates.yearMonthPicture()) : zoomTitle(calendar.view, calendar.shown),
+                layout.title, DT_CENTER | DT_VCENTER);
             call("user32!DrawFrameControl", hdc, writeRect(frame, layout.previous), DFC_SCROLL, DFCS_SCROLLLEFT);
             call("user32!DrawFrameControl", hdc, writeRect(frame, layout.next), DFC_SCROLL, DFCS_SCROLLRIGHT);
             call("gdi32!SelectObject", hdc, calendar.font);
+            if (calendar.view !== MCMV.MONTH) {
+                zoomCells(calendar.view, calendar.shown).forEach((cell, index) => {
+                    const rect = zoomCellRect(index), isSelected = cell.contains(calendar.selection[0]);
+                    if (isSelected) fill(rect, sys(COLOR_ACTIVECAPTION));
+                    if (cell.contains(calendar.today) && !(s & MCS_NOTODAYCIRCLE)) frameRect(rect, red);
+                    call("gdi32!SetTextColor", hdc, sys(isSelected ? COLOR_WINDOW : cell.trailing ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+                    zoomText(hdc, frame, cell.label, rect);
+                });
+                paintClassicFooter();
+                return;
+            }
             call("gdi32!SetTextColor", hdc, sys(COLOR_ACTIVECAPTION));
             for (let column = 0; column < 7; column++) {
                 const [l, , r] = cellRect(0, column);
@@ -243,7 +326,9 @@ export function createMonthCalendarClass(context) {
                 const right = rect[2] - Math.floor((layout.cellWidth - numberWidth) / 2);
                 text(String(date.day), [right - numberWidth, rect[1], right, rect[3]], DT_RIGHT | DT_VCENTER | 0x100); // DT_NOCLIP
             }
-            if (!(s & MCS_NOTODAY)) {
+            paintClassicFooter();
+            function paintClassicFooter() {
+                if (s & MCS_NOTODAY) return;
                 if (!(s & MCS_NOTODAYCIRCLE)) frameRect(layout.todayFrame, red);
                 call("gdi32!SelectObject", hdc, calendar.bold);
                 call("gdi32!SetTextColor", hdc, sys(COLOR_WINDOWTEXT));
@@ -287,9 +372,28 @@ export function createMonthCalendarClass(context) {
                 call("gdi32!SelectObject", hdc, calendar.font);
                 call("gdi32!SetBkMode", hdc, TRANSPARENT);
                 call("gdi32!SetTextColor", hdc, themeColor(MC_GRIDCELL, 0));
-                text(Dates.formatDate(calendar.shown, Dates.yearMonthPicture()), layout.title, DT_CENTER | DT_VCENTER);
+                text(calendar.view === MCMV.MONTH ? Dates.formatDate(calendar.shown, Dates.yearMonthPicture()) : zoomTitle(calendar.view, calendar.shown),
+                    layout.title, DT_CENTER | DT_VCENTER);
                 draw(MC_NAVPREV, 1, layout.previous);
                 draw(MC_NAVNEXT, 1, layout.next);
+                if (calendar.view !== MCMV.MONTH) {
+                    const todayColor = themeColor(MC_GRIDCELL, MCGC_TODAY);
+                    zoomCells(calendar.view, calendar.shown).forEach((cell, index) => {
+                        const rect = zoomCellRect(index), isSelected = cell.contains(calendar.selection[0]), isHot = index === calendar.hotCell;
+                        if (isSelected) draw(MC_GRIDCELLBACKGROUND, isHot ? MCGCB_SELECTEDHOT : calendar.focused ? MCGCB_SELECTED : MCGCB_SELECTEDNOTFOCUSED, rect);
+                        else if (isHot) draw(MC_GRIDCELLBACKGROUND, MCGCB_HOT, rect);
+                        if (cell.contains(calendar.today) && !(s & MCS_NOTODAYCIRCLE)) frameRect(rect, todayColor);
+                        call("gdi32!SetTextColor", hdc, cell.trailing ? themeColor(MC_TRAILINGGRIDCELL, 0) : themeColor(MC_GRIDCELL, 0));
+                        zoomText(hdc, frame, cell.label, rect);
+                    });
+                    if (!(s & MCS_NOTODAY)) {
+                        if (!(s & MCS_NOTODAYCIRCLE)) frameRect(layout.todayFrame, todayColor);
+                        call("gdi32!SetTextColor", hdc, themeColor(MC_GRIDCELL, 0));
+                        const caption = todayCaption + Dates.formatDate(calendar.today, Dates.shortDatePicture());
+                        text(caption, [layout.todayFrame[2] + layout.todayTextGap, layout.footer[1], width, layout.footer[3]], DT_VCENTER);
+                    }
+                    return;
+                }
                 for (let column = 0; column < 7; column++) {
                     const [l, , r] = cellRect(0, column);
                     const day = (firstDay(calendar) + column) % 7;
@@ -351,6 +455,15 @@ export function createMonthCalendarClass(context) {
                 calendars.delete(hwnd);
                 break;
             case WM_MOUSEMOVE: {
+                if (calendar.view !== MCMV.MONTH) {
+                    const { cell = -1 } = hitTest(hwnd, lparam << 16 >> 16, lparam >> 16);
+                    if (cell !== calendar.hotCell) {
+                        calendar.hotCell = cell;
+                        invalidate(hwnd);
+                        withFrame(frame => { [16, 0x2, hwnd, 0].forEach((v, i) => view().setInt32(frame + 4 * i, v, true)); call("user32!TrackMouseEvent", frame); });
+                    }
+                    return 0;
+                }
                 const x = lparam << 16 >> 16, y = lparam >> 16, { date } = hitTest(hwnd, x, y);
                 if (calendar.selecting && date && (style(hwnd) & MCS_MULTISELECT)) {
                     const anchor = calendar.selecting, span = Math.abs(Dates.compareDates(date, anchor));
@@ -364,16 +477,26 @@ export function createMonthCalendarClass(context) {
                 }
                 return 0;
             }
-            case WM_MOUSELEAVE: if (calendar.hot) { calendar.hot = null; invalidate(hwnd); } return 0;
+            case WM_MOUSELEAVE: if (calendar.hot || calendar.hotCell >= 0) { calendar.hot = null; calendar.hotCell = -1; invalidate(hwnd); } return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
                 if (windows.getFocus?.() !== hwnd && (style(hwnd) & 0x40000000)) call("user32!SetFocus", hwnd);
                 const [width, height] = clientSize(hwnd), px = lparam << 16 >> 16, py = lparam >> 16;
                 // A drop-down closes, unchanged, on a press outside it (it holds the capture while open).
                 if (calendar.dropDown && (px < 0 || py < 0 || px >= width || py >= height)) { calendar.dropDown.close(false); return 0; }
-                const { hit, date } = hitTest(hwnd, px, py);
+                const { hit, date, cell } = hitTest(hwnd, px, py);
+                if (calendar.view !== MCMV.MONTH) {
+                    const step = zoomStep(calendar.view);
+                    if (hit === (MCHT.TITLE | MCHT.PREV | 3)) show(hwnd, Dates.addMonths(calendar.shown, -step));
+                    else if (hit === (MCHT.TITLE | MCHT.NEXT | 3)) show(hwnd, Dates.addMonths(calendar.shown, step));
+                    else if (hit === MCHT.TITLE) { if (calendar.view < MCMV.CENTURY) setView(hwnd, calendar.view + 1); }
+                    else if (cell !== undefined) zoomIn(hwnd, zoomCells(calendar.view, calendar.shown)[cell]);
+                    else if (hit === MCHT.TODAYLINK) { setView(hwnd, MCMV.MONTH); select(hwnd, calendar.today); notifySelection(hwnd, MCN_SELECT); }
+                    invalidate(hwnd);
+                    return 0;
+                }
                 if (hit === (MCHT.TITLE | MCHT.PREV | 3)) { navigate(hwnd, -calendar.monthDelta); return 0; }
                 if (hit === (MCHT.TITLE | MCHT.NEXT | 3)) { navigate(hwnd, calendar.monthDelta); return 0; }
-                if (hit === MCHT.TITLE) throw failCalendar("the zoomed-out (year, decade) views are not implemented");
+                if (hit === MCHT.TITLE) { setView(hwnd, MCMV.YEAR); return 0; }
                 if (date && inRange(calendar, date)) {
                     select(hwnd, date);
                     if (hit !== MCHT.TODAYLINK) { calendar.selecting = date; if (!calendar.dropDown) call("user32!SetCapture", hwnd); }
@@ -394,6 +517,21 @@ export function createMonthCalendarClass(context) {
             case WM_CAPTURECHANGED: if (calendar.dropDown) return 0; if (calendar.selecting) { calendar.selecting = null; notify(hwnd, NM_RELEASEDCAPTURE); } return 0;
             case WM_KEYDOWN: {
                 const key = wparam & 0xffff, current = calendar.selection[0];
+                if (calendar.view !== MCMV.MONTH) {
+                    // Arrows move the shown month, year or decade by a cell (a row up or down); Enter zooms in.
+                    const unit = zoomStep(calendar.view) / 12;
+                    const moves = { [VK.LEFT]: -unit, [VK.RIGHT]: unit, [VK.UP]: -4 * unit, [VK.DOWN]: 4 * unit, [VK.PRIOR]: -12 * unit, [VK.NEXT]: 12 * unit };
+                    if (key === VK.RETURN || key === VK.SPACE) {
+                        const cells = zoomCells(calendar.view, calendar.shown);
+                        const cell = cells.find(c => c.contains(calendar.shown) && !c.trailing) ?? cells.find(c => c.contains(calendar.shown));
+                        if (cell) zoomIn(hwnd, cell);
+                        return 0;
+                    }
+                    if (moves[key] === undefined) break;
+                    show(hwnd, Dates.addMonths(calendar.shown, moves[key]));
+                    invalidate(hwnd);
+                    return 0;
+                }
                 const target = { [VK.LEFT]: Dates.addDays(current, -1), [VK.RIGHT]: Dates.addDays(current, 1), [VK.UP]: Dates.addDays(current, -7),
                     [VK.DOWN]: Dates.addDays(current, 7), [VK.PRIOR]: Dates.addMonths(current, -1), [VK.NEXT]: Dates.addMonths(current, 1),
                     [VK.HOME]: Dates.firstOfMonth(current), [VK.END]: { ...current, day: Dates.daysInMonth(current.year, current.month) } }[key];
@@ -489,8 +627,13 @@ export function createMonthCalendarClass(context) {
                     return layout.todayFrame[2] - layout.todayFrame[0] + layout.todayTextGap + view().getInt32(frame, true);
                 } finally { call("gdi32!DeleteDC", dc); }
             });
-            case MCM.GETCURRENTVIEW: return 0; // MCMV_MONTH
-            case MCM.SETCURRENTVIEW: if ((lparam | 0) !== 0) throw failCalendar("the zoomed-out (year, decade) views are not implemented"); return 1;
+            case MCM.GETCURRENTVIEW: return calendar.view;
+            case MCM.SETCURRENTVIEW: {
+                const next = lparam | 0;
+                if (next < MCMV.MONTH || next > MCMV.CENTURY) return 0;
+                setView(hwnd, next);
+                return 1;
+            }
             case MCM.GETCALENDARCOUNT: return 1;
             case MCM.GETCALID: return 1; // CAL_GREGORIAN
             case MCM.SETCALID: if ((wparam | 0) !== 1) throw failCalendar("calendars other than Gregorian are not implemented"); return 0;

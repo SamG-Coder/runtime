@@ -270,6 +270,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         ...createDpiAwareness(value => { errors.system = value; }, windows),
         getDC: hwnd => displayContexts.getDC(hwnd),
         getWindowDC: hwnd => displayContexts.getWholeWindowDC(hwnd),
+        getDCEx: (hwnd, region, flags) => displayContexts.getDCEx(hwnd, region, flags),
         releaseDC: displayContexts.releaseDC,
         getDeviceCaps: displayContexts.getDeviceCaps,
         isWindow: handle => windows.hasWindow(handle) ? 1 : 0,

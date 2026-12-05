@@ -24,6 +24,7 @@ const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
 const { createImageListHost } = await import(base + 'imagelist-host.mjs');
 const { createVersionHost } = await import(base + 'version-host.mjs');
+const { createPictureHost } = await import(base + 'picture-host.mjs');
 const { useIconImages } = await import(base + 'window-cursor.mjs');
 const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
@@ -123,7 +124,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     registerDesktopSystemModules(libraries);
 
     const registry = { ...windowsScalars, ...windowsClock,
-        ...createPlatformServices({ windows, callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args) }) };
+        ...createPlatformServices({ windows, callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args),
+            functionPointer: thunk }) };
     Object.assign(registry, createUser32Registry(windows, {}));
     Object.assign(registry, createWindowClassQueries(windows));
     windows.useMemory(memory);
@@ -338,6 +340,20 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         log?.(`GetProcAddress ${entry} -> table slot ${index} (${signature})`);
         return index;
     };
+
+    // Host-made COM objects (oleaut32's OLE picture) live in guest memory: a bump allocator over runtime pages
+    // for their small blocks, and guest function pointers (thunks) for their vtables.
+    let guestHeapAt = 0, guestHeapEnd = 0;
+    const allocateGuest = bytes => {
+        const size = (bytes + 7) & ~7;
+        if (size > 0x8000) return rt.allocPages(Math.ceil(size / 0x10000));
+        if (guestHeapAt + size > guestHeapEnd) { guestHeapAt = rt.allocPages(1); guestHeapEnd = guestHeapAt + 0x10000; }
+        const at = guestHeapAt;
+        guestHeapAt += size;
+        return at;
+    };
+    Object.assign(registry, createPictureHost({ memory: () => memory, allocate: allocateGuest, makeFunction: thunk,
+        callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args), registry }));
 
     const camel = entry => entry[0].toLowerCase() + entry.slice(1);
     const seen = new Map();

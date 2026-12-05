@@ -63,7 +63,7 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
     return {
         // The acquireWindowDC arguments for a client-area DC of hwnd. clip, when given, is the
         // update region in client coordinates.
-        clientDC(hwnd, clip) {
+        clientDC(hwnd, clip, clipping_ = undefined) {
             hwnd >>>= 0;
             if (hwnd === 0) return screenDC();
             const top = topLevel(hwnd);
@@ -78,7 +78,7 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             const surface = surfaceOf(top, outerRight - outerLeft, outerBottom - outerTop);
             const origin = [left - outerLeft, topEdge - outerTop];
             if (!shown) return { surface, origin, visible: [] };
-            let visible = offsetRegion(clipping.clientRegion(hwnd), -left, -topEdge);
+            let visible = offsetRegion(clipping.clientRegion(hwnd, clipping_), -left, -topEdge);
             if (clip) visible = intersectRegions(visible, clip);
             // What a blit reads from this DC (Stage 631): Windows reads the screen, unclipped by the DC's
             // visible region, so pixels under clipped children are the children's. Children paint into
