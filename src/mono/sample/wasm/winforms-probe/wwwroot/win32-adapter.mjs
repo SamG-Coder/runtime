@@ -476,11 +476,24 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     // The JSPI suspending stubs (GetMessageW, WaitMessage, MsgWaitForMultipleObjectsEx; see StubGen
     // --suspending): the host returns a Promise when it must wait for the page (an empty queue), and
     // the app's wasm stack stays suspended until it settles, while the browser keeps running.
+    // A message loop that always finds a message waiting (a 1 ms timer, a render loop whose swap cannot
+    // wait because a host frame is under it) would never return to the browser: no presentation, no input,
+    // GPU work queued without end. The suspending waits therefore let the page run (one macrotask) once
+    // yieldInterval ms have passed without the app's thread having waited, before answering.
+    const yieldInterval = 50;
+    let lastYield = performance.now();
+    const channel = new MessageChannel();
+    const pageTurns = [];
+    channel.port1.onmessage = () => pageTurns.shift()?.();
+    const pageTurn = () => new Promise(resolve => { pageTurns.push(resolve); channel.port2.postMessage(0); });
     async function callSuspending(module, entry, args) {
         const f = resolve(module, entry);
         if (!f) return call(module, entry, args); // the same named error
+        if (performance.now() - lastYield > yieldInterval) { await pageTurn(); lastYield = performance.now(); }
         errors.system = 0;
-        const value = await f(...args);
+        let value = f(...args);
+        // A Promise: the host waited for the page (an empty queue), which is the page's turn.
+        if (value && typeof value.then === 'function') { value = await value; lastYield = performance.now(); }
         return finish(value);
     }
     // native/win32-direct-calls.c: DispatchMessageW, SendMessageW and CallWindowProcW ask here first. A
@@ -521,6 +534,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     // it may (no JavaScript frame under it): the presentation barrier that paces render loops which never
     // wait for a message, as a vsync'd swap paces them on Windows.
     const swapBuffers = window => { call('glfw3.dll', 'glfwSwapBuffers', [window]); return hostDepth === 0; };
-    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+    // A wait for the next animation frame is the page's turn too (callSuspending's yieldInterval).
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => { lastYield = performance.now(); resolve(); }));
     return { call, callSuspending, target, swapBuffers, nextFrame, missing, windows, gdi, gl, glfw };
 }
