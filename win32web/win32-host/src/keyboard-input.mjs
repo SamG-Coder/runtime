@@ -1,5 +1,6 @@
 import { keyboardState, mapVirtualKey } from "./keyboard-layout.mjs";
 import { threadMessageQueue } from "./window-messages.mjs";
+import { caretState } from "./window-caret.mjs";
 
 // Stage 374 (#329 lane C): browser keyboard events become the guest's keyboard input. Each
 // keydown or keyup updates the thread key state and posts WM_KEYDOWN/WM_KEYUP (or the WM_SYS*
@@ -112,14 +113,17 @@ export function createKeyboardInput(windows) {
 // Text without key strokes (an IME, dictation, an on-screen keyboard) only reaches an editable element, so the
 // element's keyboard focus is handed to an invisible text area inside it: its key events bubble to the element
 // as before, and the text it receives is posted as characters and cleared. A key pressed while an input method
-// composes is not suppressed, or the composition would never start; it is posted as VK_PROCESSKEY.
-export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }) {
+// composes is not suppressed, or the composition would never start; it is posted as VK_PROCESSKEY. The text
+// area moves to the guest's caret when a composition starts, so the browser opens the input method's candidate
+// window there; scale() is screen pixels per element CSS pixel (as the mouse input's scale, inverted).
+export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }, { scale = () => 1 } = {}) {
     const deliver = createKeyboardInput(windows);
     const listener = event => {
         try {
             // keyCode 229 marks a key an input method took (Chrome and Edge send it for the key that starts a
             // composition, before isComposing is set).
             const composing = event.isComposing || event.keyCode === 229;
+            if (composing && area) followCaret();
             if (deliver({ type: event.type, code: event.code, repeat: event.repeat,
                 numLock: event.getModifierState?.("NumLock"), composing }) !== null && !composing) event.preventDefault();
         } catch (error) {
@@ -135,9 +139,15 @@ export function attachKeyboardInput(element, windows, onUnsupported = error => {
         try { deliver.text(value); } catch (error) { onUnsupported(error); }
     };
     const onInput = event => { if (!composing && !event.isComposing) flush(); };
-    const onCompositionStart = () => { composing = true; };
+    const followCaret = () => {
+        const point = caretState(windows).screenPosition();
+        if (!point) return;
+        const factor = scale() || 1;
+        Object.assign(area.style, { left: point[0] / factor + "px", top: point[1] / factor + "px", height: Math.max(1, point[2] / factor) + "px" });
+    };
+    const onCompositionStart = () => { composing = true; followCaret(); };
     const onCompositionEnd = () => { composing = false; flush(); };
-    const onFocus = event => { if (event.target === element) area.focus({ preventScroll: true }); };
+    const onFocus = event => { if (event.target === element) { followCaret(); area.focus({ preventScroll: true }); } };
     if (area) {
         area.setAttribute("aria-hidden", "true");
         area.setAttribute("autocomplete", "off");
