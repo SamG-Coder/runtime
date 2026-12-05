@@ -87,6 +87,8 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         const { close } = entry;
         if (margin) Object.assign(close.style, { top: 8 / scale + "px", right: 8 / scale + "px", width: 34 / scale + "px",
             height: 23 / scale + "px", padding: "0", color: "transparent" });
+        // A window without a browser-drawn frame (a pop-up such as a combo box's list) has no close button.
+        close.style.display = margin ? "" : "none";
         client.style.left = (clientLeft - left) / scale + "px";
         client.style.top = (clientTop - top) / scale + "px";
         client.style.width = (clientRight - clientLeft) / scale + "px";

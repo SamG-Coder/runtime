@@ -252,11 +252,21 @@ export function createWindowState() {
         return true;
     }
 
+    // WinWAM (documented, TO RECORD): the window that takes activation when the active window's tree
+    // (handle) goes away: its owner when that is visible and enabled, else the topmost other visible,
+    // enabled top-level window; 0 when there is none.
+    function successor(handle) {
+        const eligible = window => window && windows.has(window) && !within(window, handle) && !windows.get(window).attributes.messageOnly &&
+            (windows.get(window).style & visibleStyle) !== 0 && (windows.get(window).style & disabledStyle) === 0;
+        const owner = ownerOf(activeWindow);
+        if (eligible(owner)) return owner;
+        return zOrder.find(window => window !== activeWindow && eligible(window)) ?? 0;
+    }
+
     function releaseActivation(handle) {
         if (activeWindow === 0 || !within(activeWindow, handle)) return;
-        if (zOrder.some(other => other !== activeWindow && windows.has(other) && !within(other, handle) &&
-            (windows.get(other).style & visibleStyle) !== 0))
-            throw Error("StandardWasm: destroying the active window while another visible window could take activation is not implemented by this host");
+        const next = successor(handle);
+        if (next) { activate(next, 1); return; }
         deactivateThread();
     }
 
@@ -266,9 +276,8 @@ export function createWindowState() {
     // DefWindowProc closes the IME status window (WM_IME_NOTIFY). Recorded with ReferenceForm on a private desktop.
     function releaseShownActivation(handle) {
         if (activeWindow === 0 || !within(activeWindow, handle)) return;
-        if (zOrder.some(other => other !== activeWindow && windows.has(other) && !within(other, handle) &&
-            (windows.get(other).style & visibleStyle) !== 0))
-            throw Error("StandardWasm: destroying the active window while another visible window could take activation is not implemented by this host");
+        const next = successor(handle);
+        if (next) { activate(next, 1); return; }
         activeWindow = 0;
         const previous = focusedWindow;
         focusChange++;

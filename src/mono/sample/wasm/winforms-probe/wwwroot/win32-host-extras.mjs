@@ -167,6 +167,12 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return registry["gdi32!CreateCompatibleDC"](state, 0);
     };
 
+    // GetComboBoxInfo(hwnd, COMBOBOXINFO*): CB_GETCOMBOBOXINFO, as Windows implements it.
+    registry["user32!GetComboBoxInfo"] = (state, hwnd, info) => {
+        if (!windows.hasWindow(hwnd >>> 0)) { state.system = 1400; return 0; }
+        return windows.dispatchWindowMessage(hwnd >>> 0, 0x0164, 0, info | 0) | 0;
+    };
+
     // GetThreadLocale: the thread's LCID. The hosts model an en-US machine (the US keyboard layout
     // 0x04090409, UI language 0x409), so 0x0409, en-US.
     registry["kernel32!GetThreadLocale"] = () => 0x0409;

@@ -35,6 +35,7 @@ import { createProgressClass } from "./progress-class.mjs";
 import { createListBoxClass } from "./listbox-class.mjs";
 import { createScrollBarClass } from "./scrollbar-class.mjs";
 import { systemMetric } from "./system-metrics.mjs";
+import { createComboBoxClasses } from "./combobox-class.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -85,7 +86,7 @@ const typeNames = ["BS_PUSHBUTTON", "BS_DEFPUSHBUTTON", "BS_CHECKBOX", "BS_AUTOC
 // beginPaint and endPaint, for WM_PAINT; Stage 520), windowDC() (display-context.mjs's DCs, for EDIT's
 // redraw and border; Stage 521) }.
 // Returns [{ name, style, extraBytes, cursor, procedure(hwnd, message, wparam, lparam) }].
-export function createSystemClasses({ memory, windows, defWindowProc: basicDefault, mouse, windowPaint, windowDC }) {
+export function createSystemClasses({ memory, windows, defWindowProc: basicDefault, mouse, windowPaint, windowDC, createWindow }) {
     // The launch's native registry (gdi32, user32 DrawTextW, uxtheme), connected by resource-host
     // once it exists; painting uses it.
     let native = null;
@@ -678,7 +679,10 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
             parentOf, idOf, style, clientSize, cursor: arrow }),
         // WinWAM: user32's scroll bar control (scrollbar-class.mjs).
         createScrollBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, style, clientSize, systemMetric, cursor: arrow })
+            parentOf, style, clientSize, systemMetric, cursor: arrow }),
+        // WinWAM: user32's combo box and its drop-down list (combobox-class.mjs).
+        ...createComboBoxClasses({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, idOf, style, clientSize, systemMetric, createWindow, cursor: arrow })
     ];
     // Connects the launch's native registry for painting.
     classes.useNativeRegistry = registry => { native = registry; };

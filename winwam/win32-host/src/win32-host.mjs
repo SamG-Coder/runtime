@@ -131,13 +131,17 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         const libraryName = "standardwasm-system-classes-" + nextSystemClassLibrary++ + ".dll";
         systemClasses = createSystemClasses({ memory, windows, mouse: mouseState(windows),
             defWindowProc: createDefaultWindowProcedure(memory, windows), windowPaint: () => paint.imports,
-            windowDC: () => displayContexts });
+            windowDC: () => displayContexts,
+            // WinWAM: composite controls (ComboBox) create their parts with the host's own CreateWindowExW.
+            createWindow: (...args) => createWindowExW(...args) });
         dynamicLibraries.registerLibrary(libraryName, new Map(systemClasses.map(({ name, procedure }) =>
             [name + "WindowProcedure", { signature: windowProcedureSignature, invoke: procedure }])), true);
         const library = dynamicLibraries.getModuleHandle(libraryName);
         for (const { name, procedure, ...fields } of systemClasses)
             classes.registerSystemClass(name, { ...fields, procedure: dynamicLibraries.getProcAddress(library, name + "WindowProcedure") });
     }
+    // (Declared before use by the system classes' createWindow, which runs only after the host exists.)
+    let createWindowExW;
     const bindProcedure = token => isProcedure(token)
         ? (handle, message, wparam, lparam) => dynamicLibraries.invoke(token, windowProcedureSignature, handle, message, wparam, lparam)
         : undefined;
@@ -145,6 +149,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     const displayContexts = createDisplayContexts(windows, hwnd => classes.style(windows.getWindowClass(hwnd)),
         displayCapabilities, gdi);
     const paint = createWindowPaint(memory, windows, displayContexts, setError);
+    createWindowExW = createWindowCreation(memory, windows, classes, bindProcedure, setError, windowCreationMetrics);
     const getWindowLong = (handle, index) => windows.getWindowLong(handle, index, setError);
     function setWindowLong(handle, index, token) {
         // Stage 449: GWLP_HWNDPARENT sets a top-level window's owner (Form.Owner).
@@ -280,7 +285,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         setClassLongW: (hwnd, index, procedure) => classes.setClassProcedure(windows.getWindowClass(hwnd), index, procedure),
         registerClassW: classes.registerClassW,
         getClassInfoW: classes.getClassInfoW,
-        createWindowExW: createWindowCreation(memory, windows, classes, bindProcedure, setError, windowCreationMetrics),
+        createWindowExW,
         ...createWindowRectQueries(memory, windows, setError),
         redrawWindow: createRedrawWindow(memory, windows, setError),
         ...paint.imports,
