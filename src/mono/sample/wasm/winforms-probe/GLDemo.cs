@@ -86,6 +86,7 @@ void main()
         var clock = Stopwatch.StartNew();
         double angle = 0, lastTime = 0, fpsWindowStart = 0;
         int framesInWindow = 0;
+        double renderSeconds = 0; // time inside Render this window: the frame's own cost, without the loop's waits
 
         form.Load += (_, _) =>
         {
@@ -165,9 +166,10 @@ void main()
             }
         }
 
-        glControl.Paint += (_, _) =>
+        void Render()
         {
             double now = clock.Elapsed.TotalSeconds;
+            long renderStart = Stopwatch.GetTimestamp();
             if (spin.Checked) angle += (now - lastTime) * 1.5;
             lastTime = now;
             glControl.MakeCurrent();
@@ -202,21 +204,27 @@ void main()
             GL.BindVertexArray(quadVao);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 6);
             glControl.SwapBuffers();
+            renderSeconds += Stopwatch.GetElapsedTime(renderStart).TotalSeconds;
 
             framesInWindow++;
             if (now - fpsWindowStart >= 1)
             {
                 double fps = framesInWindow / (now - fpsWindowStart);
-                status.Text = $"{fps:F1} fps (app-measured)  |  {sprites} sprites, {(cpuSprites ? "cpu sprite batch" : "instanced")}  |  {glControl.ClientSize.Width}x{glControl.ClientSize.Height}";
-                Console.WriteLine($"GLDemo fps={fps:F1} sprites={sprites} mode={(cpuSprites ? "cpu" : "instanced")}");
+                double renderMs = 1000 * renderSeconds / framesInWindow;
+                status.Text = $"{fps:F1} fps, {renderMs:F2} ms/frame rendering (app-measured)  |  {sprites} sprites, {(cpuSprites ? "cpu sprite batch" : "instanced")}  |  {glControl.ClientSize.Width}x{glControl.ClientSize.Height}";
+                Console.WriteLine($"GLDemo fps={fps:F1} renderMs={renderMs:F2} sprites={sprites} mode={(cpuSprites ? "cpu" : "instanced")}");
                 framesInWindow = 0;
+                renderSeconds = 0;
                 fpsWindowStart = now;
             }
-        };
+        }
+        glControl.Paint += (_, _) => Render();
 
-        // The render loop: a timer as fast as the message loop allows. Each tick paints one frame.
+        // The render loop: a timer as fast as the message loop allows, drawing one frame per tick. (Not
+        // glControl.Invalidate(): GLControl is covered by its GLFW child window, and a WS_CLIPCHILDREN window's
+        // update region leaves its visible children out, so it would get no WM_PAINT; as on Windows.)
         var timer = new Timer { Interval = 1 };
-        timer.Tick += (_, _) => glControl.Invalidate();
+        timer.Tick += (_, _) => Render();
         form.Shown += (_, _) => timer.Start();
         form.FormClosed += (_, _) => timer.Stop();
         return form;

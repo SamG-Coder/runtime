@@ -334,3 +334,10 @@ General fixes found on the way:
 - DefWindowProc: WM_SETREDRAW, and WM_KEYDOWN/WM_KEYUP/WM_CHAR defaults.
 - user32 DrawFocusRect; GDI+ GdipGetRegionScansCount and GdipGetRegionScans(I); 32-bpp icons
   without an AND mask.
+
+## GPU graphics: OpenTK GLControl on WebGL2 (2026-12-05)
+
+Which library and which browser API, with measurements: [docs/graphics-backend.md](docs/graphics-backend.md).
+OpenTK 4's WinForms `GLControl` runs unchanged (`?demo=opengl`): glfw3.dll is `win32-host/src/glfw-host.mjs`,
+OpenGL 3.3 core is `win32-host/src/opengl-host.mjs` on WebGL2, each GL entry point a table function that calls
+WebGL2 directly. The benchmark is `tools/gpu-bench` (WebGL2 beats WebGPU 3-5x on GL-shaped workloads).
