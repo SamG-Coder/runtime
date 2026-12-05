@@ -233,6 +233,151 @@
           "lineSpacing": 2048
         }
       }
+    },
+    "Calibri": {
+      "name": "Calibri",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 1950,
+          "cellDescent": 550,
+          "lineSpacing": 2500
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 1950,
+          "cellDescent": 550,
+          "lineSpacing": 2500
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 1950,
+          "cellDescent": 550,
+          "lineSpacing": 2500
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 1950,
+          "cellDescent": 550,
+          "lineSpacing": 2500
+        }
+      }
+    },
+    "Consolas": {
+      "name": "Consolas",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 1884,
+          "cellDescent": 514,
+          "lineSpacing": 2398
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 1884,
+          "cellDescent": 514,
+          "lineSpacing": 2398
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 1884,
+          "cellDescent": 514,
+          "lineSpacing": 2398
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 1884,
+          "cellDescent": 514,
+          "lineSpacing": 2398
+        }
+      }
+    },
+    "Marlett": {
+      "name": "Marlett",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        }
+      }
+    },
+    "Segoe MDL2 Assets": {
+      "name": "Segoe MDL2 Assets",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 2048,
+          "cellDescent": 0,
+          "lineSpacing": 2048
+        }
+      }
+    },
+    "Segoe UI Symbol": {
+      "name": "Segoe UI Symbol",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        }
+      }
     }
   }
 }

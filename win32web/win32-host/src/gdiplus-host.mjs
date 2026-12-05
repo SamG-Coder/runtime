@@ -1007,6 +1007,40 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             brush.blend = { factors: f, positions: p };
             return Ok;
         }),
+        // Win32Web: bell-shaped (sigma) and triangular (linear) blends, built as Wine's gdiplus builds them (an erf bell,
+        // 16 steps each side of the focus; a triangle through the focus), inside the declared line-gradient approximation.
+        GdipSetLineSigmaBlend: entry("GdipSetLineSigmaBlend", (state, handle, focus, scale) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || !(focus >= 0 && focus <= 1) || !(scale >= 0 && scale <= 1)) return InvalidParameter;
+            const erf = x => { // Abramowitz and Stegun 7.1.26
+                const t = 1 / (1 + 0.3275911 * Math.abs(x));
+                const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+                return x >= 0 ? y : -y;
+            };
+            const precision = 16, range = 2, minErf = erf(-range), scaleErf = scale / (-2 * minErf);
+            const factors = [], positions = [];
+            if (focus !== 0) {
+                positions.push(0); factors.push(0);
+                for (let i = 1; i < precision; i++) { positions.push(focus * i / precision); factors.push(scaleErf * (erf(2 * range * i / precision - range) - minErf)); }
+            }
+            positions.push(focus); factors.push(scale);
+            if (focus !== 1) {
+                for (let i = 1; i < precision; i++) { positions.push(focus + (1 - focus) * i / precision); factors.push(scaleErf * (erf(range - 2 * range * i / precision) - minErf)); }
+                positions.push(1); factors.push(0);
+            }
+            if (positions[0] !== 0) { positions.unshift(0); factors.unshift(factors[0]); }
+            brush.blend = { factors: factors.map(f32), positions: positions.map(f32) };
+            return Ok;
+        }),
+        GdipSetLineLinearBlend: entry("GdipSetLineLinearBlend", (state, handle, focus, scale) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || !(focus >= 0 && focus <= 1) || !(scale >= 0 && scale <= 1)) return InvalidParameter;
+            const points = [[0, 0], [focus, scale], [1, 0]].filter(([p], i, all) => i === 1 || p !== all[1][0]);
+            if (points[0][0] !== 0) points.unshift([0, scale]);
+            if (points[points.length - 1][0] !== 1) points.push([1, scale]);
+            brush.blend = { factors: points.map(p => f32(p[1])), positions: points.map(p => f32(p[0])) };
+            return Ok;
+        }),
         GdipGetLineBlendCount: entry("GdipGetLineBlendCount", (state, handle, out) => {
             const brush = objectOf(handle, "linear");
             if (!brush || (out >>> 0) === 0) return InvalidParameter;

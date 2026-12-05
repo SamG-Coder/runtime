@@ -1317,7 +1317,10 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         // shows it after WM_CREATE: WM_SHOWWINDOW, then WM_WINDOWPOSCHANGING, the paint and
         // WM_WINDOWPOSCHANGED as ShowWindow does (oracle).
         const showAfterCreate = child && (style & visibleStyle) !== 0 && windows.isWindowVisible(parent);
-        if (width < 0 || height < 0) return fail(invalidParameter);
+        // Win32Web (recorded on Windows 11, EDIT and STATIC children and popups): a negative width or height is created
+        // as 0, without an error.
+        if (width < 0 && width !== useDefault) width = 0;
+        if (height < 0 && height !== useDefault) height = 0;
         const captionStatus = captionError(new DataView(memory.buffer), caption >>> 0);
         if (captionStatus !== 0) return fail(captionStatus);
         const dispatch = bindProcedure(windowClass.procedure);

@@ -18,6 +18,7 @@ const { createGdiPalettes } = await import(base + 'gdi-palettes.mjs');
 const { createUxThemeHost } = await import(base + 'uxtheme-host.mjs');
 const { createGdiplusHost } = await import(base + 'gdiplus-host.mjs');
 const { createGdiplusCodecs } = await import(base + 'gdiplus-codecs.mjs');
+const { createGdiplusPathGradient } = await import(base + 'gdiplus-pathgradient.mjs');
 const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
 const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
@@ -204,7 +205,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     };
     const windowDC = hwnd => { const hdc = win32.getDC(hwnd); return { hdc, release: () => win32.releaseDC(hwnd, hdc) }; };
     Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC, callbacks,
-        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
+        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText, createGdiplusPathGradient] }).registry);
     // Layered windows (WS_EX_LAYERED): SetLayeredWindowAttributes' alpha and colour key, applied by the presenter.
     // Window hooks (WH_SHELL for this thread): the hook procedures are the app's functions in the runtime's table.
     Object.assign(registry, createWindowHooks(windows, {

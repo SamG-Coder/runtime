@@ -266,7 +266,10 @@ export function createGdiplusText(context) {
             if (/^\s|\s$/.test(string)) throw fail(name, "leading or trailing spaces are not implemented");
             const measured = measureLine(name, graphics, font, string, format);   // the same named errors as MeasureString
             if (layoutWidth > 0 && measured.width > layoutWidth) throw fail(name, "wrapping text to the layout rectangle is not implemented");
-            if (layoutHeight > 0 && measured.height > layoutHeight) throw fail(name, "text taller than the layout rectangle is not implemented");
+            // Win32Web (documented): a line taller than the layout rectangle is still laid out and drawn, clipped to the
+            // rectangle, unless StringFormatFlagsLineLimit (0x2000) asks for whole lines only, when nothing is drawn.
+            // The ink check below keeps any ink the clip would cut a named error.
+            if (layoutHeight > 0 && measured.height > layoutHeight && (format.flags & 0x2000) !== 0) return Ok;
             // Glyphs are hinted at whole pixels per em: a point size such as 9 pt reaches 12 px only
             // within float32 error (12.000001). The ideal widths keep GDI+'s float em.
             const style = font.style & 3, em = context.fontEmPixels(font, graphics), ppem = Math.round(em);
