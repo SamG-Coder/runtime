@@ -1,4 +1,4 @@
-// Win32Web: ScrollWindowEx, as WinForms' AutoScroll (ScrollableControl.SetDisplayRectLocation) calls it:
+// Win32Web: ScrollWindowEx and ScrollWindow, as WinForms' AutoScroll (ScrollableControl.SetDisplayRectLocation) calls it:
 // SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE.
 //
 // Documented behaviour (Microsoft's ScrollWindowEx reference; TO RECORD against Windows):
@@ -24,7 +24,7 @@ export function createWindowScroll(windows, { setWindowPos, setRectRegion }) {
     const readRect = (state, at) => [0, 4, 8, 12].map(offset => view(state).getInt32((at >>> 0) + offset, true));
     const intersects = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 
-    return {
+    const entries = {
         "user32!ScrollWindowEx"(state, hwnd, dx, dy, scrollRect, clipRect, updateRegion, updateRect, flags) {
             hwnd >>>= 0; dx |= 0; dy |= 0; flags >>>= 0;
             if (!hwnd || !windows.hasWindow(hwnd)) { state.system = invalidWindowHandle; return 0; }
@@ -65,5 +65,14 @@ export function createWindowScroll(windows, { setWindowPos, setRectRegion }) {
             }
             return empty ? NULLREGION : SIMPLEREGION;
         },
+        // ScrollWindow(hwnd, dx, dy, lpRect, lpClipRect): ScrollWindowEx with SW_INVALIDATE | SW_ERASE, and
+        // SW_SCROLLCHILDREN when lpRect is NULL (documented: with a rectangle, children do not move; Wine's user32).
+        // The result is BOOL.
+        "user32!ScrollWindow"(state, hwnd, dx, dy, scrollRect, clipRect) {
+            const result = entries["user32!ScrollWindowEx"](state, hwnd, dx, dy, scrollRect, clipRect, 0, 0,
+                SW_INVALIDATE | SW_ERASE | ((scrollRect >>> 0) ? 0 : SW_SCROLLCHILDREN));
+            return result ? 1 : 0;
+        },
     };
+    return entries;
 }

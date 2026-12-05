@@ -246,6 +246,30 @@ export function createToolTipClass(context) {
     }
 
     // Shows the tool's tip: at the cursor (below it) or, for a tracking tip, at the tracking point.
+    // A themed tip whose background is partially transparent (Windows 11's rounded TTP_STANDARD) takes the background's
+    // shape as its window region, so what lies under its corners shows through, as Windows 11 rounds tooltip windows
+    // (Win32Web, TO RECORD: Windows does it with DWM's corner rounding, which antialiases the edge). A classic tip, or
+    // an opaque theme, has no region.
+    function shape(hwnd, width, height) {
+        withFrame(frame => {
+            const handle = theme(hwnd, frame);
+            let region = 0;
+            if (handle) {
+                try {
+                    if (call("uxtheme!IsThemeBackgroundPartiallyTransparent", handle, TTP_STANDARD, TTSS_NORMAL)) {
+                        const rect = writeRect(frame, [0, 0, width, height]);
+                        if (call("uxtheme!GetThemeBackgroundRegion", handle, 0, TTP_STANDARD, TTSS_NORMAL, rect, frame + 16) !== 0)
+                            throw failTip("the Tooltip theme has no TTP_STANDARD background region");
+                        region = view().getUint32(frame + 16, true);
+                    }
+                } finally {
+                    call("uxtheme!CloseThemeData", handle);
+                }
+            }
+            call("user32!SetWindowRgn", hwnd, region, 0);
+        });
+    }
+
     function show(hwnd, tool, tracking = false) {
         const tip = stateOf(hwnd);
         checkShowable(hwnd, tool);
@@ -266,6 +290,7 @@ export function createToolTipClass(context) {
         // The window is placed first, so TTN_SHOW's handler can read and move it.
         call("user32!SetWindowPos", hwnd, -1, x, y, width, height, 0x0010 | 0x0200); // HWND_TOPMOST, SWP_NOACTIVATE | SWP_NOOWNERZORDER
         if (!windows.hasWindow(hwnd)) return;
+        shape(hwnd, width, height);
         notify(hwnd, tool, TTN_SHOW);
         if (!windows.hasWindow(hwnd)) return;
         tip.shown = true;

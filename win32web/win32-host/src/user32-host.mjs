@@ -407,5 +407,36 @@ export function createUser32Registry(windows, { onIdle } = {}) {
         setWindowPos: (state, ...args) => entries["user32!SetWindowPos"](state, ...args),
         setRectRegion: (state, ...args) => windows.gdi().registry["gdi32!SetRectRgn"](state, ...args),
     }));
+    // DrawMenuBar(hwnd) (documented; Wine's user32): redraws the window's frame, where a menu bar lives
+    // (SWP_FRAMECHANGED); a window that cannot have a menu (a child) answers TRUE at once; an invalid window fails.
+    entries["user32!DrawMenuBar"] = (state, hwnd) => {
+        hwnd >>>= 0;
+        if (!hwnd || !windows.hasWindow(hwnd)) { state.system = 1400; return 0; }
+        if (windows.getWindowLong(hwnd, -16, () => {}) & 0x40000000) return 1;
+        return entries["user32!SetWindowPos"](state, hwnd, 0, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x10 | 0x20) ? 1 : 0;
+    };
+    // MessageBeep(uType): Windows plays the sound for the type (MB_OK, MB_ICONHAND, ... or 0xFFFFFFFF, the speaker
+    // beep) asynchronously and answers TRUE. Win32Web: the page has no Windows sounds, so it plays a short tone through
+    // Web Audio instead (reported once), and answers TRUE; a page without audio (or before any user gesture) is silent.
+    let beepReported = false, audio = null;
+    entries["user32!MessageBeep"] = (_state, type) => {
+        if (!beepReported) {
+            beepReported = true;
+            console.warn("Win32Web: MessageBeep plays a short tone, not the Windows sound for type 0x" + (type >>> 0).toString(16) + " (reported once)");
+        }
+        try {
+            const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+            if (Context) {
+                audio ??= new Context();
+                const oscillator = audio.createOscillator(), gain = audio.createGain();
+                oscillator.frequency.value = 800;
+                gain.gain.value = 0.05;
+                oscillator.connect(gain).connect(audio.destination);
+                oscillator.start();
+                oscillator.stop(audio.currentTime + 0.12);
+            }
+        } catch { /* no audio: the beep is skipped, as on a machine without sound */ }
+        return 1;
+    };
     return entries;
 }

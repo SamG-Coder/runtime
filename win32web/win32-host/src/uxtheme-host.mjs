@@ -110,7 +110,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
     // and right edges only when the rectangle is at least 2 wide, the top and bottom only when at least 2
     // tall. A gradient or patterned fill (FILLTYPE), a non-rectangular border (BORDERTYPE), rounded corners
     // or another border width is not recorded.
-    function drawBorderFill(entry, where, p, hdc, rect, clip) {
+    function drawBorderFill(entry, where, p, rect, use) {
         if ((p[4003] ?? 0) !== 0 || (p[4002] ?? 0) !== 0 || (p[2405] ?? 0) > 0 || (p[2406] ?? 0) > 0 || (p[2403] ?? 1) !== 1)
             throw Error("StandardWasm " + where + ": this border-fill variant is not recorded");
         const [left, top, right, bottom] = rect;
@@ -122,10 +122,12 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             const edge = (width >= 2 && (x < 1 || x >= width - 1)) || (height >= 2 && (y < 1 || y >= height - 1));
             return edge ? borderPixel : borderOnly ? null : fillPixel;
         };
-        return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, sample) ? S_OK : E_HANDLE;
+        return use(sample);
     }
 
-    function drawBackground(entry, theme, hdc, part, stateId, rect, clip) {
+    // A part's pixels over rect, as a sampler (x, y) -> premultiplied ARGB or null (untouched), handed to use: drawing
+    // composites it into a DC (DrawThemeBackground), GetThemeBackgroundRegion keeps the pixels it covers.
+    function drawBackground(entry, theme, part, stateId, rect, use) {
         const record = recordOf(entry, theme, part, stateId);
         const p = record.properties;
         const where = "uxtheme!" + entry + ": " + theme.name + " part " + part + " state " + stateId;
@@ -135,7 +137,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         const renderedHere = theme.dpi === 96 ? record.rendered?.[(rect[2] - rect[0]) + "x" + (rect[3] - rect[1])] : undefined;
         if (renderedHere !== undefined) {
             const image = images[renderedHere];
-            return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, (x, y) => image.pixels[y * image.width + x] >>> 0) ? S_OK : E_HANDLE;
+            return use((x, y) => image.pixels[y * image.width + x] >>> 0);
         }
         if (record.modelMismatch) {
             const [l, t, r, b] = rect;
@@ -143,9 +145,9 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             if (rendered === undefined || theme.dpi !== 96)
                 throw Error("StandardWasm " + where + ": drawing it at " + (r - l) + "x" + (b - t) + " is not modelled or recorded (" + record.modelMismatch.slice(0, 100) + ")");
             const image = images[rendered];
-            return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, (x, y) => image.pixels[y * image.width + x] >>> 0) ? S_OK : E_HANDLE;
+            return use((x, y) => image.pixels[y * image.width + x] >>> 0);
         }
-        if (p[BGTYPE] === 1) return drawBorderFill(entry, where, p, hdc, rect, clip);
+        if (p[BGTYPE] === 1) return drawBorderFill(entry, where, p, rect, use);
         if (p[BGTYPE] !== 0 || record.image === undefined) throw Error("StandardWasm " + where + ": only image backgrounds are implemented");
         if ((p[IMAGELAYOUT] ?? 0) !== 0) throw Error("StandardWasm " + where + ": horizontal image layouts are not implemented");
         let image = images[record.image];
@@ -212,7 +214,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
                 return over(glyph.pixels[(glyphIndex * glyphHeight + y - gy) * glyph.width + x - gx] >>> 0, background);
             };
         }
-        return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, sample) ? S_OK : E_HANDLE;
+        return use(sample);
     }
 
     // The first class of a semicolon-separated list that the snapshot holds, for subApp's
@@ -280,7 +282,36 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             if ((rectPointer >>> 0) === 0) return E_INVALIDARG;
             const rect = readRect(state, "uxtheme!DrawThemeBackground", rectPointer);
             const clip = (clipPointer >>> 0) !== 0 ? readRect(state, "uxtheme!DrawThemeBackground", clipPointer) : null;
-            return drawBackground("DrawThemeBackground", theme, hdc, part, stateId, rect, clip);
+            return drawBackground("DrawThemeBackground", theme, part, stateId, rect,
+                sample => gdi.composite(hdc, "uxtheme!DrawThemeBackground", rect, clip, sample) ? S_OK : E_HANDLE);
+        },
+        // GetThemeBackgroundRegion(hTheme, hdc, iPartId, iStateId, pRect, pRegion): a new region of the pixels the part
+        // covers in pRect (documented: transparent parts of the background are excluded). Win32Web, TO RECORD: a pixel
+        // counts when its alpha is not 0; uxtheme's own threshold for partially transparent images is unrecorded.
+        GetThemeBackgroundRegion(state, handle, hdc, part, stateId, rectPointer, regionPointer) {
+            const theme = themeOf(handle);
+            if (!theme) return E_HANDLE;
+            if ((rectPointer >>> 0) === 0 || (regionPointer >>> 0) === 0) return E_INVALIDARG;
+            const rect = readRect(state, "uxtheme!GetThemeBackgroundRegion", rectPointer);
+            const [left, top, right, bottom] = rect;
+            const rects = [];
+            const result = drawBackground("GetThemeBackgroundRegion", theme, part, stateId, rect, sample => {
+                for (let y = 0; y < bottom - top; y++) {
+                    let start = -1;
+                    for (let x = 0; x <= right - left; x++) {
+                        const pixel = x < right - left ? sample(x, y) : null;
+                        const covered = pixel !== null && (pixel >>> 24) !== 0;
+                        if (covered && start < 0) start = x;
+                        if (!covered && start >= 0) { rects.push([left + start, top + y, left + x, top + y + 1]); start = -1; }
+                    }
+                }
+                return S_OK;
+            });
+            if (result !== S_OK) return result;
+            const region = gdi.registry["gdi32!CreateRectRgn"](state, 0, 0, 0, 0);
+            if (!region || !gdi.setRegionRects(region, rects)) return E_FAIL;
+            view(state, "uxtheme!GetThemeBackgroundRegion", regionPointer, 4).setUint32(0, region, true);
+            return S_OK;
         },
         // Win32Web: GetThemePartSize as recorded (tools/GdiThemes partSize: TS_MIN 0, TS_TRUE 1, TS_DRAW 2,
         // each with no bounding rectangle, at 96 DPI). A bounding rectangle or another DPI is not recorded.
