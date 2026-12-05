@@ -2774,7 +2774,9 @@ namespace
             *nlt = nltUnicode;
             break;
         case nltAuto:
-#ifdef TARGET_WINDOWS
+            // Win32Web: the browser runs Win32 code against the JS Win32 hosts, so CharSet.Auto means Unicode there,
+            // as on Windows (a CharSet.Auto LOGFONT is 92 bytes; a W entry point gets UTF-16).
+#if defined(TARGET_WINDOWS) || defined(TARGET_BROWSER)
             *nlt = nltUnicode;
 #else
             *nlt = nltAnsi; // We don't have a utf8 charset in metadata so ANSI == UTF-8 off-Windows

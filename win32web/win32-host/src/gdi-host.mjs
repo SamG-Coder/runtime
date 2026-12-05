@@ -185,6 +185,50 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         return dc && dc.kind === "dc" ? dc : undefined;
     };
 
+    function charWidths(state, entry, hdc, first, last, buffer) {
+        const dc = dcOf(hdc);
+        first >>>= 0; last >>>= 0;
+        if (!dc || last < first || (buffer >>> 0) === 0) return 0;
+        if (last > 0xffff) throw Error("StandardWasm " + entry + ": characters above U+FFFF are not implemented");
+        const { font, description } = fontDescription(dc.state.font);
+        if (font.textMetric) throw Error("StandardWasm " + entry + ": the widths of the stock " + description.face + " font are not implemented");
+        const codes = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+        writeInts(guest(state, entry, buffer, 4 * codes.length), text.advances(description, codes));
+        return 1;
+    }
+
+    function mapPoints(state, entry, hdc, points, count, map) {
+        const dc = dcOf(hdc);
+        if (!dc || count < 0) return 0;
+        if (count === 0) return 1;
+        const view = guest(state, entry, points, 8 * count);
+        const values = readInts(view, 2 * count);
+        for (let i = 0; i < count; i++) writeInts(new DataView(view.buffer, view.byteOffset + 8 * i, 8), map(dc, values[2 * i], values[2 * i + 1]));
+        return 1;
+    }
+
+    // Win32Web: a LOGFONTW from CreateFont's arguments (five LONGs, eight BYTEs, the face).
+    function createFontFrom(state, entry, longs, bytes, face) {
+        const logFont = new Uint8Array(logFontBytes), view = new DataView(logFont.buffer);
+        longs.forEach((value, i) => view.setInt32(4 * i, value | 0, true));
+        bytes.forEach((value, i) => view.setUint8(20 + i, value & 0xff));
+        [...face].slice(0, 31).forEach((ch, i) => view.setUint16(28 + 2 * i, ch.charCodeAt(0), true));
+        return mint(tagFont, { kind: "font", logFont });
+    }
+    // A NUL-terminated face name (UTF-16 or ANSI), or "" for NULL.
+    function readFace(state, entry, pointer, unit) {
+        if ((pointer >>> 0) === 0) return "";
+        const buffer = state.memory.buffer, at = pointer >>> 0;
+        let face = "";
+        for (let i = 0; i < 64; i++) {
+            const code = unit === 2 ? new DataView(buffer).getUint16(at + 2 * i, true) : new Uint8Array(buffer)[at + i];
+            if (code === 0) return face;
+            if (unit === 1 && code >= 0x80) throw Error("StandardWasm " + entry + ": a non-ASCII ANSI face name is not implemented");
+            face += String.fromCharCode(code);
+        }
+        return face;
+    }
+
     // ---------------------------------------------------------------- device contexts
 
     function defaultDcState() {
@@ -754,6 +798,17 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         CreateRectRgnIndirect(state, pointer) {
             return gdi.CreateRectRgn(state, ...readInts(guest(state, "gdi32!CreateRectRgnIndirect", pointer, 16), 4));
         },
+        // Win32Web: GetRandomRgn(hdc, hrgn, SYSRGN): the DC's system (visible) region in screen coordinates, as Windows NT
+        // reports it; 1 (the region was set). Other selectors (CLIPRGN 1, METARGN 2, APIRGN 3) and memory DCs are
+        // named errors.
+        GetRandomRgn(state, hdc, handle, which) {
+            const dc = dcOf(hdc), region = objectOf(handle);
+            if (!dc || !region || region.kind !== "region") return -1;
+            if ((which | 0) !== 4) throw Error("StandardWasm gdi32!GetRandomRgn: selector " + (which | 0) + " (only SYSRGN, 4) is not implemented");
+            if (dc.memory || !dc.screen) throw Error("StandardWasm gdi32!GetRandomRgn: the system region of a memory DC is not implemented");
+            region.region = Region.offsetRegion(dc.visible, dc.screen[0], dc.screen[1]);
+            return 1;
+        },
         SetRectRgn(state, handle, left, top, right, bottom) {
             const region = objectOf(handle);
             if (!region || region.kind !== "region") return 0;
@@ -998,6 +1053,10 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             const [ox, oy] = dc.origin ?? [0, 0];
             return colorOf(surfaceOf(dc, "gdi32!GetPixel").read(dx + ox, dy + oy, 1, 1)[0]);
         },
+        // Win32Web: LPtoDP and DPtoLP over the DC's window and viewport origins (this host's DCs are MM_TEXT without a
+        // world transform, as every other drawing entry here assumes).
+        LPtoDP(state, hdc, points, count) { return mapPoints(state, "gdi32!LPtoDP", hdc, points, count, toDevice); },
+        DPtoLP(state, hdc, points, count) { return mapPoints(state, "gdi32!DPtoLP", hdc, points, count, toLogical); },
         SetPixel(state, hdc, x, y, color) {
             const dc = dcOf(hdc);
             if (!dc) return -1;
@@ -1013,6 +1072,19 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         CreateFontIndirectW(state, pointer) {
             const view = guest(state, "gdi32!CreateFontIndirectW", pointer, logFontBytes);
             return mint(tagFont, { kind: "font", logFont: new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + logFontBytes)) });
+        },
+        // Win32Web: CreateFontW and CreateFontA (documented): the LOGFONT their arguments spell, as CreateFontIndirectW
+        // takes it; the face name is truncated to LF_FACESIZE - 1 characters. CreateFontA's face is ANSI; outside
+        // ASCII it is a named error (the code page is not modelled).
+        CreateFontW(state, height, width, escapement, orientation, weight, italic, underline, strikeOut, charSet,
+            outPrecision, clipPrecision, quality, pitchAndFamily, face) {
+            return createFontFrom(state, "gdi32!CreateFontW", [height, width, escapement, orientation, weight],
+                [italic, underline, strikeOut, charSet, outPrecision, clipPrecision, quality, pitchAndFamily], readFace(state, "gdi32!CreateFontW", face, 2));
+        },
+        CreateFontA(state, height, width, escapement, orientation, weight, italic, underline, strikeOut, charSet,
+            outPrecision, clipPrecision, quality, pitchAndFamily, face) {
+            return createFontFrom(state, "gdi32!CreateFontA", [height, width, escapement, orientation, weight],
+                [italic, underline, strikeOut, charSet, outPrecision, clipPrecision, quality, pitchAndFamily], readFace(state, "gdi32!CreateFontA", face, 1));
         },
         GetTextMetricsW(state, hdc, pointer) {
             const dc = dcOf(hdc);
@@ -1049,6 +1121,24 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             writeInts(guest(state, "gdi32!GetTextExtentPoint32W", size, 8), count === 0 ? [0, 0] : text.extent(description, units));
             return 1;
         },
+        // Win32Web: GetCharWidth32W (and GetCharWidthW, the same for TrueType fonts): each character's advance in the
+        // DC's font, as GetTextExtentPoint32W sums them (the recorded GDI widths; outside the snapshot the text host's
+        // reported approximation).
+        // Win32Web: GetCharABCWidthsW: an ABC { A, B (UINT), C } per character (text-host.mjs abcWidths).
+        GetCharABCWidthsW(state, hdc, first, last, buffer) {
+            const entry = "gdi32!GetCharABCWidthsW";
+            const dc = dcOf(hdc);
+            first >>>= 0; last >>>= 0;
+            if (!dc || last < first || (buffer >>> 0) === 0) return 0;
+            if (last > 0xffff) throw Error("StandardWasm " + entry + ": characters above U+FFFF are not implemented");
+            const { font, description } = fontDescription(dc.state.font);
+            if (font.textMetric) throw Error("StandardWasm " + entry + ": the stock " + description.face + " font (a bitmap font, which has no ABC widths) is not implemented");
+            const codes = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+            writeInts(guest(state, entry, buffer, 12 * codes.length), text.abcWidths(description, codes).flat());
+            return 1;
+        },
+        GetCharWidth32W(state, hdc, first, last, buffer) { return charWidths(state, "gdi32!GetCharWidth32W", hdc, first, last, buffer); },
+        GetCharWidthW(state, hdc, first, last, buffer) { return charWidths(state, "gdi32!GetCharWidthW", hdc, first, last, buffer); },
         TextOutW(state, hdc, x, y, pointer, count) {
             if (count < 0) return 0;
             return extTextOut(state, "gdi32!TextOutW", hdc, x, y, 0, null, readUnits(state, "gdi32!TextOutW", pointer, count), null);
@@ -1593,9 +1683,9 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         // the visible region in DC device coordinates (client area minus clipped children).
         // readable (optional) is what a blit may read from the DC, when that is more than the visible
         // region: Windows reads a window DC's source pixels from the screen, unclipped.
-        acquireWindowDC({ surface, origin = [0, 0], visible, readable }) {
+        acquireWindowDC({ surface, origin = [0, 0], visible, readable, screen }) {
             return createDc(false, { surface, origin: [...origin], visible: visible.map(rect => [...rect]),
-                readable: readable?.map(rect => [...rect]) });
+                readable: readable?.map(rect => [...rect]), screen: screen && [...screen] });
         },
         releaseWindowDC(hdc) {
             const dc = dcOf(hdc);

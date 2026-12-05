@@ -11,13 +11,23 @@
 //     sees it), HSHELL_WINDOWDESTROYED (2) while such a window still exists before it is destroyed, and
 //     HSHELL_WINDOWACTIVATED (4) when activation moves to a top-level, unowned window; wParam is the window,
 //     lParam 0 (HSHELL_WINDOWACTIVATED: TRUE if the window is full-screen, never here).
+//   - WH_CALLWNDPROC (4), for this thread: CallWndProc(HC_ACTION, wParam, lParam) runs before every message sent to a
+//     window procedure (SendMessage and the system's own sends, not DispatchMessage of a posted message); wParam is
+//     nonzero when the current thread sent it (always here), lParam a CWPSTRUCT { lParam, wParam, message, hwnd }.
+//     The hook observes; its result is ignored.
+//   - WH_MOUSE (7), for this thread: MouseProc(nCode, wParam, lParam) runs when GetMessage or PeekMessage is about to
+//     return a mouse message: nCode HC_ACTION (0), or HC_NOREMOVE (3) for PeekMessage without PM_REMOVE; wParam the
+//     message; lParam a MOUSEHOOKSTRUCT { POINT pt (screen), HWND hwnd, UINT wHitTestCode, ULONG_PTR dwExtraInfo }.
+//     A nonzero result discards the message (when it is being removed). The hit-test code is a non-client message's
+//     wParam, else HTCLIENT.
 // Other hook types, and hooks for another thread, are named errors.
 
-const shellHook = 10, created = 1, destroyed = 2, activated = 4;
+const callWndProcHook = 4, mouseHook = 7, shellHook = 10, created = 1, destroyed = 2, activated = 4;
 const invalidFilterProc = 1427, invalidHookHandle = 1404;
 
 // invoke(proc, code, wParam, lParam): calls a guest HOOKPROC (a function-table index) and returns its LRESULT.
-export function createWindowHooks(windows, { invoke, currentThreadId = 2 }) {
+// memory and scratch() (a page of guest memory) hold WH_CALLWNDPROC's CWPSTRUCTs, one per nesting level.
+export function createWindowHooks(windows, { invoke, memory, scratch, currentThreadId = 2 }) {
     const hooks = new Map();   // HHOOK -> { id, proc }
     let next = 1;
     const chain = id => [...hooks.entries()].filter(([, hook]) => hook.id === id).map(([handle]) => handle).reverse();
@@ -28,6 +38,30 @@ export function createWindowHooks(windows, { invoke, currentThreadId = 2 }) {
         const first = chain(id)[0];
         return first === undefined ? 0 : invoke(hooks.get(first).proc, code, wParam, lParam);
     }
+
+    let depth = 0;
+    windows.onSentMessage?.((hwnd, message, wParam, lParam) => {
+        if (chain(callWndProcHook).length === 0) return;
+        if (!memory || !scratch) throw Error("Win32Web: WH_CALLWNDPROC needs guest memory for its CWPSTRUCT");
+        if (depth >= 256) throw Error("Win32Web: WH_CALLWNDPROC nested more than 256 sends deep is not implemented");
+        const at = scratch() + 16 * depth;
+        const view = new DataView(memory.buffer);
+        [lParam | 0, wParam | 0, message | 0, hwnd | 0].forEach((value, i) => view.setInt32(at + 4 * i, value, true));
+        depth++;
+        try { callChain(callWndProcHook, 0, 1, at); } finally { depth--; }
+    });
+
+    windows.onRetrieveMouseMessage?.((entry, removing) => {
+        if (chain(mouseHook).length === 0) return false;
+        if (!memory || !scratch) throw Error("Win32Web: WH_MOUSE needs guest memory for its MOUSEHOOKSTRUCT");
+        if (depth >= 256) throw Error("Win32Web: WH_MOUSE nested more than 256 deep is not implemented");
+        const at = scratch() + 16 * 256 + 20 * depth;
+        const view = new DataView(memory.buffer);
+        const nonClient = entry.message >= 0x00a0 && entry.message <= 0x00ad;
+        [entry.pt[0] | 0, entry.pt[1] | 0, entry.hwnd | 0, nonClient ? entry.wParam | 0 : 1, 0].forEach((value, i) => view.setInt32(at + 4 * i, value, true));
+        depth++;
+        try { return callChain(mouseHook, removing ? 0 : 3, entry.message, at) !== 0; } finally { depth--; }
+    });
 
     windows.onTopLevelChange((hwnd, kind) => {
         if (chain(shellHook).length === 0) return;
@@ -45,7 +79,7 @@ export function createWindowHooks(windows, { invoke, currentThreadId = 2 }) {
     return {
         "user32!SetWindowsHookExW"(state, id, proc, _module, threadId) {
             if ((proc >>> 0) === 0) { state.system = invalidFilterProc; return 0; }
-            if (id !== shellHook)
+            if (id !== shellHook && id !== callWndProcHook && id !== mouseHook)
                 throw Error("Win32Web: user32!SetWindowsHookExW for hook type " + id + " is not implemented");
             if ((threadId >>> 0) !== currentThreadId)
                 throw Error("Win32Web: user32!SetWindowsHookExW for thread " + (threadId >>> 0) + " (not this one) is not implemented");

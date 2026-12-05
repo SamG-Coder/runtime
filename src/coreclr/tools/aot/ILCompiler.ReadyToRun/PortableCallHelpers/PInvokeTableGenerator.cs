@@ -296,9 +296,13 @@ namespace ILCompiler.PortableCallHelpers
                     variants[index].members.Add(candidate);
             }
 
+            // Win32Web: a declaration with a result first. A Win32 function declared both void and BOOL returns the BOOL
+            // (StubGen's stub keeps it too), and the void declarations then call it through the result-dropping adapter
+            // below; choosing a void declaration instead would leave the BOOL callers with no adapter (WinForms'
+            // WaitMessage against DevExpress's void one). Then the most declarations.
             var primary = variants
-                .OrderByDescending(v => v.members.Count)
-                .ThenByDescending(v => v.type.Returns.Types.Length)
+                .OrderByDescending(v => v.type.Returns.Types.Length)
+                .ThenByDescending(v => v.members.Count)
                 .First();
             PInvokeInfo declared = primary.members[0];
             string symbol = CEntryPoint(declared);

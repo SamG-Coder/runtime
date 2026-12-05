@@ -40,6 +40,8 @@
 
 // ------------------------------------------------------------------ numbers and colors
 
+import { gammaBlend } from "./gdiplus-gamma.mjs";
+
 export const div255 = value => { const x = value + 128; return (x + (x >> 8)) >> 8; };
 export const fixed = value => Math.floor(value * 16 + 0.5) / 16;
 
@@ -317,10 +319,44 @@ export function compositeMask(target, mask, shade, inClip, fast) {
     const width = right - left, height = bottom - top;
     const pixels = surface.read(left + dx + ox, top + dy + oy, width, height);
     let touched = false;
+    // Win32Web (performance): with the clip's row spans (gdiplus-host.mjs clipTest), only pixels inside the clip are
+    // visited and none is tested; otherwise each pixel is tested.
+    const spans = inClip.spans;
+    // Win32Web (performance): a solid color (shade.constant) is premultiplied once; a fully covered pixel of an opaque
+    // color is a plain store and a translucent one source-over with the same arithmetic as below, without the
+    // per-pixel shader call. Gamma compositing and SourceCopy take the general path.
+    const constant = shade.constant;
+    if (constant && constant[4] && !target.gammaCompositing && !target.sourceCopy) {
+        const [a, r, g, b] = constant;
+        const opaque = (0xff000000 | r << 16 | g << 8 | b) >>> 0, fastValue = (r << 16 | g << 8 | b) >>> 0;
+        const full = [a, div255(r * a), div255(g * a), div255(b * a)];
+        for (let y = top; y < bottom; y++) {
+            const ranges = spans ? spans(y) : [[left, right]];
+            const maskRow = (y - mask.top) * mask.width - mask.left, row = (y - top) * width - left;
+            for (const [from, to] of ranges)
+            for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
+                const coverage = mask.coverage[maskRow + x];
+                if (coverage === 0 || (!spans && !inClip(x, y))) continue;
+                const at = row + x;
+                touched = true;
+                if (fast) { pixels[at] = fastValue; continue; }
+                let pa, pr, pg, pb;
+                if (coverage < 256) { pa = (a * coverage + 128) >> 8; pr = div255(r * pa); pg = div255(g * pa); pb = div255(b * pa); }
+                else { if (a === 255) { pixels[at] = opaque; continue; } [pa, pr, pg, pb] = full; }
+                const d = pixels[at], inverse = 255 - pa;
+                pixels[at] = (Math.min(255, pa + div255((d >>> 24) * inverse)) << 24 | Math.min(255, pr + div255((d >>> 16 & 0xff) * inverse)) << 16
+                    | Math.min(255, pg + div255((d >>> 8 & 0xff) * inverse)) << 8 | Math.min(255, pb + div255((d & 0xff) * inverse))) >>> 0;
+            }
+        }
+        if (touched) surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
+        return;
+    }
     for (let y = top; y < bottom; y++) {
-        for (let x = left; x < right; x++) {
+        const ranges = spans ? spans(y) : [[left, right]];
+        for (const [from, to] of ranges)
+        for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
             const coverage = mask.coverage[(y - mask.top) * mask.width + x - mask.left];
-            if (coverage === 0 || !inClip(x, y)) continue;
+            if (coverage === 0 || (!spans && !inClip(x, y))) continue;
             const at = (y - top) * width + x - left;
             const [a, r, g, b, straight] = shade(x, y);
             if (fast) { pixels[at] = (r << 16 | g << 8 | b) >>> 0; touched = true; continue; }
@@ -332,8 +368,40 @@ export function compositeMask(target, mask, shade, inClip, fast) {
             } else if (coverage < 256) {
                 pa = (a * coverage + 128) >> 8; pr = (r * coverage + 128) >> 8; pg = (g * coverage + 128) >> 8; pb = (b * coverage + 128) >> 8;
             }
-            if (target.gammaCompositing && pa !== 0 && pa !== 255)
-                throw Error("StandardWasm GDI+: compositing a translucent pixel with CompositingQuality HighQuality or GammaCorrected (gamma-corrected blending) is not implemented");
+            if (target.sourceCopy) {
+                // SourceCopy (gdiplus-host.mjs): the source replaces the pixel, scaled by its coverage.
+                pixels[at] = (pa << 24 | pr << 16 | pg << 8 | pb) >>> 0;
+                touched = true;
+                continue;
+            }
+            if (target.gammaCompositing && pa !== 0 && pa !== 255) {
+                // Gamma-corrected source-over (gdiplus-gamma.mjs), as recorded: a solid brush over an opaque destination.
+                // A partly covered (antialiased) pixel uses the table at alpha x coverage, a declared approximation
+                // (measured: 97.8% of edge pixels exact, the rest within 4 levels). Gradient, texture and image pixels
+                // and translucent destinations were not measured.
+                const d = pixels[at];
+                if (!straight)
+                    throw Error("StandardWasm GDI+: gamma-corrected compositing (CompositingQuality HighQuality or GammaCorrected) of a gradient, texture or image pixel is not implemented");
+                if (coverage < 256) target.gammaCompositing.approximate?.("gamma-corrected antialiased edges");
+                const da = d >>> 24;
+                if (target.gdi || da === 255) {
+                    pixels[at] = (0xff000000 | gammaBlend(pa, r, d >>> 16 & 0xff) << 16 | gammaBlend(pa, g, d >>> 8 & 0xff) << 8 | gammaBlend(pa, b, d & 0xff)) >>> 0;
+                } else {
+                    // Over a translucent pixel GDI+ blends in its 13-bit linear format, which is not recorded: a declared
+                    // approximation. The result alpha is source-over's; each channel is the table at the source's share of
+                    // that alpha over the unpremultiplied destination, premultiplied again (measured over PARGB: 61% of
+                    // channels exact, 98% within one level).
+                    target.gammaCompositing.approximate?.("gamma-corrected compositing over translucent pixels");
+                    const outAlpha = pa + div255(da * (255 - pa)), share = Math.round(255 * pa / outAlpha);
+                    const channel = (s, shift) => {
+                        const straight = da === 0 ? s : gammaBlend(share, s, Math.min(255, Math.round((d >>> shift & 0xff) * 255 / da)));
+                        return div255(straight * outAlpha) << shift;
+                    };
+                    pixels[at] = ((outAlpha << 24) | channel(r, 16) | channel(g, 8) | channel(b, 0)) >>> 0;
+                }
+                touched = true;
+                continue;
+            }
             const d = pixels[at], inverse = 255 - pa;
             // Each channel saturates at 255: a premultiplied color above its alpha (an
             // ImageAttributes clamp color is taken raw) must not carry into its neighbor.

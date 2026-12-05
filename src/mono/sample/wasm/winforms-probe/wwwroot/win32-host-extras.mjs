@@ -194,6 +194,37 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     // GetAncestor(hwnd, GA_PARENT 1 | GA_ROOT 2 | GA_ROOTOWNER 3). GA_ROOT follows parents (WS_CHILD) to the
     // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent, and for a top-level
     // window the desktop window.
+    // Win32Web: the ANSI window-long entries (GetWindowLongA, SetWindowLongA and the Ptr forms), which an ANSI DllImport
+    // of the bare name binds to (suites declare them so): the same values as the W entries, except GWLP_WNDPROC, whose
+    // ANSI form is a different procedure handle on Windows and is not modelled.
+    for (const [ansi, wide] of [["GetWindowLongA", "GetWindowLongW"], ["GetWindowLongPtrA", "GetWindowLongPtrW"],
+        ["SetWindowLongA", "SetWindowLongW"], ["SetWindowLongPtrA", "SetWindowLongPtrW"]]) {
+        if (registry["user32!" + ansi]) continue;
+        registry["user32!" + ansi] = (state, hwnd, index, ...rest) => {
+            if ((index | 0) === -4) throw Error("Win32Web: user32!" + ansi + "(GWLP_WNDPROC), the ANSI window procedure, is not implemented");
+            return registry["user32!" + wide](state, hwnd, index, ...rest);
+        };
+    }
+    // The ANSI class-long entries likewise, except GCLP_WNDPROC (-24) and GCLP_MENUNAME (-8), whose ANSI forms differ.
+    for (const [ansi, wide] of [["GetClassLongA", "GetClassLongW"], ["GetClassLongPtrA", "GetClassLongPtrW"],
+        ["SetClassLongA", "SetClassLongW"], ["SetClassLongPtrA", "SetClassLongPtrW"]]) {
+        if (registry["user32!" + ansi]) continue;
+        registry["user32!" + ansi] = (state, hwnd, index, ...rest) => {
+            if ((index | 0) === -24 || (index | 0) === -8)
+                throw Error("Win32Web: user32!" + ansi + " index " + (index | 0) + " (its ANSI form) is not implemented");
+            const wideEntry = registry["user32!" + wide];
+            if (!wideEntry) throw Error("Win32Web: user32!" + ansi + " needs user32!" + wide + ", which this host does not implement");
+            return wideEntry(state, hwnd, index, ...rest);
+        };
+    }
+    // Win32Web: GetTopWindow (documented): NULL (or the desktop window) gives the topmost top-level window of the z-order,
+    // a window its topmost child; 0 when there is none (no error).
+    registry["user32!GetTopWindow"] = (state, hwnd) => {
+        hwnd >>>= 0;
+        if (hwnd === 0 || hwnd === windows.getDesktopWindow()) return windows.zOrder()[0] ?? 0;
+        if (!windows.hasWindow(hwnd)) { state.system = 1400; return 0; }
+        return windows.childWindows(hwnd)[0] ?? 0;
+    };
     registry["user32!GetDesktopWindow"] = () => windows.getDesktopWindow();
     registry["user32!GetAncestor"] = (state, hwnd, flags) => {
         let current = hwnd >>> 0;

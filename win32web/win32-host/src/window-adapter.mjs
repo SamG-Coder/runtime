@@ -36,8 +36,15 @@ export function createWindowManagerAdapter(windows) {
             // region, which shows what its region covers (measured: a KryptonForm with WS_THICKFRAME and a region
             // shows its whole window, and DWMWA_EXTENDED_FRAME_BOUNDS is the whole window rectangle).
             const region = windowRegion(windows, hwnd);
-            const frameMargin = !visible || layered?.content || region ? 0
+            // Nor where the client area reaches into the margin (an app that makes its whole window client area with
+            // WM_NCCALCSIZE and draws its own frame, as DevExpress's RibbonForm does): those pixels are the app's, and
+            // Windows shows them (measured against the native RibbonForm).
+            const margin = !visible || layered?.content || region ? 0
                 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
+            const outer = geometry?.outer, inner = geometry?.client;
+            const clientReaches = margin && outer && inner &&
+                (inner[0] - outer[0] < margin || outer[2] - inner[2] < margin || outer[3] - inner[3] < margin);
+            const frameMargin = clientReaches ? 0 : margin;
             return { visible, outer: geometry?.outer ?? empty, client: geometry?.client ?? empty, frameMargin,
                 alpha: layered?.alpha ?? null, colorKey: layered?.key ?? null, region };
         },

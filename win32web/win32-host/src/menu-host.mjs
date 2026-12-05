@@ -203,6 +203,16 @@ export function createMenuHost(windows) {
                 writeInfo(found.menu.items[found.index], info >>> 0);
                 return 1;
             },
+            // Win32Web: the ANSI form, which an ANSI DllImport of the bare name binds to (DevExpress): as GetMenuItemInfoW,
+            // except an item's text (MIIM_TYPE, MIIM_STRING), whose ANSI form is a named error.
+            "user32!GetMenuItemInfoA"(state, handle, position, byPosition, info) {
+                const mask = (info >>> 0) ? new DataView(state.memory.buffer).getUint32((info >>> 0) + 4, true) : 0;
+                if (mask & (0x10 | 0x40)) throw Error("Win32Web: user32!GetMenuItemInfoA for an item's text (fMask 0x" + mask.toString(16) + ") is not implemented");
+                const found = find(handle, position, byPosition !== 0);
+                if (!found) return fail(state, 1456);
+                writeInfo(found.menu.items[found.index], info >>> 0);
+                return 1;
+            },
             "user32!RemoveMenu"(state, handle, position, flags) {
                 const found = find(handle, position, (flags & MF_BYPOSITION) !== 0);
                 if (!found) return 0;

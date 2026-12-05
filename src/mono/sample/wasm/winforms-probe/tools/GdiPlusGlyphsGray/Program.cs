@@ -17,7 +17,8 @@ using System.Text.Json;
 // record is left out ("excluded"). Each record also lists the fractional pixel sizes verified to draw as it.
 // Measurement modes (one argument): phase (vertical/horizontal phases), bitmap (bitmap Graphics vs DC), alpha/alpha2
 // (translucent brushes), dcalpha (the same over a DC), transdst and roundtrip (translucent bitmap destinations: a
-// fill with alpha e, and the ink box GDI+ converts through PARGB), frac (fractional sizes), fromgraphics
+// fill with alpha e, and the ink box GDI+ converts through PARGB), frac (fractional sizes), contrast (TextContrast
+// changes AntiAliasGridFit and ClearType text, not SingleBitPerPixelGridFit), fromgraphics
 // (Bitmap(int, int, Graphics)); "gdump <csv>" and "filldump <csv>" dump samples for offline checks.
 //
 // Run on Windows (x86, as the oracle), drawing only into memory bitmaps; copy the folder outside the repo to build it:
@@ -138,6 +139,51 @@ if (args.Length == 1 && args[0] == "fromgraphics")
         using var g = Graphics.FromImage(src);
         using var b = new Bitmap(41, 25, g);
         Console.WriteLine($"from {format} image graphics: format {b.PixelFormat}, dpi {b.HorizontalResolution}x{b.VerticalResolution} (graphics {g.DpiX}x{g.DpiY}), pixel {b.GetPixel(3, 3).ToArgb():x8}, flags 0x{b.Flags:x}");
+    }
+    return;
+}
+if (args.Length == 1 && args[0] == "contrast")
+{
+    // Win32Web: does TextContrast (0..12, default 4) change grid-fitted text, over a DC and on a bitmap?
+    foreach (var hint in new[] { TextRenderingHint.SingleBitPerPixelGridFit, TextRenderingHint.AntiAliasGridFit, TextRenderingHint.ClearTypeGridFit, TextRenderingHint.AntiAlias, TextRenderingHint.SystemDefault })
+    foreach (bool onBitmap in new[] { false, true })
+    {
+        int[] Draw(int contrast)
+        {
+            using var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel);
+            using var bitmap = new Bitmap(400, 64, PixelFormat.Format32bppArgb);
+            Graphics g = onBitmap ? Graphics.FromImage(bitmap) : Graphics.FromHdc(HdcCanvas.Dc);
+            using (g)
+            {
+                g.Clear(Color.FromArgb(255, 240, 224, 192));
+                g.TextRenderingHint = hint;
+                g.TextContrast = contrast;
+                using var brush = new SolidBrush(Color.FromArgb(255, 32, 80, 160));
+                g.DrawString("Hello, World! fiWg", font, brush, 3.4f, 3.25f, StringFormat.GenericTypographic);
+            }
+            if (!onBitmap) { var d = HdcCanvas.Draw(new Font("Segoe UI", 1, GraphicsUnit.Pixel), "", 0, 0, true, hint, 0, 0); }
+            var data = bitmap.LockBits(new Rectangle(0, 0, 400, 64), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var raw = new int[400 * 64]; Marshal.Copy(data.Scan0, raw, 0, raw.Length); bitmap.UnlockBits(data);
+            return raw;
+        }
+        if (!onBitmap) continue; // the DC canvas is checked below with HdcCanvas
+        var baseline = Draw(4);
+        var diffs = Enumerable.Range(0, 13).Select(c => Draw(c).Zip(baseline).Count(t => t.First != t.Second)).ToArray();
+        Console.WriteLine($"{hint} bitmap: pixels differing from contrast 4 at 0..12: {string.Join(" ", diffs)}");
+    }
+    foreach (var hint in new[] { TextRenderingHint.SingleBitPerPixelGridFit, TextRenderingHint.AntiAliasGridFit, TextRenderingHint.ClearTypeGridFit })
+    {
+        int[] DrawDc(int contrast)
+        {
+            using var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel);
+            HdcCanvas.Contrast = contrast;
+            var r = HdcCanvas.Draw(font, "Hello, World! fiWg", 3.4f, 3.25f, true, hint, 0x2050a0, 0xf0e0c0);
+            HdcCanvas.Contrast = 4;
+            return r;
+        }
+        var baseline = DrawDc(4);
+        var diffs = Enumerable.Range(0, 13).Select(c => DrawDc(c).Zip(baseline).Count(t => t.First != t.Second)).ToArray();
+        Console.WriteLine($"{hint} over a DC: pixels differing from contrast 4 at 0..12: {string.Join(" ", diffs)}");
     }
     return;
 }
@@ -760,6 +806,7 @@ static unsafe class HdcCanvas
     static readonly int* pixels;
     public static IntPtr Dc => dc;
     public static int Alpha = 255;
+    public static int Contrast = 4;
     // Black-on-white channel values of ClearType levels 0..6 (GDI+ on Windows 11).
     static readonly int[] levelValues = { 255, 224, 191, 156, 116, 72, 0 };
 
@@ -781,6 +828,7 @@ static unsafe class HdcCanvas
         using (var brush = new SolidBrush(Color.FromArgb(Alpha, (fg >> 16) & 255, (fg >> 8) & 255, fg & 255)))
         {
             graphics.TextRenderingHint = hint;
+            graphics.TextContrast = Contrast;
             graphics.DrawString(text, font, brush, x, y, typographic ? StringFormat.GenericTypographic : StringFormat.GenericDefault);
         }
         GdiFlush();

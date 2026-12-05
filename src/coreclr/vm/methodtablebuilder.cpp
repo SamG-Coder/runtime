@@ -13298,7 +13298,8 @@ BOOL HasLayoutMetadata(Assembly* pAssembly, IMDInternalImport* pInternalImport, 
     }
     else if (IsTdAutoClass(clFlags))
     {
-#ifdef TARGET_WINDOWS
+        // Win32Web: CharSet.Auto is Unicode on browser, as on Windows (dllimport.cpp).
+#if defined(TARGET_WINDOWS) || defined(TARGET_BROWSER)
         *pNLTType = nltUnicode;
 #else
         *pNLTType = nltAnsi; // We don't have a utf8 charset in metadata yet, but ANSI == UTF-8 off-Windows
