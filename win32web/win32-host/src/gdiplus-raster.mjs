@@ -319,10 +319,15 @@ export function compositeMask(target, mask, shade, inClip, fast) {
     const width = right - left, height = bottom - top;
     const pixels = surface.read(left + dx + ox, top + dy + oy, width, height);
     let touched = false;
+    // Win32Web (performance): with the clip's row spans (gdiplus-host.mjs clipTest), only pixels inside the clip are
+    // visited and none is tested; otherwise each pixel is tested.
+    const spans = inClip.spans;
     for (let y = top; y < bottom; y++) {
-        for (let x = left; x < right; x++) {
+        const ranges = spans ? spans(y) : [[left, right]];
+        for (const [from, to] of ranges)
+        for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
             const coverage = mask.coverage[(y - mask.top) * mask.width + x - mask.left];
-            if (coverage === 0 || !inClip(x, y)) continue;
+            if (coverage === 0 || (!spans && !inClip(x, y))) continue;
             const at = (y - top) * width + x - left;
             const [a, r, g, b, straight] = shade(x, y);
             if (fast) { pixels[at] = (r << 16 | g << 8 | b) >>> 0; touched = true; continue; }

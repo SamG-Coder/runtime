@@ -109,9 +109,10 @@ export function createUser32Registry(windows, { onIdle } = {}) {
     // discards is dropped when retrieving removes it, and the next one is taken.
     const isMouseMessage = message => (message >= 0x0200 && message <= 0x020e) || (message >= 0x00a0 && message <= 0x00ad);
     function take(filter, minimum, maximum, queueStatus, remove) {
-        for (;;) {
+        for (let discarded = 0; ; discarded++) {
             const entry = queue.take(filter, minimum, maximum, queueStatus, remove);
             if (!entry || !isMouseMessage(entry.message) || !windows.retrieveMouseMessage?.(entry, remove) || !remove) return entry;
+            if (discarded > 10000) throw Error("StandardWasm: a WH_MOUSE hook discarded message 0x" + entry.message.toString(16) + " for window 0x" + (entry.hwnd >>> 0).toString(16) + " more than 10000 times in one retrieval");
         }
     }
     function getMessageW(state, pointer, hwnd, minimum, maximum) {

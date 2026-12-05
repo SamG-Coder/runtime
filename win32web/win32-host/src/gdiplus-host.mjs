@@ -301,7 +301,43 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         const { clip, offset: [dx, dy] } = graphics.target;
         const own = graphics.clip;
         const half = graphics.pixelOffset === 2 || graphics.pixelOffset === 4 ? 0.5 : 0;
-        return (x, y) => Region.regionContains(clip, x + dx, y + dy) && (!own || regionContains(own, x + half, y + half));
+        const test = (x, y) => Region.regionContains(clip, x + dx, y + dy) && (!own || regionContains(own, x + half, y + half));
+        // Win32Web (performance): spans(y), the sorted [from, to) device x-intervals of row y where test passes, for
+        // compositing without a per-pixel test; the same membership (the DC's visible rectangles, and the Graphics' own
+        // clip sampled at x + half, y + half). Not given for a polygon clip, which keeps the per-pixel test.
+        if (!own || own.infinite || !own.polygons) {
+            const ownRects = !own || own.infinite ? null : rectsOf(own, "clip");
+            const rows = new Map();
+            test.spans = y => {
+                let spans = rows.get(y);
+                if (spans) return spans;
+                spans = mergeSpans(clip.filter(([, t, , b]) => t <= y + dy && y + dy < b).map(([l, , r]) => [l - dx, r - dx]));
+                if (ownRects) spans = intersectSpans(spans, mergeSpans(ownRects.filter(([, t, , b]) => t <= y + half && y + half < b)
+                    .map(([l, , r]) => [Math.ceil(l - half), Math.ceil(r - half)])));
+                rows.set(y, spans);
+                return spans;
+            };
+        }
+        return test;
+    }
+    // Sorted, non-overlapping [from, to) intervals.
+    function mergeSpans(spans) {
+        const sorted = spans.filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]), out = [];
+        for (const [a, b] of sorted) {
+            const last = out[out.length - 1];
+            if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+            else out.push([a, b]);
+        }
+        return out;
+    }
+    function intersectSpans(first, second) {
+        const out = [];
+        for (let i = 0, j = 0; i < first.length && j < second.length;) {
+            const a = Math.max(first[i][0], second[j][0]), b = Math.min(first[i][1], second[j][1]);
+            if (b > a) out.push([a, b]);
+            if (first[i][1] < second[j][1]) i++; else j++;
+        }
+        return out;
     }
 
     const antialiased = graphics => graphics.smoothing === 4;
@@ -920,16 +956,23 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             const [a, r, g, b] = Raster.premultiply(color);
             const { surface, origin: [ox, oy], offset: [dx, dy] } = graphics.target;
             const test = clipTest(graphics);
-            const pixels = surface.read(0, 0, surface.width, surface.height);
+            // Win32Web (performance): only the mask's rectangle on the surface is read and written, and the clip's row
+            // spans replace the per-pixel test where it has them (the same pixels change).
+            const left = Math.max(mask.left, -dx - ox), top = Math.max(mask.top, -dy - oy);
+            const right = Math.min(mask.left + mask.width, surface.width - dx - ox), bottom = Math.min(mask.top + mask.height, surface.height - dy - oy);
+            if (right <= left || bottom <= top) return Ok;
+            const width = right - left;
+            const pixels = surface.read(left + dx + ox, top + dy + oy, width, bottom - top);
+            const value = opaque ? (color & 0xffffff) >>> 0 : ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
             let changed = false;
-            for (let y = mask.top; y < mask.top + mask.height; y++)
-                for (let x = mask.left; x < mask.left + mask.width; x++) {
-                    const sx = x + dx + ox, sy = y + dy + oy;
-                    if (sx < 0 || sy < 0 || sx >= surface.width || sy >= surface.height || !test(x, y)) continue;
-                    pixels[sy * surface.width + sx] = opaque ? (color & 0xffffff) >>> 0 : ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
-                    changed = true;
-                }
-            if (changed) surface.write(0, 0, surface.width, surface.height, pixels);
+            for (let y = top; y < bottom; y++)
+                for (const [from, to] of test.spans ? test.spans(y) : [[left, right]])
+                    for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
+                        if (!test.spans && !test(x, y)) continue;
+                        pixels[(y - top) * width + x - left] = value;
+                        changed = true;
+                    }
+            if (changed) surface.write(left + dx + ox, top + dy + oy, width, bottom - top, pixels);
             return Ok;
         }),
 

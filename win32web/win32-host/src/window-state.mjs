@@ -57,6 +57,7 @@ export function createWindowState() {
         zOrder.splice(0, zOrder.length, ...ordered);
     }
     const topLevelListeners = new Set();
+    const dropFromZOrder = handle => { const at = zOrder.indexOf(handle); if (at >= 0) zOrder.splice(at, 1); };
     const isTopLevel = (handle, window) => handle !== messageRoot && handle !== desktopRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
     // Listeners run synchronously after the change. One that throws does not stop the others; its
     // error is rethrown once every listener has run.
@@ -583,12 +584,12 @@ export function createWindowState() {
             const rest = zOrder.filter(other => other !== handle);
             const bandStart = topmost(handle) ? 0 : rest.filter(topmost).length;
             let at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
-            // Win32Web: an owned window stays above its owner (documented, "Owned Windows"): a place below the owner, such as
-            // hWndInsertAfter = the owner (DevExpress's drop-downs do that), is the place just above it. TO RECORD on an
-            // interactive desktop: a probe on a private desktop, where nothing is active, kept the window below its owner;
-            // the native DevExpress drop-down (owner active) shows above its form.
+            // Win32Web: an owned window that is not layered stays above its owner. Measured against native DevExpress (its
+            // drop-down, placed with hWndInsertAfter = its form, shows above the form, while its layered shadow windows,
+            // placed the same way, stay below the form). TO RECORD on an interactive desktop: a probe of plain owned
+            // windows on a private desktop kept them where SetWindowPos put them.
             const owner = ownerOf(handle);
-            const ownerAt = owner ? rest.indexOf(owner) : -1;
+            const ownerAt = owner && (window.attributes.extendedStyle & 0x80000) === 0 ? rest.indexOf(owner) : -1;
             if (ownerAt >= 0 && at > ownerAt) at = ownerAt;
             rest.splice(at, 0, handle);
             const before = zOrder.slice();
@@ -615,6 +616,10 @@ export function createWindowState() {
         getDesktopWindow() {
             if (desktopRoot === 0) {
                 desktopRoot = register(0x96000000 | 0, () => 0, { desktop: true });
+                // Win32Web: register ran before desktopRoot was set, so isTopLevel took the desktop for a top-level
+                // window and put it on top of the z-order; it is not one (GetTopWindow(NULL) returned it, and an app
+                // walking the z-order from there, DevExpress's drop-downs, never ended).
+                dropFromZOrder(desktopRoot);
                 const size = [displayCapabilities?.[8] ?? 0, displayCapabilities?.[10] ?? 0];
                 const rect = [0, 0, ...size];
                 windows.get(desktopRoot).geometry = { outer: rect, client: [...rect] };
@@ -624,7 +629,7 @@ export function createWindowState() {
         getMessageRoot() {
             // Windows resolves HWND_MESSAGE to a real hidden parent before
             // dispatching CREATESTRUCT. Give each launch its own parent.
-            if (messageRoot === 0) messageRoot = register(0);
+            if (messageRoot === 0) { messageRoot = register(0); dropFromZOrder(messageRoot); }
             return messageRoot;
         },
         isMessageOnlyWindow(handle) {
