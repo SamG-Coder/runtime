@@ -61,6 +61,13 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         throw Error("StandardWasm " + entry + ": format 0x" + (flags & unsupported).toString(16) + " is not implemented");
     if ((flags & DT.WORD_ELLIPSIS) && (flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS)))
         throw Error("StandardWasm " + entry + ": DT_WORD_ELLIPSIS combined with another ellipsis is not implemented");
+    // Win32Web (measured on Windows 11, 32 cases: DT_END_ELLIPSIS with and without DT_CALCRECT, four strings, four
+    // widths): multi-line text with an ellipsis but without DT_WORDBREAK and without a line break is one line, and
+    // DrawTextExW gives the same rectangle and pixels as with DT_SINGLELINE, DT_EDITCONTROL changing nothing.
+    // DT_VCENTER and DT_BOTTOM apply only to single lines (documented), so they come off.
+    if ((flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS)) && !(flags & (DT.SINGLELINE | DT.WORDBREAK)) &&
+        !Array.from(units).some(unit => unit === CR || unit === LF))
+        flags = (flags | DT.SINGLELINE) & ~(DT.EDITCONTROL | DT.VCENTER | DT.BOTTOM);
     const ellipsis = flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
     if (ellipsis && !(flags & DT.SINGLELINE))
         throw Error("StandardWasm " + entry + ": ellipses on multi-line text are not implemented");

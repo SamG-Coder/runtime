@@ -84,12 +84,15 @@ export function createGdiplusText(context) {
 
     // The measured line: width and height in world units (= device pixels: the host measures only
     // through Display or Pixel pages without a world transform).
-    function measureLine(name, graphics, font, text, format) {
+    // Win32Web: measuring (not drawing) accepts a whole-pixel translation: sizes and regions are reported in world
+    // units and the device pixel grid falls the same way under it, so the result is the untransformed one.
+    function measureLine(name, graphics, font, text, format, { translation = false } = {}) {
         if (graphics.pageUnit !== UnitDisplay && graphics.pageUnit !== UnitPixel)
             throw fail(name, "text in page unit " + graphics.pageUnit + " is not implemented (only Display and Pixel)");
         const [m11, m12, m21, m22, dx, dy] = graphics.world;
-        if (m11 !== 1 || m12 !== 0 || m21 !== 0 || m22 !== 1 || dx !== 0 || dy !== 0)
-            throw fail(name, "text under a world transform is not implemented");
+        const translated = translation && Number.isInteger(dx) && Number.isInteger(dy);
+        if (m11 !== 1 || m12 !== 0 || m21 !== 0 || m22 !== 1 || (!translated && (dx !== 0 || dy !== 0)))
+            throw fail(name, "text under a world transform is not implemented" + (translation ? " (beyond a whole-pixel translation)" : ""));
         if (format.flags & (FlagsDirectionRightToLeft | FlagsDirectionVertical))
             throw fail(name, "right-to-left and vertical text are not implemented");
         if (format.hotkeyPrefix !== 0 && text.includes("&"))
@@ -199,7 +202,7 @@ export function createGdiplusText(context) {
             if ((regionCount | 0) < ranges.length) return InvalidParameter;
             const string = readText(state, name, text, length | 0);
             const [x, y, layoutWidth, layoutHeight] = readFloats(state, name, layout, 4);
-            const line = string.length > 0 ? measureLine(name, graphics, font, string, format) : { width: 0, height: 0, prefix: () => 0, characters: [] };
+            const line = string.length > 0 ? measureLine(name, graphics, font, string, format, { translation: true }) : { width: 0, height: 0, prefix: () => 0, characters: [] };
             if (layoutWidth > 0 && line.width > layoutWidth) throw fail(name, "wrapping text to the layout rectangle is not implemented");
             const boxX = aligned(x, layoutWidth, line.width, format.align), boxY = aligned(y, layoutHeight, line.height, format.lineAlign);
             const handles = view(state, name, regions, 4 * ranges.length);
@@ -222,7 +225,7 @@ export function createGdiplusText(context) {
             const string = readText(state, name, text, length | 0);
             const [x, y, layoutWidth, layoutHeight] = readFloats(state, name, layout, 4);
             let width = 0, height = 0;
-            if (string.length > 0) ({ width, height } = measureLine(name, graphics, font, string, format));
+            if (string.length > 0) ({ width, height } = measureLine(name, graphics, font, string, format, { translation: true }));
             if (layoutWidth > 0 && width > layoutWidth) throw fail(name, "wrapping text to the layout rectangle is not implemented");
             if (layoutHeight > 0 && height > layoutHeight) throw fail(name, "clipping text to the layout rectangle's height is not implemented");
             const boxX = aligned(x, layoutWidth, width, format.align), boxY = aligned(y, layoutHeight, height, format.lineAlign);
