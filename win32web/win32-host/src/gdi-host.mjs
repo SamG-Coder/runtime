@@ -1388,8 +1388,29 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         }
         const font = drawableFont(dc, entry);
         // DrawText kerns (Stage 383: "Tr" is a pixel tighter than TextOutW draws it).
-        const measure = run => run.length ? text.kernedAdvances(font.description, run).reduce((sum, value) => sum + value, 0) : 0;
-        const layout = layoutDrawText({ entry, units, format, rect, params, metric: font, measure });
+        // CR and LF reach a run only in the line the word-broken end ellipsis keeps them in (gdi-drawtext.mjs): their
+        // recorded advances as characters (text-host.mjs's lineBreakAdvance) between the kerned pieces around them.
+        const kerned = run => run.length ? text.kernedAdvances(font.description, run).reduce((sum, value) => sum + value, 0) : 0;
+        const measure = run => {
+            if (!run.includes(10) && !run.includes(13)) return kerned(run);
+            let sum = 0, piece = [];
+            for (const unit of run) {
+                if (unit === 10 || unit === 13) { sum += kerned(piece) + text.lineBreakAdvance(font.description, unit); piece = []; }
+                else piece.push(unit);
+            }
+            return sum + kerned(piece);
+        };
+        // GetTextExtentPoint32W's measure (no kerning), with the same line breaks: where the word-broken end ellipsis cuts.
+        const plain = run => run.length ? text.plainAdvances(font.description, run).reduce((sum, value) => sum + value, 0) : 0;
+        const extent = run => {
+            let sum = 0, piece = [];
+            for (const unit of run) {
+                if (unit === 10 || unit === 13) { sum += plain(piece) + text.lineBreakAdvance(font.description, unit); piece = []; }
+                else piece.push(unit);
+            }
+            return sum + plain(piece);
+        };
+        const layout = layoutDrawText({ entry, units, format, rect, params, metric: font, measure, extent });
         const flags = format & DT.TABSTOP ? format & ~0xff00 : format;
         if (!(flags & DT.CALCRECT)) {
             if (dc.state.textAlign !== 0) throw Error("StandardWasm " + entry + ": drawing with a text alignment other than TA_TOP | TA_LEFT is not implemented");

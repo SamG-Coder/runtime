@@ -14,6 +14,10 @@ import snapshot from "./gdi-font-metrics.json" with { type: "json" };
 // Win32Web: each record's ABC widths (GetCharABCWidthsW), recorded by tools/GdiAbcWidths, which checks A + B + C
 // against the record's advances.
 import abcSnapshot from "./gdi-abc-widths.json" with { type: "json" };
+// Win32Web: CR and LF measured as characters (GetTextExtentPoint32W of each alone) for every record above, and whether
+// drawing them marks a pixel, recorded by tools/DrawTextEllipsisRecorder ("breaks"): DrawText keeps them in the line it
+// end-ellipsizes after word-broken text (gdi-drawtext.mjs).
+import lineBreakSnapshot from "./gdi-line-breaks.json" with { type: "json" };
 
 export const logFontBytes = 92, textMetricBytes = 60;
 
@@ -38,6 +42,8 @@ const signed = base64 => Int8Array.from(decode(base64), b => (b << 24) >> 24);
 const abcRecords = new Map(abcSnapshot.fonts.map(font => [
     font.face.toLowerCase() + "|" + font.weight + "|" + font.italic + "|" + font.height, { a: signed(font.a), c: signed(font.c) }]));
 if (JSON.stringify(abcSnapshot.ranges) !== JSON.stringify(snapshot.ranges)) throw Error("StandardWasm: gdi-abc-widths.json does not match gdi-font-metrics.json's ranges");
+const lineBreakRecords = new Map(lineBreakSnapshot.fonts.map(font => [
+    font.face.toLowerCase() + "|" + font.weight + "|" + (font.italic ? 1 : 0) + "|" + font.height, font]));
 const records = new Map(snapshot.fonts.map(font => [
     font.face.toLowerCase() + "|" + font.weight + "|" + font.italic + "|" + font.height,
     { textMetric: decode(font.textMetric), advances: decode(font.advances), kerning: kerningPairs(font.kerning),
@@ -93,12 +99,29 @@ export function createTextHost(backend, onApproximateFont = font =>
     // The Windows-measured record for a font, or undefined. A weight of 0 (FW_DONTCARE) is
     // regular. Positive heights select by cell height, as GDI does when the record matches.
     function record(font) {
+        const name = recordName(font);
+        return name === undefined ? undefined : records.get(name);
+    }
+    // The snapshot key of a font's record, or undefined.
+    function recordName(font) {
         const weight = font.weight === 0 ? 400 : font.weight;
         const key = actualFace(font.face).toLowerCase() + "|" + weight + "|" + (font.italic ? 1 : 0) + "|";
-        if (font.height < 0) return records.get(key + font.height);
+        if (font.height < 0) return records.has(key + font.height) ? key + font.height : undefined;
         for (const [name, candidate] of records)
-            if (name.startsWith(key) && new DataView(candidate.textMetric.buffer).getInt32(0, true) === font.height) return candidate;
+            if (name.startsWith(key) && new DataView(candidate.textMetric.buffer).getInt32(0, true) === font.height) return name;
         return undefined;
+    }
+
+    // The advance of CR (13) or LF (10) measured as a character, as recorded; a font outside the snapshot, or a line
+    // break that would draw something, is a named error.
+    function lineBreakAdvance(font, unit) {
+        const name = recordName(font), measured = name === undefined ? undefined : lineBreakRecords.get(name);
+        if (!measured)
+            throw Error("StandardWasm GDI: the advance of a line break measured as a character in " + font.face + " " + font.height +
+                " (weight " + font.weight + ") is outside the recorded snapshot (gdi-line-breaks.json)");
+        if (unit === 13 ? measured.crInk : measured.lfInk)
+            throw Error("StandardWasm GDI: drawing a line break as a character in " + font.face + " " + font.height + " marks pixels, which is not implemented");
+        return unit === 13 ? measured.cr : measured.lf;
     }
 
     function approximate(font) {
@@ -175,6 +198,9 @@ export function createTextHost(backend, onApproximateFont = font =>
 
     return {
         kernedAdvances,
+        lineBreakAdvance,
+        // GDI's integer advances without kerning (GetTextExtentPoint32W's widths).
+        plainAdvances: advances,
         // A font object's measurable description from its LOGFONTW bytes.
         describe: describeLogFont,
         // GetTextFaceW reports the requested face for a substituted one ("MS Shell Dlg"), while

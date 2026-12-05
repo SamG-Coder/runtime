@@ -43,7 +43,8 @@ const ELLIPSIS = [46, 46, 46];
 // entry: the user32 entry name for diagnostics. measure(units) -> integer width.
 // metric: { height, ascent, externalLeading, aveCharWidth }.
 // params: DRAWTEXTPARAMS { tabLength, leftMargin, rightMargin } or null.
-export function layoutDrawText({ entry, units, format, rect, params, metric, measure }) {
+// extent (optional): GetTextExtentPoint32W's measure without kerning, which decides the word-broken end ellipsis's cut.
+export function layoutDrawText({ entry, units, format, rect, params, metric, measure, extent = measure }) {
     let flags = format >>> 0;
     let tabStop = 8;
     if (flags & DT.TABSTOP) {
@@ -70,12 +71,28 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         flags = (flags | DT.SINGLELINE) & ~(DT.EDITCONTROL | DT.VCENTER | DT.BOTTOM);
     // Win32Web (measured on Windows 11, 64 cases: four texts, four widths, four heights): DT_CALCRECT on word-broken
     // text gives the same rectangle and height with DT_END_ELLIPSIS as without, so measuring drops the ellipsis.
-    // Drawing word-broken text with an ellipsis (it ends the last visible line) is not modelled.
     // Drawing it is the same as without the ellipsis when all the text fits the rectangle (the 78 identical drawing
-    // cases of the 128 measured); text that does not fit is checked after the layout below and stays a named error.
-    let ellipsisNeedsFit = false;
+    // cases of the 128 measured).
+    // Drawing word-broken, left-aligned text with DT_END_ELLIPSIS that does not fit (tools/DrawTextEllipsisRecorder,
+    // Windows 11, 180 cases with and without DT_EDITCONTROL, every one matching this model pixel for pixel):
+    //   - the lines are laid out as without the ellipsis, and the same lines are drawn;
+    //   - when text remains after the last line drawn, that line shows instead all the remaining text from its start,
+    //     line breaks kept as characters (measured with their GDI advances, drawing nothing), end-ellipsized as one line:
+    //     units dropped from its end until it and "..." fit;
+    //   - a line ending its paragraph that overflows (a word longer than the line) is end-ellipsized as well;
+    //   - DT_MODIFYSTRING leaves the text before that last line followed by its shown text, and uiLengthDrawn is that
+    //     text's length.
+    // Other alignments, path and word ellipses, DT_NOCLIP, expanded tabs and mnemonics there were not recorded: text
+    // that does not fit is checked after the layout below and stays a named error.
+    let ellipsisNeedsFit = false, endWordBroken = false;
+    // Set by wordBreak: the line it returned is a word that overflows up to its paragraph's end.
+    let overflowEndsParagraph = false;
     if ((flags & DT.WORDBREAK) && !(flags & DT.SINGLELINE) && (flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS))) {
-        ellipsisNeedsFit = !(flags & DT.CALCRECT);
+        if (!(flags & DT.CALCRECT)) {
+            const recorded = (flags & DT.END_ELLIPSIS) && !(flags & (DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS | DT.CENTER | DT.RIGHT | DT.NOCLIP)) &&
+                !((flags & DT.EXPANDTABS) && units.includes(TAB)) && !(!(flags & DT.NOPREFIX) && units.includes(PREFIX));
+            if (recorded) endWordBroken = true; else ellipsisNeedsFit = true;
+        }
         flags &= ~(DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
     }
     const ellipsis = flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
@@ -120,16 +137,25 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         const lastLine = !noClip && y + lineHeight > bottom;
         // DT_EDITCONTROL: a partly visible line after the first is not drawn.
         if (edit && lastLine && result.lines.length > 0) break;
+        const start = at;
         const line = nextLine();
         let x = left + leftMargin;
         if (flags & DT.CENTER) x = Math.floor((left + leftMargin + right - rightMargin - line.width) / 2);
         else if (flags & DT.RIGHT) x = right - rightMargin - line.width;
         maxWidth = Math.max(maxWidth, line.width);
-        result.lines.push({ x, y, segments: line.segments, prefix: line.prefix });
+        result.lines.push({ x, y, segments: line.segments, prefix: line.prefix, start });
         y += lineHeight;
         if (at >= units.length || lastLine) break;
     }
     result.lengthDrawn = at;
+    // The recorded word-broken end ellipsis: the last line drawn shows the rest of the text (see above).
+    if (endWordBroken && at < units.length && result.lines.length) {
+        const last = result.lines.pop();
+        const shown = endEllipsis(units.slice(last.start), extent);
+        result.lines.push({ x: last.x, y: last.y, segments: breakSegments(shown), prefix: null, start: last.start });
+        result.modified = units.slice(0, last.start).concat(shown);
+        result.lengthDrawn = result.modified.length;
+    }
     if (ellipsisNeedsFit && (at < units.length || y > bottom))
         throw Error("StandardWasm " + entry + ": an ellipsis on word-broken text that does not fit its rectangle is not implemented");
     if (calc) result.calcRect = [left, top, left + maxWidth + leftMargin + rightMargin, y];
@@ -146,7 +172,7 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
             if (!(flags & DT.SINGLELINE) && (unit === CR || unit === LF)) {
                 at++;
                 if (at < units.length && (units[at] === CR || units[at] === LF) && units[at] !== unit) at++;
-                return finish(display, prefixAt);
+                return finish(display, prefixAt, endWordBroken);
             }
             if (prefixes && unit === PREFIX) {
                 at++;
@@ -159,16 +185,17 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
             at++;
             if ((flags & DT.WORDBREAK) && !(flags & DT.SINGLELINE)) {
                 const broken = wordBreak(display);
-                if (broken) return finish(broken, prefixAt < broken.length ? prefixAt : -1);
+                if (broken) return finish(broken, prefixAt < broken.length ? prefixAt : -1, endWordBroken && overflowEndsParagraph);
             }
         }
-        return finish(display, prefixAt);
+        return finish(display, prefixAt, endWordBroken);
     }
 
     // Called after each appended unit: once the line no longer fits, returns the line's units and
     // leaves `at` where the next line starts. A mnemonic that would move to the next line is not
     // modelled and raises an error.
     function wordBreak(display) {
+        overflowEndsParagraph = false;
         if (measureLine(display) <= width || display[display.length - 1] === SPACE) return null;
         const fit = display.length - 1;
         // A break opportunity b: display[b - 1] is a space and display[b] is not.
@@ -196,6 +223,7 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
                 throw Error("StandardWasm " + entry + ": a mnemonic inside an overflowing word is not implemented");
             display.push(units[at++]);
         }
+        overflowEndsParagraph = at >= units.length || units[at] === CR || units[at] === LF;
         if (at < units.length && units[at] === SPACE) at++;
         return display.slice();
     }
@@ -219,9 +247,14 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         return x + measure(segment);
     }
 
-    function finish(display, prefixAt) {
+    // overflowEllipsis: the recorded word-broken end ellipsis of a line that ends its paragraph (see above).
+    function finish(display, prefixAt, overflowEllipsis = false) {
         let shown = display;
-        if (ellipsis && measureLine(shown) > width) {
+        if (overflowEllipsis && measureLine(shown) > width) {
+            shown = endEllipsis(shown, extent);
+            if (flags & DT.MODIFYSTRING)
+                throw Error("StandardWasm " + entry + ": DT_MODIFYSTRING with an overflowing word ending in an ellipsis is not recorded");
+        } else if (ellipsis && measureLine(shown) > width) {
             shown = flags & DT.PATH_ELLIPSIS ? pathEllipsis(shown) : endEllipsis(shown);
             if (shown !== display) {
                 result.modified = shown;
@@ -251,10 +284,26 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         return { segments, width: x, prefix };
     }
 
-    function endEllipsis(display) {
+    // A line's units as segments: CR and LF (kept in the word-broken end ellipsis's line) advance and draw nothing.
+    function breakSegments(shown) {
+        const segments = [];
+        let x = 0, segment = [];
+        for (const unit of shown) {
+            if (unit === CR || unit === LF) {
+                if (segment.length) { segments.push({ offset: x, units: segment }); x += measure(segment); segment = []; }
+                x += measure([unit]);
+            } else segment.push(unit);
+        }
+        if (segment.length || !segments.length) segments.push({ offset: x, units: segment });
+        return segments;
+    }
+
+    // Windows decides the cut with GetTextExtentPoint32W's widths (no kerning) in the word-broken case (recorded), so that
+    // case passes extent; DrawText's kerned measure otherwise.
+    function endEllipsis(display, by = measure) {
         for (let length = display.length - 1; length >= 1; length--) {
             const candidate = display.slice(0, length).concat(ELLIPSIS);
-            if (measure(candidate) <= width || length === 1) return candidate;
+            if (by(candidate) <= width || length === 1) return candidate;
         }
         return ELLIPSIS.slice();
     }
