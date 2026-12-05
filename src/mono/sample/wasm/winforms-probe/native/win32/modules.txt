@@ -7,8 +7,10 @@ COMDLG32.dll
 dwmapi.dll
 GDI32.dll
 gdiplus.dll
+glfw3.dll
 hhctrl.ocx
 IMM32.dll
+kernel32
 KERNEL32.dll
 OLE32.dll
 OLEACC.dll
@@ -20,5 +22,6 @@ UIAutomationCore.dll
 user32.dll
 UXTHEME.dll
 version.dll
+winmm
 winspool.drv
 wtsapi32.dll

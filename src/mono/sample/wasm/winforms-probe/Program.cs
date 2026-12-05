@@ -62,7 +62,7 @@ static class Program
         });
         Step("non-blittable delegate is refused clearly", () =>
         {
-            try { Marshal.GetFunctionPointerForDelegate(new Func<string, int>(s => s.Length)); }
+            try { Marshal.GetFunctionPointerForDelegate(new Func<int, string>(n => n.ToString())); }
             catch (NotSupportedException e) { return "refused: " + e.Message; }
             throw new InvalidOperationException("a non-blittable delegate became a function pointer");
         });
@@ -87,6 +87,17 @@ static class Program
         if (!string.IsNullOrEmpty(galleryControl) && !string.IsNullOrEmpty(sweepFrom))
             return ControlSweep.Run(galleryControl, int.Parse(sweepFrom), Step);
         if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
+        // ?demo=opengl: an OpenTK GLControl drawing with OpenGL (GLDemo.cs), on WebGL2.
+        if (Environment.GetEnvironmentVariable("WIN32WEB_DEMO") == "opengl")
+        {
+            int.TryParse(Environment.GetEnvironmentVariable("WIN32WEB_SPRITES"), out int sprites);
+            bool cpu = Environment.GetEnvironmentVariable("WIN32WEB_SPRITEMODE") == "cpu";
+            Step("OpenGL demo", () => { form = GLDemo.Create(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WIN32WEB_SPRITES")) ? 2000 : sprites, cpu); return form.Text; });
+            Step("OpenGL demo Show()", () => { form.Show(); return form.Visible; });
+            Console.WriteLine("OPENGL DEMO READY");
+            Application.Run(form);
+            return 0;
+        }
         // The default page: the showcase (Showcase.cs), every control Win32Web runs and its test windows.
         // ?demo=basic keeps the probe's original one-form test below.
         if (Environment.GetEnvironmentVariable("WIN32WEB_DEMO") != "basic")

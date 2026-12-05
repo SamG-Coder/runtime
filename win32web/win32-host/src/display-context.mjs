@@ -21,15 +21,28 @@ export function browserDisplayCapabilities() {
 // that imports no GDI entry), handles are opaque tokens for GetDeviceCaps only.
 export function createDisplayContexts(windows, windowClassStyle, capabilities, gdi) {
     const contexts = new Map();
+    const privateContexts = new Map(); // hwnd -> its CS_OWNDC DC
     const surfaces = gdi && sharedWindowSurfaces(windows);
     return {
         // clip is the update region in client coordinates (BeginPaint), or undefined.
         getDC(hwnd, clip, clipping) {
             hwnd >>>= 0;
             if (hwnd !== 0 && !windows.hasWindow(hwnd)) return 0;
-            // CS_OWNDC and CS_CLASSDC require persistent GDI state.
-            if ((windowClassStyle(hwnd) & 0x60) !== 0)
-                throw Error("StandardWasm GetDC does not support private or class device contexts.");
+            const classStyle = windowClassStyle(hwnd);
+            // CS_CLASSDC: one DC shared by every window of the class. Not implemented.
+            if ((classStyle & 0x40) !== 0)
+                throw Error("StandardWasm GetDC does not support class device contexts (CS_CLASSDC).");
+            // Win32Web: CS_OWNDC, a private DC. Every GetDC and BeginPaint returns the window's one DC, whose
+            // GDI state (selected objects, modes, origin) persists; ReleaseDC does not free it. It is
+            // pointed at the window's surface and visible region (with BeginPaint's update region) each time.
+            if ((classStyle & 0x20) !== 0 && hwnd !== 0 && gdi) {
+                const target = surfaces.clientDC(hwnd, clip);
+                let handle = privateContexts.get(hwnd);
+                if (handle !== undefined && gdi.retargetWindowDC) gdi.retargetWindowDC(handle, target);
+                else { handle = gdi.acquireWindowDC(target) >>> 0; privateContexts.set(hwnd, handle); }
+                contexts.set(handle, hwnd);
+                return handle;
+            }
             let handle;
             if (gdi) handle = gdi.acquireWindowDC(surfaces.clientDC(hwnd, clip, clipping)) >>> 0;
             else {
@@ -73,6 +86,12 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
         },
         releaseDC(hwnd, handle) {
             if (contexts.get(handle >>> 0) !== (hwnd >>> 0)) return 0;
+            // A private DC stays the window's (ReleaseDC succeeds and does nothing, as on Windows); its
+            // drawing is presented as a released DC's is. A destroyed window's private DC is freed.
+            if (privateContexts.get(hwnd >>> 0) === (handle >>> 0)) {
+                if (windows.hasWindow(hwnd >>> 0)) { gdi.windowDCDone(handle >>> 0); return 1; }
+                privateContexts.delete(hwnd >>> 0);
+            }
             contexts.delete(handle >>> 0);
             // A released common DC loses its state and its handle stops working, as on Windows.
             if (gdi) gdi.releaseWindowDC(handle >>> 0);

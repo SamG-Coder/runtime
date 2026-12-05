@@ -45,6 +45,9 @@ const { registerDesktopSystemModules, desktopSystemModules } = await import(base
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
 const { resolveDisplay, processView, taskbarHeightFor } = await import('./win32-display.mjs');
 const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
+const { createOpenGLHost } = await import(base + 'opengl-host.mjs');
+const { createGlfwHost } = await import(base + 'glfw-host.mjs');
+const { registerBareNameEntries } = await import(base + 'user32-bare-names.mjs');
 
 // desktop: the page element the app's windows appear in. display: { width, height, dpi, style }, the
 // virtual display the app runs on (win32-display.mjs; every field has a default). shell: the page
@@ -140,6 +143,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     // Presenting: each visible top-level window's surface goes to a canvas in `desktop` (StandardWasm's
     // presenter, decision 0128). EndPaint and ReleaseDC are the paint completion points. The app runs on
     // the page's thread here, so the presenter's messages go straight to the view.
+    let presenterView = null;
+    let glfw = null;
     if (desktop) {
         // The screen at its logical size (width * 96 / dpi CSS pixels). A window surface is in device
         // pixels for a DPI-aware process (dpi / 96 of them per CSS pixel) and in 96-DPI pixels for an
@@ -147,7 +152,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         desktop.style.width = display.width * 96 / display.dpi + 'px';
         desktop.style.height = display.height * 96 / display.dpi + 'px';
         desktop.dataset.win32Display = `${display.width}x${display.height}@${display.dpi} ${display.style}`;
-        const view = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
+        const view = presenterView = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
         const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
         // Released surfaces are sent once per animation frame, not on every ReleaseDC/EndPaint: one
         // resize step paints the form and each control, and each paint used to send the whole window.
@@ -156,7 +161,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             presenter.surfaceReleased(surface);
             if (flushPending) return;
             flushPending = true;
-            requestAnimationFrame(() => { flushPending = false; presenter.flush(); });
+            // An OpenGL window's canvas follows its window when a parent moved or resized it (glfw-host.mjs).
+            requestAnimationFrame(() => { flushPending = false; presenter.flush(); glfw?.layoutAll(); });
         });
         // Input: the desktop's pointer, wheel and keyboard events become the app's raw input (StandardWasm's
         // mouse-input.mjs / keyboard-input.mjs), in the same coordinates the presenter draws in. The desktop
@@ -324,6 +330,41 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     };
     Object.assign(registry, createPictureHost({ memory: () => memory, allocate: allocateGuest, makeFunction: thunk,
         callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args), registry }));
+    // OpenGL on WebGL2 (opengl-host.mjs) and glfw3.dll over it (glfw-host.mjs): OpenTK's GLControl and
+    // any app that makes a GLFW window. GL entry points are functions in the runtime's table that call
+    // WebGL2 directly, not host calls through the stubs. The bare-name user32 entries are how Windows
+    // libraries such as OpenTK import SetWindowLong (user32-bare-names.mjs).
+    registerBareNameEntries(registry);
+    const hostCall = (key, ...args) => {
+        const [module, entry] = key.split('!');
+        const f = resolve(module, entry);
+        if (!f) throw Error(`win32Host: ${key} is not implemented`);
+        errors.system = 0;
+        return f(...args);
+    };
+    const gl = createOpenGLHost({ memory, log, scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
+    glfw = createGlfwHost({ memory, gl, call: hostCall, windows, display, log,
+        elementOf: hwnd => presenterView?.windows.get(hwnd)?.element,
+        tableFunction: (signature, fn) => thunk(signature, fn),
+        callFunction: (pointer, ...args) => {
+            if (!managed(pointer)) throw Error('win32 bridge: call through unknown function pointer 0x' + (pointer >>> 0).toString(16));
+            return rt.table.get(pointer >>> 0)(...args);
+        },
+        registerProcedure: invoke => {
+            libraries.registerLibrary('win32web-glfw.dll', new Map([['GLFWWindowProcedure', { signature: 'stdcall:i32(p32,u32,u32,i32)', invoke }]]), true);
+            return libraries.getProcAddress(libraries.getModuleHandle('win32web-glfw.dll'), 'GLFWWindowProcedure');
+        } });
+    Object.assign(registry, glfw.registry);
+    // Frame rates of every OpenGL context, every two seconds while there is one (opengl-host.mjs stats()).
+    let lastStats = null, lastStatsTime = performance.now();
+    setInterval(() => {
+        const stats = gl.stats(), now = performance.now(), seconds = (now - lastStatsTime) / 1000;
+        if (stats.length && lastStats) stats.forEach((s, i) => {
+            const before = lastStats[i] ?? { frames: 0, presented: 0 };
+            log?.(`[gl] context ${i}: ${s.width}x${s.height}, ${((s.presented - before.presented) / seconds).toFixed(1)} fps presented, ${((s.frames - before.frames) / seconds).toFixed(1)} swaps/s, ${s.callsPerFrame} GL calls/frame`);
+        });
+        lastStats = stats; lastStatsTime = now;
+    }, 2000);
 
     const camel = entry => entry[0].toLowerCase() + entry.slice(1);
     const seen = new Map();
@@ -400,5 +441,5 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         if (direct) return { target: direct };
         return { result: call(module, entry, args) };
     }
-    return { call, callSuspending, target, missing, windows, gdi };
+    return { call, callSuspending, target, missing, windows, gdi, gl, glfw };
 }

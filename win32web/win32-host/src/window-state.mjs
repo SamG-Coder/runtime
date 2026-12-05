@@ -749,7 +749,11 @@ export function createWindowState() {
                 case -16: case -20: {
                     const isStyle = index === -16;
                     const previous = isStyle ? window.style | 0 : window.attributes.extendedStyle | 0;
-                    if (isStyle && ((previous ^ value) & childStyle) !== 0)
+                    // Win32Web: adding WS_CHILD to a hidden top-level window that SetParent gave a parent makes it
+                    // that parent's child (window-geometry.mjs SetParent). Every other WS_CHILD change is not implemented.
+                    const adopted = isStyle && (value & childStyle) !== 0 && (previous & childStyle) === 0 && (previous & 0x10000000) === 0 &&
+                        windows.has(window.attributes.parent >>> 0) && (window.attributes.parent >>> 0) !== messageRoot;
+                    if (isStyle && ((previous ^ value) & childStyle) !== 0 && !adopted)
                         throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) changing WS_CHILD is not implemented by this host");
                     if (!memory) throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) needs the guest memory");
                     // One scratch page for the STYLESTRUCT, kept; a nested style change inside the messages
@@ -764,6 +768,16 @@ export function createWindowState() {
                     if (!windows.has(handle >>> 0)) return previous;
                     const final = new DataView(memory.buffer).getInt32(at + 4, true);
                     if (isStyle) window.style = final; else window.attributes.extendedStyle = final;
+                    if (adopted && (final & childStyle) !== 0 && zOrder.includes(handle >>> 0)) {
+                        // It leaves the top-level z-order and goes to the top of its parent's children.
+                        zOrder.splice(zOrder.indexOf(handle >>> 0), 1);
+                        window.attributes.owner = 0;
+                        let top = 0;
+                        for (const other of windows.values())
+                            if (other !== window && (other.style & childStyle) !== 0 && other.attributes.parent === window.attributes.parent) top = Math.min(top, other.order);
+                        window.order = top - 1;
+                        notifyTopLevel(handle >>> 0, "destroy");
+                    }
                     new DataView(memory.buffer).setInt32(at + 4, final, true);
                     window.dispatch?.(0x007d, index >>> 0, at); // WM_STYLECHANGED
                     return previous;

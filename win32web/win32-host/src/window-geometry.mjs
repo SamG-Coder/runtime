@@ -266,8 +266,20 @@ export function createWindowGeometry(windows) {
     function setParent(state, hwnd, parent) {
         hwnd >>>= 0; parent >>>= 0;
         if (!windows.hasWindow(hwnd) || (parent !== 0 && !windows.hasWindow(parent))) { state.system = invalidWindow; return 0; }
-        if (!isChild(hwnd)) throw diagnostic("SetParent", "of a top-level or popup window");
         if (parent === 0) throw diagnostic("SetParent", "to the desktop (a child becoming top-level)");
+        if (!isChild(hwnd)) {
+            // Win32Web: a hidden top-level window adopted by a window, as a library does before giving it WS_CHILD
+            // (OpenTK's GLControl reparents its GLFW window, then sets WS_CHILD | WS_DISABLED). The parent is
+            // recorded; the window stays in the top-level z-order until SetWindowLong(GWL_STYLE) adds WS_CHILD
+            // (window-state.mjs), and keeps its screen position meanwhile. A visible one is not implemented: how
+            // Windows shows a parented window without WS_CHILD is TO RECORD. The previous parent of a top-level
+            // window is the desktop window, which this host does not model, so the result is 0.
+            if (windows.isWindowVisible(hwnd)) throw diagnostic("SetParent", "of a visible top-level or popup window");
+            for (let at = parent; at; at = isChild(at) ? windows.getWindowAttributes(at).parent >>> 0 : 0)
+                if (at === hwnd) { state.system = 87; return 0; }
+            windows.setWindowParent(hwnd, parent);
+            return 0;
+        }
         for (let at = parent; at; at = isChild(at) ? windows.getWindowAttributes(at).parent >>> 0 : 0)
             if (at === hwnd) { state.system = 87; return 0; } // ERROR_INVALID_PARAMETER: a window cannot become its own descendant
         const previous = parentOf(hwnd);
