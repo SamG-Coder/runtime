@@ -192,8 +192,9 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     };
 
     // GetAncestor(hwnd, GA_PARENT 1 | GA_ROOT 2 | GA_ROOTOWNER 3). GA_ROOT follows parents (WS_CHILD) to the
-    // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent; for a top-level
-    // window Windows answers the desktop window, which the hosts do not model yet, so that is diagnosed.
+    // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent, and for a top-level
+    // window the desktop window.
+    registry["user32!GetDesktopWindow"] = () => windows.getDesktopWindow();
     registry["user32!GetAncestor"] = (state, hwnd, flags) => {
         let current = hwnd >>> 0;
         if (!windows.hasWindow(current)) { state.system = 1400; return 0; }
@@ -201,7 +202,10 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         const parent = handle => windows.getWindowAttributes(handle).parent >>> 0;
         switch (flags >>> 0) {
             case 1:
-                if (!isChild(current)) throw Error("Win32Web: GetAncestor(GA_PARENT) of a top-level window (the desktop window) is not implemented");
+                // A top-level window's parent is the desktop window (window-state.mjs's getDesktopWindow); the desktop
+                // window itself has none.
+                if (current === windows.getDesktopWindow()) return 0;
+                if (!isChild(current)) return windows.getDesktopWindow();
                 return parent(current);
             case 2: case 3:
                 while (isChild(current) && parent(current)) current = parent(current);

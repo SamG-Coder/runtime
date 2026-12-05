@@ -21,6 +21,10 @@ const template = [0xf120, 0xf010, 0xf000, 0xf020, 0xf030, 0, 0xf060];
 
 // Menu handles: a range of their own, distinct from window, GDI and icon handles.
 let nextMenu = 0x00a00000;
+// A new menu handle (menu-host.mjs's CreateMenu / CreatePopupMenu share the range).
+export function allocateMenuHandle() { const handle = nextMenu; nextMenu += 4; return handle; }
+// The system menu's entries' text and the SC_* commands (Windows' English resource, TO RECORD).
+export const systemMenuText = { 0xf120: "&Restore", 0xf010: "&Move", 0xf000: "&Size", 0xf020: "Mi&nimize", 0xf030: "Ma&ximize", 0xf060: "&Close	Alt+F4" };
 const states = new WeakMap();
 
 export function systemMenuState(windows) {
@@ -40,7 +44,7 @@ export function createSystemMenuRegistry(windows) {
     const shared = systemMenuState(windows);
     const liveMenu = handle => {
         const menu = shared.menus.get(handle >>> 0);
-        if (menu && !windows.hasWindow(menu.hwnd)) {
+        if (menu && menu.system && !windows.hasWindow(menu.hwnd)) {
             shared.menus.delete(handle >>> 0);
             shared.byWindow.delete(menu.hwnd);
             return undefined;
@@ -65,8 +69,8 @@ export function createSystemMenuRegistry(windows) {
             }
             if ((windows.getWindowLong(hwnd, -16, () => {}) & systemMenuStyle) === 0) return 0;
             if (existing) return existing.handle;
-            const menu = { handle: nextMenu, hwnd, items: template.map(id => ({ id, state: id === 0 ? 3 : 0 })) };
-            nextMenu += 4;
+            const menu = { handle: allocateMenuHandle(), hwnd, popup: true, system: true,
+                items: template.map(id => ({ id, state: id === 0 ? 3 : 0, type: id === 0 ? 0x800 : 0, text: systemMenuText[id] ?? "", submenu: 0, data: 0 })) };
             shared.menus.set(menu.handle, menu);
             shared.byWindow.set(hwnd, menu);
             return menu.handle;

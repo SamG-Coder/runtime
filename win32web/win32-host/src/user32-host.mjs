@@ -5,6 +5,7 @@ import { createMessageWaitRegistry } from "./message-waits.mjs";
 import { createCaretRegistry } from "./window-caret.mjs";
 import { createMouseRegistry, mouseState } from "./mouse-input.mjs";
 import { createSystemMenuRegistry, systemMenuState } from "./system-menu.mjs";
+import { menuHostFor } from "./menu-host.mjs";
 import { createWindowRelations } from "./window-relations.mjs";
 import { createWindowText } from "./window-text.mjs";
 import { createActivationRegistry, defaultActivationMessage } from "./window-activation.mjs";
@@ -168,6 +169,8 @@ export function createUser32Registry(windows, { onIdle } = {}) {
         ...text.entries,
         ...createWindowRelations(windows),
         ...createSystemMenuRegistry(windows),
+        // Win32Web: native menus (menu-host.mjs); its EnableMenuItem also serves the system menu.
+        ...menuHostFor(windows).registry(() => windows.guestMemory()),
         // The launch's keyboard layout is US English (Stage 374), the HKL the oracle records for the
         // current thread; another thread ID returns NULL without an error.
         "user32!GetKeyboardLayout": (_state, thread) =>
@@ -314,6 +317,31 @@ export function createUser32Registry(windows, { onIdle } = {}) {
         },
         "user32!CharUpperBuffW": (state, pointer, length) => upperBuffer(state, pointer, length >>> 0, 2, "CharUpperBuffW"),
         "user32!CharUpperBuffA": (state, pointer, length) => upperBuffer(state, pointer, length >>> 0, 1, "CharUpperBuffA"),
+        // Win32Web (documented): IsDialogMessageW. A message for a window outside hDlg's tree is not the dialog's
+        // (FALSE). A key message goes to its window's WM_GETDLGCODE first: a window that wants the key
+        // (DLGC_WANTALLKEYS, or DLGC_WANTCHARS / DLGC_WANTARROWS / DLGC_WANTTAB for those keys) gets it translated and
+        // dispatched; the dialog's own keyboard navigation (Tab, arrows, Enter, Escape, mnemonics) for a window that
+        // does not want the key is a named error. Every other message is dispatched. Both answer TRUE.
+        "user32!IsDialogMessageW"(state, dialog, pointer) {
+            const message = readMessage(state, pointer);
+            const inside = handle => { for (let current = handle >>> 0; current; current = windows.getWindowAttributes(current)?.parent >>> 0) { if (current === (dialog >>> 0)) return true; if (!(windows.getWindowLong(current, -16, () => {}) & 0x40000000)) break; } return false; };
+            if (!message.hwnd || !windows.hasWindow(message.hwnd) || !inside(message.hwnd)) return 0;
+            const isKey = message.message === keyDown || message.message === systemKeyDown || message.message === character || message.message === systemCharacter;
+            if (isKey) {
+                const code = windows.dispatchWindowMessage(message.hwnd, 0x0087, message.wParam, pointer) >>> 0; // WM_GETDLGCODE
+                const key = message.wParam & 0xffff;
+                const wanted = (code & 0x4) || // DLGC_WANTALLKEYS
+                    ((message.message === character || message.message === systemCharacter) && (code & 0x80)) || // DLGC_WANTCHARS
+                    ((key >= 0x25 && key <= 0x28) && (code & 0x1)) || (key === 0x09 && (code & 0x2)); // DLGC_WANTARROWS, DLGC_WANTTAB
+                const navigation = key === 0x09 || (key >= 0x25 && key <= 0x28) || key === 0x0d || key === 0x1b ||
+                    message.message === character || message.message === systemCharacter;
+                if (!wanted && navigation)
+                    throw Error("StandardWasm: user32!IsDialogMessageW's dialog keyboard navigation (key 0x" + key.toString(16) + ") is not implemented by this host");
+                this["user32!TranslateMessage"](state, pointer);
+            }
+            this["user32!DispatchMessageW"](state, pointer);
+            return 1;
+        },
         "user32!DispatchMessageW"(state, pointer) {
             const { hwnd, message, wParam, lParam } = readMessage(state, pointer);
             if (message === timerMessage && lParam !== 0)

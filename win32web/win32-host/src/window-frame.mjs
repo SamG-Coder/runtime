@@ -358,6 +358,15 @@ export function createWindowFrame(windows) {
                 }
                 // SC_MOVE and SC_SIZE run the move/size loop (mouse-input.mjs, Stage 445).
                 if ((wParam & 0xfff0) === 0xf010 || (wParam & 0xfff0) === 0xf000) return undefined;
+                // SC_KEYMENU: ' ' opens the system menu below the window's top-left corner (documented; TO RECORD the
+                // exact point); any other key would be a menu bar's mnemonic, and the window has no menu bar.
+                if ((wParam & 0xfff0) === 0xf100) {
+                    if ((lParam & 0xffff) === 0x20 && (style(hwnd) & 0x00080000)) {
+                        const geometry = windows.getWindowGeometry(hwnd);
+                        windows.openSystemMenu(hwnd, geometry.outer[0] + (geometry.client[0] - geometry.outer[0]), geometry.client[1], true);
+                    }
+                    return 0;
+                }
                 throw Error(`StandardWasm: DefWindowProcW(WM_SYSCOMMAND 0x${(wParam & 0xfff0).toString(16)}) is not implemented by this host`);
             }
             // Recorded (Stage 445): DefWindowProcW leaves a framed window's MINMAXINFO as proposed.

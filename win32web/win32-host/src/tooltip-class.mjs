@@ -186,9 +186,8 @@ export function createToolTipClass(context) {
         return withFrame(frame => {
             let font = tip.font, created = 0;
             if (!font) {
+                view().setUint32(frame, 504, true); // NONCLIENTMETRICSW.cbSize first, as SPI_GETNONCLIENTMETRICS requires
                 if (!call("user32!SystemParametersInfoW", 0x29, 504, frame, 0)) throw failTip("SPI_GETNONCLIENTMETRICS failed");
-                view().setUint32(frame, 504, true);
-                call("user32!SystemParametersInfoW", 0x29, 504, frame, 0);
                 font = created = call("gdi32!CreateFontIndirectW", frame + 316); // lfStatusFont
             }
             const previous = call("gdi32!SelectObject", hdc, font);
