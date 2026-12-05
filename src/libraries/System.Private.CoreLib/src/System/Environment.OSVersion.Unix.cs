@@ -5,7 +5,13 @@ namespace System
 {
     public static partial class Environment
     {
-        private static OperatingSystem GetOSVersion() => GetOperatingSystem(Interop.Sys.GetUnixRelease());
+        private static OperatingSystem GetOSVersion() =>
+#if TARGET_BROWSER
+            // Win32Web: an app that runs Windows code on the browser runtime sees the Windows it emulates
+            // (OperatingSystem.Win32WebWindowsPersonality, the Win32Web.WindowsPersonality runtime property).
+            OperatingSystem.Win32WebWindowsPersonality ? new OperatingSystem(PlatformID.Win32NT, OperatingSystem.Win32WebWindowsVersion) :
+#endif
+            GetOperatingSystem(Interop.Sys.GetUnixRelease());
 
         // Tests exercise this method for corner cases via private reflection
         private static OperatingSystem GetOperatingSystem(string release)
