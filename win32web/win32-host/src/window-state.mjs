@@ -1024,6 +1024,20 @@ export function createDefaultWindowProcedure(memory, windows) {
         const uiState = defaultUiStateMessage(windows, hwnd, message, wparam >>> 0, lparam | 0,
             (target, m, w, l) => windows.dispatchWindowMessage(target, m, w, l));
         if (uiState !== undefined) return uiState;
+        // Win32Web: WM_KEYDOWN, WM_KEYUP and WM_CHAR do nothing by default (the EDIT recording answers WM_KEYUP
+        // 0); F10 alone is DefWindowProc's menu key (SC_KEYMENU on its release), which is not implemented.
+        if (message === 0x0100 || message === 0x0101 || message === 0x0102) {
+            if (message !== 0x0102 && (wparam & 0xffff) === 0x79) throw new Error("StandardWasm: DefWindowProc's F10 menu key (SC_KEYMENU) is not implemented.");
+            return 0;
+        }
+        // Win32Web: WM_SETREDRAW (documented; Wine's DefWindowProc): FALSE clears WS_VISIBLE without hiding
+        // the window, so nothing repaints it, and TRUE sets it again without a repaint (the caller
+        // invalidates). TO RECORD: Windows also validates the window and its children on FALSE.
+        if (message === 0x000b) {
+            const current = windows.getWindowLong(hwnd, -16, () => {});
+            windows.setWindowStyle(hwnd, wparam ? current | 0x10000000 : current & ~0x10000000);
+            return 0;
+        }
         // The activation's z-order move: DefWindowProc(WM_WINDOWPOSCHANGED) sends WM_MOVE/WM_SIZE
         // only without SWP_NOCLIENTMOVE/SWP_NOCLIENTSIZE, which activation always sets.
         if (message === windowPosChangingMessage) return 0;

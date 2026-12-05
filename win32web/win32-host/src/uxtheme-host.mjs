@@ -149,7 +149,9 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         let index = Math.min(Math.max(stateId, 1), count) - 1;
         const width = rect[2] - rect[0], height = rect[3] - rect[1];
         if (width <= 0 || height <= 0) return S_OK;
-        const sizing = p[SIZINGTYPE] ?? 0;
+        // A part without SIZINGTYPE stretches (uxtheme's default, ST_STRETCH; tools/GdiThemes verifies its
+        // model the same way: TAB's tab items are stretched to their text).
+        const sizing = p[SIZINGTYPE] ?? 1;
         const margins = p[SIZINGMARGINS] ?? [0, 0, 0, 0];
         // A part that selects its glyph by DPI draws the theme DPI's glyph when it fits the
         // rectangle and the 96-DPI glyph otherwise; stretched parts draw the same at every DPI.
