@@ -14,7 +14,8 @@ import { windowsPointers } from "./native-imports.mjs";
 import { createAccessibilityRegistry } from "./accessibility-host.mjs";
 import { createAdvapiRegistry } from "./advapi-host.mjs";
 import { createCodePageRegistry } from "./code-page-host.mjs";
-import { createClipboardRegistry } from "./clipboard-host.mjs";
+import { createClipboardRegistry, createGlobalMemory } from "./clipboard-host.mjs";
+import { createTypeLibraryRegistry } from "./typelib-host.mjs";
 import { createCommonControlsRegistry } from "./comctl-host.mjs";
 import { createEventPipeRegistry } from "./eventpipe-host.mjs";
 import { createFileRegistry } from "./file-host.mjs";
@@ -30,7 +31,11 @@ export { createWindowState } from "./window-state.mjs";
 // functionPointer(signature, fn): a host function as a guest-callable function pointer (the clipboard's COM objects).
 export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone, callFunction, functionPointer }) {
     const ole = createOleRegistry({ apartment, windows, callFunction });
-    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...ole,
+    // Registered type libraries the host models (oleacc's, for WinForms' accessible objects) ahead of ole-host's rules.
+    const typeLibraryMemory = createGlobalMemory();
+    const typeLibraries = createTypeLibraryRegistry({ next: ole, functionPointer,
+        allocate: (state, bytes) => typeLibraryMemory.allocate(state, 0, bytes) });
+    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...ole, ...typeLibraries,
         ...createAdvapiRegistry(registry ? { snapshot: registry } : {}), ...createFileRegistry({ filesystem }),
         ...createCommonControlsRegistry(), ...createImmRegistry({ windows }),
         ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry(),

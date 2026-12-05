@@ -395,7 +395,14 @@ namespace System
         /// Check for the Windows version (returned by 'RtlGetVersion') with a >= version comparison. Used to guard APIs that were added in the given Windows release.
         /// </summary>
         public static bool IsWindowsVersionAtLeast(int major, int minor = 0, int build = 0, int revision = 0)
+#if TARGET_BROWSER
+            // Win32Web: with the Windows personality the app sees the Windows its hosts emulate, so the version guard
+            // agrees with IsOSPlatformVersionAtLeast("Windows", ...) and Environment.OSVersion (WinForms' OsVersion takes
+            // its Windows 10 and 11 paths). IsWindows() itself stays false: it describes how the runtime was built.
+            => (IsWindows() || Win32WebWindowsPersonality) && IsOSVersionAtLeast(major, minor, build, revision);
+#else
             => IsWindows() && IsOSVersionAtLeast(major, minor, build, revision);
+#endif
 
         private static bool IsOSVersionAtLeast(int major, int minor, int build, int revision)
         {
