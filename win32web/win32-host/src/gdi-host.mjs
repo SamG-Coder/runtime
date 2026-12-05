@@ -1051,6 +1051,51 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             fillDevice(dc, "gdi32!PatBlt", [l, t, l + Math.abs(width), t + Math.abs(height)], pixel, index, "rop3");
             return 1;
         },
+        // Win32Web: GdiAlphaBlend (msimg32's AlphaBlend), same-size blits. Recorded on Windows 11 (32-bpp DIB sections,
+        // every source channel value over two destinations, constant alphas 128, 238 and 255; 12288 channel values
+        // exact): with AlphaFormat 0 each channel, alpha included, becomes round((s * K + d * (255 - K)) / 255) for the
+        // constant alpha K; with AC_SRC_ALPHA a source pixel whose alpha is 255 takes that same formula, and any other
+        // becomes round(s * K / 255) + round(d * (255 - round(a * K / 255)) / 255), clamped to 255 (a: the pixel's
+        // alpha). Stretching, mirrored sizes, a BlendOp or BlendFlags other than 0 and another AlphaFormat are named
+        // errors; a source rectangle outside the source bitmap fails with ERROR_INVALID_PARAMETER (documented).
+        GdiAlphaBlend(state, hdc, x, y, width, height, sourceHandle, sx, sy, sourceWidth, sourceHeight, blendFunction) {
+            const entry = "gdi32!GdiAlphaBlend";
+            const dc = dcOf(hdc), source = dcOf(sourceHandle);
+            if (!dc || !source) return 0;
+            const op = blendFunction & 0xff, flags = (blendFunction >>> 8) & 0xff, K = (blendFunction >>> 16) & 0xff, format = (blendFunction >>> 24) & 0xff;
+            if (op !== 0 || flags !== 0 || (format !== 0 && format !== 1))
+                throw Error("StandardWasm " + entry + ": BLENDFUNCTION 0x" + (blendFunction >>> 0).toString(16) + " is not implemented");
+            if (width < 0 || height < 0 || sourceWidth < 0 || sourceHeight < 0)
+                throw Error("StandardWasm " + entry + ": mirrored (negative-extent) blends are not implemented");
+            if (width !== sourceWidth || height !== sourceHeight)
+                throw Error("StandardWasm " + entry + ": stretching blends are not implemented");
+            if (width === 0 || height === 0) return 1;
+            const [dl, dt] = toDevice(dc, x, y), [sl, st] = toDevice(source, sx, sy);
+            const [bl, bt, br, bb] = deviceBounds(source);
+            if (sl < bl || st < bt || sl + width > br || st + height > bb) { state.system = 87; return 0; }
+            const rects = Region.intersectRegions(Region.rectRegion(dl, dt, dl + width, dt + height), effectiveClip(dc));
+            if (rects.length === 0) return 1;
+            const target = surfaceOf(dc, entry), from = surfaceOf(source, entry);
+            const [ox, oy] = dc.origin ?? [0, 0], [sox, soy] = source.origin ?? [0, 0];
+            const r255 = v => Math.floor((v + 127) / 255);
+            for (const [l, t, r, b] of rects) {
+                const w = r - l, h = b - t;
+                const block = target.read(l + ox, t + oy, w, h), src = from.read(sl + (l - dl) + sox, st + (t - dt) + soy, w, h);
+                for (let i = 0; i < block.length; i++) {
+                    const sp = src[i], dp = block[i], sa = sp >>> 24;
+                    let out = 0;
+                    for (let shift = 0; shift < 32; shift += 8) {
+                        const sc = sp >>> shift & 0xff, dc8 = dp >>> shift & 0xff;
+                        const value = format === 0 || sa === 255 ? r255(sc * K + dc8 * (255 - K))
+                            : Math.min(255, r255(sc * K) + r255(dc8 * (255 - r255(sa * K))));
+                        out |= value << shift;
+                    }
+                    block[i] = out >>> 0;
+                }
+                target.write(l + ox, t + oy, w, h, block);
+            }
+            return 1;
+        },
         BitBlt(state, hdc, x, y, width, height, source, sx, sy, rop) {
             return blit("gdi32!BitBlt", hdc, x, y, width, height, source, sx, sy, width, height, rop);
         },
@@ -1682,6 +1727,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
     }
     const registry = Object.create(null);
     for (const [name, entry] of Object.entries(gdi)) registry["gdi32!" + name] = entry;
+    // msimg32's AlphaBlend is gdi32's GdiAlphaBlend.
+    registry["msimg32!AlphaBlend"] = registry["gdi32!GdiAlphaBlend"];
     for (const [name, entry] of Object.entries(user)) registry["user32!" + name] = entry;
 
     return {
