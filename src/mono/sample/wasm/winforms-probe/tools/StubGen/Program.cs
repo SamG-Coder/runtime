@@ -55,6 +55,11 @@ static class Program
         var unmatched = new HashSet<string>(suspending.Concat(native), StringComparer.OrdinalIgnoreCase);
         var entries = new SortedDictionary<string, (string module, string entry, string ret, string[] ps)>(StringComparer.Ordinal);
         var skipped = new List<string>();
+        // .NET on Windows binds a DllImport without ExactSpelling by probing: CharSet.Unicode or Auto tries
+        // Entry + "W", then Entry; Ansi (or no CharSet, which is Ansi) tries Entry, then Entry + "A". Such an
+        // entry's stub passes the host those names in that order (Windows has GetMonitorInfoW and
+        // GetMonitorInfoA, not GetMonitorInfo).
+        var probes = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var conflicts = new List<string>();
         foreach (string path in args.Skip(1).Concat(typeOnly))
         {
@@ -64,9 +69,10 @@ static class Program
             foreach (var th in r.TypeDefinitions)
             {
                 var td = r.GetTypeDefinition(th);
-                string ns = r.GetString(td.Namespace);
-                if (ns.Length == 0) continue;
-                Types.TryAdd(ns + "." + r.GetString(td.Name), (r, th));
+                // Nested types too (Outer+Inner): suites declare their Win32 structs inside a class.
+                string full = FullName(r, th);
+                if (full.StartsWith('.') || full.StartsWith('<')) continue;
+                Types.TryAdd(full, (r, th));
             }
         }
         foreach (string path in args.Skip(1))
@@ -95,12 +101,19 @@ static class Program
                 var value = (module, entry, sig.ReturnType, sig.ParameterTypes.ToArray());
                 if (entries.TryGetValue(key, out var old))
                 {
-                    if (old.ret != value.ReturnType || !old.ps.SequenceEqual(value.Item4))
+                    // Two declarations of one struct (Krypton's PI+POINT and System.Drawing.Point) are the same
+                    // to the ABI when their word counts match: compare by shape, not name.
+                    static string Shape(string t) => t.StartsWith("struct:", StringComparison.Ordinal) ? "struct:" + t.Split(':').Last() : t;
+                    if (old.ret != value.ReturnType || !old.ps.Select(Shape).SequenceEqual(value.Item4.Select(Shape)))
                         conflicts.Add($"{where}: ({string.Join(",", value.Item4)})->{value.ReturnType} vs ({string.Join(",", old.ps)})->{old.ret}");
                     continue;
                 }
                 entries[key] = value;
                 Modules.Add(module);
+                var charSet = import.Attributes & MethodImportAttributes.CharSetMask;
+                if ((import.Attributes & MethodImportAttributes.ExactSpelling) == 0 && !entry.StartsWith('#'))
+                    probes[key] = charSet == MethodImportAttributes.CharSetUnicode || charSet == MethodImportAttributes.CharSetAuto
+                        ? new[] { entry + "W", entry } : new[] { entry, entry + "A" };
             }
         }
 
@@ -137,7 +150,9 @@ static class Program
                 if (suspends) unmatched.Remove(name);
                 string js = suspends
                     ? $"return await globalThis.win32Host.callSuspending(\"{module}\", \"{e.entry}\", [{jsArgs}]);"
-                    : $"return globalThis.win32Host.call(\"{module}\", \"{e.entry}\", [{jsArgs}]);";
+                    : probes.TryGetValue(e.module.ToUpperInvariant() + "!" + e.entry, out string[] probe)
+                        ? $"return globalThis.win32Host.call(\"{module}\", \"{e.entry}\", [{jsArgs}], [{string.Join(", ", probe.Select(n => "\"" + n + "\""))}]);"
+                        : $"return globalThis.win32Host.call(\"{module}\", \"{e.entry}\", [{jsArgs}]);";
                 if (e.ret == "void") js = js.Substring("return ".Length);
                 c.AppendLine($"{(suspends ? "EM_ASYNC_JS" : "EM_JS")}({cret}, {helper}, ({plist}), {{ {js} }});");
                 // A module-prefixed symbol: the runtime's own PAL already defines some Win32 names
@@ -145,7 +160,7 @@ static class Program
                 c.AppendLine($"{cret} {Symbol(module, e.entry)}({plist}) {{ {(e.ret == "void" ? "" : "return ")}{helper}({anames}); }}");
                 string csret = CsType(e.ret);
                 string csps = string.Join(", ", e.ps.Select((p, i) => $"{CsType(p)} a{i}"));
-                cs.AppendLine($"    [DllImport(\"{module}\", EntryPoint = \"{e.entry}\", ExactSpelling = true)] public static extern {csret} {Ident(module)}_{e.entry}({csps});");
+                cs.AppendLine($"    [DllImport(\"{module}\", EntryPoint = \"{e.entry}\", ExactSpelling = true)] public static extern {csret} {Ident(module)}_{Ident(e.entry)}({csps});");
             }
             File.WriteAllText(Path.Combine(outDir, module + ".c"), c.ToString());
         }
@@ -155,7 +170,7 @@ static class Program
             var e = entries[spelling.ToUpperInvariant() + "!" + entry];
             if (e.module == spelling) continue;
             string csps = string.Join(", ", e.ps.Select((p, i) => $"{CsType(p)} a{i}"));
-            cs.AppendLine($"    [DllImport(\"{spelling}\", EntryPoint = \"{entry}\", ExactSpelling = true)] public static extern {CsType(e.ret)} Alias{alias++}_{entry}({csps});");
+            cs.AppendLine($"    [DllImport(\"{spelling}\", EntryPoint = \"{entry}\", ExactSpelling = true)] public static extern {CsType(e.ret)} Alias{alias++}_{Ident(entry)}({csps});");
         }
         cs.AppendLine("}");
         File.WriteAllText(Path.Combine(outDir, "Imports.g.cs"), cs.ToString());
@@ -201,9 +216,26 @@ static class Program
         return token + ":" + (known.size / 4);
     }
 
+    // A type definition's or reference's full name; a nested type is Outer+Inner, as reflection spells it.
+    public static string FullName(MetadataReader r, TypeDefinitionHandle h)
+    {
+        var t = r.GetTypeDefinition(h);
+        var outer = t.GetDeclaringType();
+        if (!outer.IsNil) return FullName(r, outer) + "+" + r.GetString(t.Name);
+        string ns = r.GetString(t.Namespace);
+        return (ns.Length == 0 ? "" : ns + ".") + r.GetString(t.Name);
+    }
+    public static string FullName(MetadataReader r, TypeReferenceHandle h)
+    {
+        var t = r.GetTypeReference(h);
+        if (t.ResolutionScope.Kind == HandleKind.TypeReference) return FullName(r, (TypeReferenceHandle)t.ResolutionScope) + "+" + r.GetString(t.Name);
+        return r.GetString(t.Namespace) + "." + r.GetString(t.Name);
+    }
+
     static string CType(string t) => t switch { "void" => "void", "i64" => "int64_t", "f32" => "float", "f64" => "double", _ => "int32_t" };
     static string CsType(string t) => t switch { "void" => "void", "i64" => "long", "f32" => "float", "f64" => "double", _ => "int" };
-    static string Symbol(string module, string entry) => "Win32Web_" + Ident(module.ToUpperInvariant()) + "_" + entry;
+    // An entry imported by ordinal ("#100", uxtheme's unnamed dark-mode entries) becomes "_100".
+    static string Symbol(string module, string entry) => "Win32Web_" + Ident(module.ToUpperInvariant()) + "_" + Ident(entry);
     static string Ident(string module) => new(module.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
 
     // The wasm32 size and alignment of a value type, from metadata: primitives by their size, pointers
@@ -271,10 +303,10 @@ static class Program
         public (int, int)? GetTypeFromReference(MetadataReader r, TypeReferenceHandle h, byte kind)
         {
             if (kind != (byte)SignatureTypeKind.ValueType) return (4, 4);
-            var tr = r.GetTypeReference(h);
-            string name = r.GetString(tr.Namespace) + "." + r.GetString(tr.Name);
+            string name = FullName(r, h);
             return name switch
             {
+                "System.Runtime.InteropServices.HandleRef" => (4, 4),
                 "System.Boolean" or "System.Byte" or "System.SByte" => (1, 1),
                 "System.Char" or "System.Int16" or "System.UInt16" => (2, 2),
                 "System.Int64" or "System.UInt64" or "System.Double" => (8, 8),
@@ -340,16 +372,16 @@ static class Program
                 string inner = inst[0].DecodeSignature(this, null);
                 if (!inner.StartsWith("struct")) return inner;
             }
-            string ns = r.GetString(t.Namespace);
-            return "struct:" + (ns.Length == 0 ? "" : ns + ".") + r.GetString(t.Name);
+            return "struct:" + FullName(r, h);
         }
         public string GetTypeFromReference(MetadataReader r, TypeReferenceHandle h, byte kind)
         {
             if (kind != (byte)SignatureTypeKind.ValueType) return "i32";
-            var tr = r.GetTypeReference(h);
-            string name = r.GetString(tr.Namespace) + "." + r.GetString(tr.Name);
+            string name = FullName(r, h);
             return name switch
             {
+                // The marshaller passes a HandleRef as its Handle (and keeps the wrapper alive).
+                "System.Runtime.InteropServices.HandleRef" => "i32",
                 "System.IntPtr" or "System.UIntPtr" or "System.Boolean" or "System.Char" or "System.Int32" or "System.UInt32"
                     or "System.Int16" or "System.UInt16" or "System.Byte" or "System.SByte" => "i32",
                 "System.Int64" or "System.UInt64" => "i64",

@@ -118,6 +118,35 @@
         }
       }
     },
+    "Segoe UI Light": {
+      "name": "Segoe UI Light",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 2210,
+          "cellDescent": 514,
+          "lineSpacing": 2724
+        }
+      }
+    },
     "Tahoma": {
       "name": "Tahoma",
       "styles": {

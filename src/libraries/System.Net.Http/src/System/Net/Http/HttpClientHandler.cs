@@ -322,12 +322,23 @@ namespace System.Net.Http
         [UnsupportedOSPlatform("browser")]
         public bool CheckCertificateRevocationList
         {
+#if TARGET_BROWSER
+            // The browser validates server certificates itself, revocation included, and the app cannot turn
+            // that off: asking for the check is satisfied, asking to skip it is not supported.
+            get => true;
+            set
+            {
+                if (!value)
+                    throw new PlatformNotSupportedException(SR.net_http_browser_certificate_revocation);
+            }
+#else
             get => _underlyingHandler.SslOptions.CertificateRevocationCheckMode == X509RevocationMode.Online;
             set
             {
                 ThrowForModifiedManagedSslOptionsIfStarted();
                 _underlyingHandler.SslOptions.CertificateRevocationCheckMode = value ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
             }
+#endif
         }
 
         [UnsupportedOSPlatform("browser")]

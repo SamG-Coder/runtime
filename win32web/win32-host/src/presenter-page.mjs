@@ -56,9 +56,20 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         if (entry.image?.width !== frame.width || entry.image?.height !== frame.height)
             entry.image = new ImageData(frame.width, frame.height);
         const target = new Uint32Array(entry.image.data.buffer);
-        for (let i = 0; i < source.length; i++) {
+        // Win32Web: a layered window's colour key (COLORREF 0x00BBGGRR; window-layered.mjs) is transparent.
+        const key = entry.colorKey ?? null;
+        const keyWord = key === null ? -1 : ((key & 0xff) << 16) | (key & 0xff00) | ((key >>> 16) & 0xff);
+        if (frame.alpha) {
+            // An UpdateLayeredWindow window: premultiplied 0xAARRGGBB, unpremultiplied for ImageData.
+            for (let i = 0; i < source.length; i++) {
+                const word = source[i], a = word >>> 24;
+                if (a === 0) { target[i] = 0; continue; }
+                const un = c => Math.min(255, Math.round(c * 255 / a));
+                target[i] = ((a << 24) | (un(word & 0xff) << 16) | (un((word >>> 8) & 0xff) << 8) | un((word >>> 16) & 0xff)) >>> 0;
+            }
+        } else for (let i = 0; i < source.length; i++) {
             const word = source[i];
-            target[i] = 0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff);
+            target[i] = (word & 0xffffff) === keyWord ? 0 : 0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff);
         }
         (entry.context ??= canvas.getContext("2d")).putImageData(entry.image, 0, 0);
     }
@@ -69,6 +80,10 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         const [clientLeft, clientTop, clientRight, clientBottom] = window.client;
         const { element, canvas, client } = entry;
         element.style.display = window.visible ? "block" : "none";
+        // Win32Web: a layered window's constant alpha and colour key (window-layered.mjs).
+        element.style.opacity = window.alpha === null || window.alpha === undefined ? "" : String(window.alpha / 255);
+        const colorKey = window.colorKey ?? null;
+        if (entry.colorKey !== colorKey) { entry.colorKey = colorKey; paint(entry); }
         element.style.zIndex = String(z);
         element.style.left = left / scale + "px";
         element.style.top = top / scale + "px";

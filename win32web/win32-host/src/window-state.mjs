@@ -967,8 +967,18 @@ const windowEdgeStyle = 0x00000100;
 // form's included).
 const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle | 0x00300000;
 // Win32Web: also WS_EX_DLGMODALFRAME (1) and WS_EX_TOOLWINDOW (0x80), which window-frame.mjs's frames model
-// (FormBorderStyle.FixedDialog and the tool-window styles).
-const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000 | 0x00000001 | 0x00000080; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
+// (FormBorderStyle.FixedDialog and the tool-window styles); WS_EX_LAYERED (window-layered.mjs, Form.Opacity);
+// WS_EX_TRANSPARENT (0x20: a layered window the mouse passes through) and WS_EX_NOACTIVATE (0x08000000: a click does
+// not activate it), as drop-shadow windows use them. And WS_EX_CONTROLPARENT, WS_EX_APPWINDOW.
+const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000 | 0x00000001 | 0x00000080 | 0x00080000 | 0x00000020 | 0x08000000;
+// Win32Web: a top-level popup without a caption beyond a bare one (a borderless popup form, a shadow window): WS_POPUP,
+// the clip styles, WS_DISABLED, the system menu, minimize, maximize and sizing styles, and WS_BORDER. (Windows gives an
+// overlapped window WS_CAPTION at creation, recorded, so a captionless top-level window is a popup.) Its non-client area
+// is what getNonClientInsets gives for those styles (none for a plain one); window-frame.mjs paints no caption for it
+// and leaves hit testing to the client.
+const supportedBorderlessStyles = (popupStyle | clipStyles | disabledStyle | 0x000f0000 | 0x00800000) >>> 0;
+// The framed extended styles, and WS_EX_NOPARENTNOTIFY (4: there is no parent to notify).
+const supportedBorderlessExtendedStyles = supportedFramedExtendedStyles | 0x00000004;
 // Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
 // Win32Web: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
 // scroll bar clears the style in WM_NCCREATE (ListBox), and any child non-client calculation with one still
@@ -1231,17 +1241,26 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
             owner = parent >>> 0;
             while ((windows.getWindowLong(owner, -16, () => {}) & childStyle) !== 0) owner = windows.getWindowAttributes(owner).parent >>> 0;
         }
-        const framed = (parent === 0 || owned) && (style & captionStyle) === captionStyle && (style & ~supportedFramedStyles) === 0;
+        // Windows gives an overlapped top-level window (neither WS_POPUP nor WS_CHILD) WS_CAPTION and WS_CLIPSIBLINGS
+        // at creation (recorded on Windows 11, style 0x02030000 included), so it is captioned whatever it asked for.
+        // (A style-0 window keeps its own recorded path below.)
+        const overlapped = !messageOnly && !child && (style & popupStyle) === 0 && style !== 0;
+        const effectiveStyle = overlapped ? (style | captionStyle | clipSiblingsStyle) >>> 0 : style;
+        const captioned = (parent === 0 || owned) && (effectiveStyle & captionStyle) === captionStyle && (effectiveStyle & ~supportedFramedStyles) === 0;
+        // A borderless top-level popup; a bare popup with at most WS_EX_CONTROLPARENT keeps the popup path.
+        const borderless = !messageOnly && !child && (parent === 0 || owned) && (style & popupStyle) !== 0 &&
+            (style & captionStyle) !== captionStyle && (style & ~supportedBorderlessStyles) === 0 && !(popup && (exStyle & ~0x10000) === 0);
+        const framed = captioned || borderless;
         const supportedStyle = messageOnly
             ? (style & (visibleOrChildStyle | popupStyle)) === 0
             : child ? (style & ~supportedChildStyles) === 0
             : (parent === 0 || owned) && (framed || popup || style === 0 && trackDefaults !== null);
-        // Win32Web: a message-only window may carry WS_EX_CONTROLPARENT (0x10000), which only steers dialog keyboard
-        // navigation among children and changes nothing about a window that is never shown (WinForms' parking window
-        // for a form whose children it parks).
-        // A borderless popup may carry it too (WinForms' ToolStripDropDown: context menus and menu drop-downs).
-        // And a style-0 window may be WS_EX_TOOLWINDOW (0x80): WinForms' hidden owner of its drop-downs.
-        const extendedStyleMask = framed ? supportedFramedExtendedStyles : child ? supportedChildExtendedStyles : messageOnly || popup ? 0x10000
+        // Win32Web: a message-only window is never shown, so the extended styles a child may carry are accepted
+        // (WinForms' parking window for a container control has WS_EX_CONTROLPARENT). A bare popup may carry
+        // WS_EX_CONTROLPARENT (WinForms' ToolStripDropDown: context menus and menu drop-downs).
+        const extendedStyleMask = captioned ? supportedFramedExtendedStyles : borderless ? supportedBorderlessExtendedStyles
+            : child || messageOnly ? supportedChildExtendedStyles : popup ? 0x10000
+            // And a style-0 window may be WS_EX_TOOLWINDOW (0x80): WinForms' hidden owner of its drop-downs.
             : style === 0 ? 0x80 : 0;
         // A child's CW_USEDEFAULT position or size is zero (Stage 494 oracle).
         if (child && x === useDefault) x = y = 0;
@@ -1271,7 +1290,8 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         depth++;
         try {
             const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | (popup ? 0 : captionStyle);
-            const liveExStyle = popup || child ? exStyle : exStyle | windowEdgeStyle;
+            // Windows adds WS_EX_WINDOWEDGE to an overlapped top-level window and not to a popup (recorded, Windows 11).
+            const liveExStyle = (style & popupStyle) !== 0 || child ? exStyle : exStyle | windowEdgeStyle;
             let actualParent;
             try {
                 actualParent = messageOnly ? windows.getMessageRoot() : child ? parent >>> 0 : 0;
