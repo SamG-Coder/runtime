@@ -293,8 +293,10 @@ export function createWindowGeometry(windows) {
             if (at === hwnd) { state.system = 87; return 0; } // ERROR_INVALID_PARAMETER: a window cannot become its own descendant
         const previous = parentOf(hwnd);
         if (previous === parent) return previous;
-        const shown = windows.isWindowVisible(hwnd);
-        if (shown && previous) windows.invalidateShownWindow(previous);
+        // The area the child covers now: its old parent repaints it once the child has left (with the child still
+        // there, the parent's WS_CLIPCHILDREN would keep that area out of the repaint and the child's pixels would stay).
+        const painter = windows.visibilityPainter?.();
+        const covered = previous ? painter?.hiding(hwnd) : null;
         const { outer, client } = windows.getWindowGeometry(hwnd);
         const before = origin(hwnd);
         windows.setWindowParent(hwnd, parent);
@@ -302,7 +304,8 @@ export function createWindowGeometry(windows) {
         windows.setWindowGeometry(hwnd, absolute(outer, [dx, dy]), absolute(client, [dx, dy]));
         shiftDescendants(hwnd, dx, dy);
         windows.restackChild(hwnd, 0);
-        if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
+        if (covered) painter.uncovered(previous, covered);
+        if (windows.hasWindow(hwnd) && windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
         return previous;
     }
 

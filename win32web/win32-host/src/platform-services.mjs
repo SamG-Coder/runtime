@@ -32,12 +32,13 @@ export { createWindowState } from "./window-state.mjs";
 export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone, callFunction, functionPointer }) {
     const ole = createOleRegistry({ apartment, windows, callFunction });
     // Registered type libraries the host models (oleacc's, for WinForms' accessible objects) ahead of ole-host's rules.
-    const typeLibraryMemory = createGlobalMemory();
-    const typeLibraries = createTypeLibraryRegistry({ next: ole, functionPointer,
-        allocate: (state, bytes) => typeLibraryMemory.allocate(state, 0, bytes) });
+    // The host's own COM objects (host-com.mjs) take their vtables and objects from one heap.
+    const hostComMemory = createGlobalMemory();
+    const allocate = (state, bytes) => hostComMemory.allocate(state, 0, bytes);
+    const typeLibraries = createTypeLibraryRegistry({ next: ole, functionPointer, allocate });
     return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...ole, ...typeLibraries,
         ...createAdvapiRegistry(registry ? { snapshot: registry } : {}), ...createFileRegistry({ filesystem }),
         ...createCommonControlsRegistry(), ...createImmRegistry({ windows }),
-        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry(),
+        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry({ windows, functionPointer, allocate }), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry(),
         ...createClipboardRegistry({ windows, callFunction, functionPointer, coCreateInstance: ole["ole32!CoCreateInstance"] }) };
 }

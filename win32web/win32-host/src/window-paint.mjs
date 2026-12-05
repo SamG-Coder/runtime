@@ -242,6 +242,12 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
             const parent = clipping.parentOf(hwnd);
             invalidateTree(parent, covered, { erase: true, frame: false, allChildren: true });
             paintSynchronously(parent);
+        },
+        // A parent repaints the area (screen region) a child left: hidden, or re-parented away (SetParent).
+        uncovered(parent, covered) {
+            if (!covered || !windows.hasWindow(parent)) return;
+            invalidateTree(parent, covered, { erase: true, frame: false, allChildren: true });
+            paintSynchronously(parent);
         }
     });
 

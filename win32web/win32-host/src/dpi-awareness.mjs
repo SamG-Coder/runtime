@@ -1,7 +1,7 @@
 export const dpiImportNames = [
     "isValidDpiAwarenessContext", "setProcessDpiAwarenessContext", "setProcessDPIAware",
     "setProcessDpiAwareness", "getThreadDpiAwarenessContext", "areDpiAwarenessContextsEqual",
-    "getAwarenessFromDpiAwarenessContext", "isProcessDPIAware", "getProcessDpiAwareness"
+    "getAwarenessFromDpiAwarenessContext", "isProcessDPIAware", "getProcessDpiAwareness", "getWindowDpiAwarenessContext"
 ];
 
 const unaware = -1;
@@ -65,6 +65,13 @@ export function createDpiAwareness(setSystemError, windows) {
             return error === accessDenied ? hresultAccessDenied : hresultInvalidParameter;
         },
         getThreadDpiAwarenessContext: current,
+        // A window's context is the thread's when the window was created (documented). One thread and no
+        // SetThreadDpiAwarenessContext, so that is the process context; a stale or null HWND answers NULL with
+        // ERROR_INVALID_WINDOW_HANDLE (TO RECORD: Windows' last error here).
+        getWindowDpiAwarenessContext(hwnd) {
+            if (!windows?.hasWindow?.(hwnd >>> 0)) { setSystemError(1400); return 0; }
+            return current();
+        },
         areDpiAwarenessContextsEqual: (first, second) => Number(first === second && isValid(first)),
         getAwarenessFromDpiAwarenessContext: awareness,
         getProcessDpiAwareness(handle) {
