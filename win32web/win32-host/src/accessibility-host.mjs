@@ -184,9 +184,12 @@ export function createAccessibilityRegistry({ windows, functionPointer, allocate
             throw new Error("StandardWasm: uiautomationcore UiaReturnRawElementProvider for object " + lParam +
                 " with provider " + provider + " is not modelled: a launch has no UIA clients to marshal to.");
         },
+        // UiaDisconnectProvider(pProvider): releases the references UI Automation clients hold to the provider (documented).
+        // A launch has no clients (UiaClientsAreListening is FALSE and UiaReturnRawElementProvider never hands a provider
+        // out), so none holds one: S_OK with nothing to release. WinForms calls it as a control's window is destroyed.
         "uiautomationcore!UiaDisconnectProvider": (state, provider) => {
             if ((provider >>> 0) === 0) return eInvalidArg;
-            throw new Error("StandardWasm: uiautomationcore UiaDisconnectProvider is not modelled: a launch hands out no providers.");
+            return 0;
         },
         // UiaHostProviderFromHwnd(hwnd, ppProvider): a null output or window 0 is E_INVALIDARG (the output cleared).
         "uiautomationcore!UiaHostProviderFromHwnd": (state, window, result) => {

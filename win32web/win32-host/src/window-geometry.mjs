@@ -112,6 +112,9 @@ export function createWindowGeometry(windows) {
                 throw diagnostic("SetWindowPos", "insert-after 0x" + target.toString(16) + " for a top-level window");
         }
         if ((flags & noZOrder) === 0 && isChild(hwnd)) {
+            // A child cannot be topmost: HWND_TOPMOST and HWND_NOTOPMOST place it as HWND_TOP does, and its WINDOWPOS says
+            // HWND_TOP (Wine's fixup_flags; TO RECORD against Windows).
+            if ((after >>> 0) === 0xffffffff || (after >>> 0) === 0xfffffffe) after = 0;
             const target = after >>> 0;
             if (target !== 0 && target !== 1 &&
                 (!windows.hasWindow(target) || !isChild(target) || parentOf(target) !== parentOf(hwnd) || target === hwnd))
