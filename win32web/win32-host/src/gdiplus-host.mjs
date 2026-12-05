@@ -657,6 +657,121 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         });
     }
 
+    // Win32Web: cardinal splines (DrawCurve, DrawClosedCurve, AddPathCurve...) as cubic Beziers through the points.
+    // Each point's tangent is its neighbours' difference scaled by tension * 0.3, and an open curve's end tangents
+    // point at the next point, as Wine's gdiplus builds them (calc_curve_bezier, TENSION_CONST); GDI+'s own
+    // construction is not recorded, so this is a declared approximation ("cardinal spline construction").
+    // The documented default tension is 0.5; 0 gives straight segments.
+    const defaultTension = 0.5;
+    function curveFigure(points, tension, closed) {
+        approximate("cardinal spline construction");
+        const t = tension * 0.3, n = points.length;
+        const at = i => points[(i + n) % n];
+        const tangent = i => [at(i + 1)[0] - at(i - 1)[0], at(i + 1)[1] - at(i - 1)[1]];
+        const out = [points[0]], types = [0];
+        const segments = closed ? n : n - 1;
+        for (let i = 0; i < segments; i++) {
+            const p0 = at(i), p1 = at(i + 1);
+            let c1, c2;
+            if (!closed && i === 0) c1 = [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])];
+            else { const d = tangent(i); c1 = [p0[0] + t * d[0], p0[1] + t * d[1]]; }
+            if (!closed && i === n - 2) c2 = [p1[0] + t * (p0[0] - p1[0]), p1[1] + t * (p0[1] - p1[1])];
+            else { const d = tangent(i + 1); c2 = [p1[0] - t * d[0], p1[1] - t * d[1]]; }
+            out.push(c1, c2, closed && i === n - 1 ? [...points[0]] : p1);
+            types.push(3, 3, 3);
+        }
+        return { points: out, types, closed };
+    }
+    // A point array read as PointF or Point, or null for a null address or too few points.
+    function readPoints(state, entryName, address, count, read, minimum) {
+        if ((address >>> 0) === 0 || count < minimum) return null;
+        const values = read(state, entryName, address, 2 * count);
+        return Array.from({ length: count }, (_, i) => [values[2 * i], values[2 * i + 1]]);
+    }
+    // Strokes or fills figures given in world coordinates (Beziers allowed), as GdipDrawPath / GdipFillPath do.
+    function drawFigures(graphics, pen, figures, entryName) {
+        return strokeFigures(graphics, pen, flattenPath({ figures }, deviceMatrix(graphics), flattenTolerance(graphics)), entryName, true);
+    }
+    function fillFigures(graphics, brush, figures, winding, entryName) {
+        const polygons = flattenPath({ figures }, deviceMatrix(graphics), flattenTolerance(graphics)).map(f => f.points);
+        return fillPolygons(graphics, brush, polygons, winding, entryName, false);
+    }
+    // The Bezier and curve drawing entries, each as PointF (the name) and Point (the name + "I").
+    function curveEntries() {
+        const entries = {};
+        const both = (name, make) => { entries[name] = make(name, readFloats); entries[name + "I"] = make(name + "I", readInts); };
+        const bezierRun = points => ({ points, types: points.map((_, i) => i ? 3 : 0), closed: false });
+        both("GdipDrawBezier", (name, _read) => withGraphics(name, (state, graphics, penHandle, x1, y1, x2, y2, x3, y3, x4, y4) => {
+            const pen = objectOf(penHandle, "pen");
+            if (!pen) return InvalidParameter;
+            return drawFigures(graphics, pen, [bezierRun([[x1, y1], [x2, y2], [x3, y3], [x4, y4]])], name);
+        }));
+        both("GdipDrawBeziers", (name, read) => withGraphics(name, (state, graphics, penHandle, address, count) => {
+            const pen = objectOf(penHandle, "pen"), points = readPoints(state, name, address, count, read, 4);
+            if (!pen || !points || (count - 1) % 3 !== 0) return InvalidParameter;
+            return drawFigures(graphics, pen, [bezierRun(points)], name);
+        }));
+        const drawCurve = (name, read, address, count, offset, segments, tension, graphics, penHandle, state) => {
+            const pen = objectOf(penHandle, "pen"), points = readPoints(state, name, address, count, read, 2);
+            if (!pen || !points || tension < 0) return InvalidParameter;
+            if (offset < 0 || segments < 1 || offset + segments > count - 1) return InvalidParameter;
+            return drawFigures(graphics, pen, [curveFigure(points.slice(offset, offset + segments + 1), tension, false)], name);
+        };
+        both("GdipDrawCurve", (name, read) => withGraphics(name, (state, graphics, pen, address, count) =>
+            drawCurve(name, read, address, count, 0, count - 1, defaultTension, graphics, pen, state)));
+        both("GdipDrawCurve2", (name, read) => withGraphics(name, (state, graphics, pen, address, count, tension) =>
+            drawCurve(name, read, address, count, 0, count - 1, tension, graphics, pen, state)));
+        // Win32Web: DrawCurve3 draws segments offset .. offset + segments of the curve; as Wine does, its tangents come
+        // from those points alone (part of the declared approximation).
+        both("GdipDrawCurve3", (name, read) => withGraphics(name, (state, graphics, pen, address, count, offset, segments, tension) =>
+            drawCurve(name, read, address, count, offset, segments, tension, graphics, pen, state)));
+        const drawClosed = (name, read, state, graphics, penHandle, address, count, tension) => {
+            const pen = objectOf(penHandle, "pen"), points = readPoints(state, name, address, count, read, 3);
+            if (!pen || !points || tension < 0) return InvalidParameter;
+            return drawFigures(graphics, pen, [curveFigure(points, tension, true)], name);
+        };
+        both("GdipDrawClosedCurve", (name, read) => withGraphics(name, (state, graphics, pen, address, count) =>
+            drawClosed(name, read, state, graphics, pen, address, count, defaultTension)));
+        both("GdipDrawClosedCurve2", (name, read) => withGraphics(name, (state, graphics, pen, address, count, tension) =>
+            drawClosed(name, read, state, graphics, pen, address, count, tension)));
+        const fillClosed = (name, read, state, graphics, brushHandle, address, count, tension, fillMode) => {
+            const brush = objectOf(brushHandle, ...brushKinds), points = readPoints(state, name, address, count, read, 3);
+            if (!brush || !points || tension < 0 || (fillMode !== 0 && fillMode !== 1)) return InvalidParameter;
+            return fillFigures(graphics, brush, [curveFigure(points, tension, true)], fillMode === 1, name);
+        };
+        both("GdipFillClosedCurve", (name, read) => withGraphics(name, (state, graphics, brush, address, count) =>
+            fillClosed(name, read, state, graphics, brush, address, count, defaultTension, 0)));
+        both("GdipFillClosedCurve2", (name, read) => withGraphics(name, (state, graphics, brush, address, count, tension, fillMode) =>
+            fillClosed(name, read, state, graphics, brush, address, count, tension, fillMode)));
+        // Paths: a curve continues the open figure as a Bezier run; a closed curve is a figure of its own.
+        const pathCurve = (name, read) => (state, handle, address, count, offset, segments, tension) => {
+            const path = objectOf(handle, "path"), points = readPoints(state, name, address, count, read, 2);
+            if (!path || !points || tension < 0 || offset < 0 || segments < 1 || offset + segments > count - 1) return InvalidParameter;
+            const figure = curveFigure(points.slice(offset, offset + segments + 1), tension, false);
+            addPoints(path, figure.points.slice(0, 1), 1);
+            path.figures.at(-1).points.push(...figure.points.slice(1));
+            path.figures.at(-1).types.push(...figure.types.slice(1));
+            return Ok;
+        };
+        both("GdipAddPathCurve", (name, read) => entry(name, (state, handle, address, count) =>
+            pathCurve(name, read)(state, handle, address, count, 0, count - 1, defaultTension)));
+        both("GdipAddPathCurve2", (name, read) => entry(name, (state, handle, address, count, tension) =>
+            pathCurve(name, read)(state, handle, address, count, 0, count - 1, tension)));
+        both("GdipAddPathCurve3", (name, read) => entry(name, (state, handle, address, count, offset, segments, tension) =>
+            pathCurve(name, read)(state, handle, address, count, offset, segments, tension)));
+        const pathClosed = (name, read) => (state, handle, address, count, tension) => {
+            const path = objectOf(handle, "path"), points = readPoints(state, name, address, count, read, 3);
+            if (!path || !points || tension < 0) return InvalidParameter;
+            path.figures.push(curveFigure(points, tension, true));
+            return Ok;
+        };
+        both("GdipAddPathClosedCurve", (name, read) => entry(name, (state, handle, address, count) =>
+            pathClosed(name, read)(state, handle, address, count, defaultTension)));
+        both("GdipAddPathClosedCurve2", (name, read) => entry(name, (state, handle, address, count, tension) =>
+            pathClosed(name, read)(state, handle, address, count, tension)));
+        return entries;
+    }
+
     // ------------------------------------------------------------ the registry
 
     // A Graphics target over an HDC (a snapshot, see the header). A DC whose selected bitmap has
@@ -1373,6 +1488,7 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             return strokeFigures(graphics, pen, flattenPath({ figures: [ellipseFigure(x, y, width, height)] }, deviceMatrix(graphics),
                 flattenTolerance(graphics)), "GdipDrawEllipse", true);
         }),
+        ...curveEntries(),
         GdipDrawPath: withGraphics("GdipDrawPath", (state, graphics, penHandle, pathHandle) => {
             const pen = objectOf(penHandle, "pen"), path = objectOf(pathHandle, "path");
             if (!pen || !path) return InvalidParameter;
