@@ -355,6 +355,18 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         return factors[factors.length - 1];
     }
 
+    // Win32Web: a preset blend's color (GdipSetLinePresetBlend, WinForms' InterpolationColors) at table entry k of 256:
+    // premultiplied, piecewise between its colors at its positions, inside the declared line-gradient approximation.
+    function presetColor({ colors, positions }, k) {
+        const t = k / 256;
+        let i = 1;
+        while (i < positions.length - 1 && t > positions[i]) i++;
+        const span = positions[i] - positions[i - 1];
+        const local = span > 0 ? Math.min(1, Math.max(0, (t - positions[i - 1]) / span)) : 1;
+        const a = colors[i - 1], b = colors[i], step = Math.round(local * 256);
+        return [0, 1, 2, 3].map(c => a[c] + (((b[c] - a[c]) * step + 128) >> 8));
+    }
+
     function shaderOf(graphics, brush, entryName) {
         if (brush.kind === "solid") {
             const c = brush.color;
@@ -384,7 +396,8 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
                 // GDI+ interpolates premultiplied colors through a 256-entry table.
                 const k = Math.min(255, Math.floor(f32(t * 256) + 0.5));
                 if (!made[k]) {
-                    const [a, r, g, b] = [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8));
+                    const [a, r, g, b] = brush.preset ? presetColor(brush.preset, k)
+                        : [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8));
                     table[k] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
                     made[k] = 1;
                 }
@@ -1286,6 +1299,36 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             const f = readFloats(state, "GdipSetLineBlend", factors, count), p = readFloats(state, "GdipSetLineBlend", positions, count);
             if (p[0] !== 0 || p[count - 1] !== 1 || p.some((v, i) => i > 0 && v < p[i - 1])) return InvalidParameter;
             brush.blend = { factors: f, positions: p };
+            delete brush.preset; // a blend and a preset blend replace each other
+            return Ok;
+        }),
+        // Win32Web: a line gradient's preset blend (InterpolationColors): count ARGB colors at positions from 0 to 1
+        // (documented; else InvalidParameter). It replaces the brush's blend and its two colors.
+        GdipSetLinePresetBlend: entry("GdipSetLinePresetBlend", (state, handle, colors, positions, count) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (colors >>> 0) === 0 || (positions >>> 0) === 0 || count < 2) return InvalidParameter;
+            const p = readFloats(state, "GdipSetLinePresetBlend", positions, count);
+            if (p[0] !== 0 || p[count - 1] !== 1 || p.some((v, i) => i > 0 && v < p[i - 1])) return InvalidParameter;
+            const view = new DataView(state.memory.buffer), argb = [];
+            for (let i = 0; i < count; i++) argb.push(view.getUint32((colors >>> 0) + 4 * i, true));
+            brush.preset = { argb, colors: argb.map(c => Raster.premultiply(c)), positions: p };
+            delete brush.blend;
+            return Ok;
+        }),
+        GdipGetLinePresetBlendCount: entry("GdipGetLinePresetBlendCount", (state, handle, out) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetLinePresetBlendCount", out, brush.preset ? brush.preset.argb.length : 0);
+            return Ok;
+        }),
+        GdipGetLinePresetBlend: entry("GdipGetLinePresetBlend", (state, handle, colors, positions, count) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (colors >>> 0) === 0 || (positions >>> 0) === 0 || !brush.preset || count < brush.preset.argb.length) return InvalidParameter;
+            const view = new DataView(state.memory.buffer);
+            brush.preset.argb.forEach((c, i) => {
+                view.setUint32((colors >>> 0) + 4 * i, c, true);
+                view.setFloat32((positions >>> 0) + 4 * i, brush.preset.positions[i], true);
+            });
             return Ok;
         }),
         // Win32Web: bell-shaped (sigma) and triangular (linear) blends, built as Wine's gdiplus builds them (an erf bell,
