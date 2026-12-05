@@ -39,7 +39,8 @@ const scanCodes = new Map([
     [0x2c, 0x54], [0x13, 0x45], [0x5b, 0x5b], [0x5c, 0x5c], [0x5d, 0x5d]
 ]);
 // Keys the layout knows but assigns no scan code.
-const unscanned = new Set([0x6c]); // VK_SEPARATOR
+// VK_PROCESSKEY (0xe5) stands in for a key an input method is composing with; it translates to no character.
+const unscanned = new Set([0x6c, 0xe5]); // VK_SEPARATOR, VK_PROCESSKEY
 
 // MAPVK_VSC_TO_VK returns the generic modifier, the navigation key for a shared keypad scan code,
 // and VK_OEM_2 for the slash and keypad divide.
