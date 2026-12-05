@@ -102,9 +102,11 @@ function bezier(out, p0, p1, p2, p3, tolerance, depth) {
 export function arcBeziers(x, y, width, height, startAngle, sweepAngle) {
     const rx = width / 2, ry = height / 2, cx = x + rx, cy = y + ry;
     const parametric = degrees => {
-        const radians = degrees * Math.PI / 180;
-        // The ellipse point at geometric angle t has parametric angle atan2(rx sin t, ry cos t).
+        // The ellipse point at geometric angle t has parametric angle atan2(rx sin t, ry cos t). The angle within
+        // its turn is taken before the sine: sin(2 pi) is a tiny negative number, which would add a whole turn
+        // (an arc ending at 360 degrees, such as a rounded rectangle's top-right corner, became a full circle).
         const turns = Math.floor(degrees / 360);
+        const radians = (degrees - turns * 360) * Math.PI / 180;
         let angle = Math.atan2(rx * Math.sin(radians), ry * Math.cos(radians));
         if (angle < 0) angle += 2 * Math.PI;
         return angle + turns * 2 * Math.PI;
