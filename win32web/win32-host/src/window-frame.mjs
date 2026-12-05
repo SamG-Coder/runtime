@@ -194,9 +194,10 @@ export function createWindowFrame(windows) {
     // EDGE_SUNKEN, an outer ring COLOR_BTNSHADOW (top, left) / COLOR_BTNHIGHLIGHT (bottom, right) and an
     // inner ring COLOR_3DDKSHADOW / COLOR_3DLIGHT; WS_EX_STATICEDGE is BDR_SUNKENOUTER, one ring
     // COLOR_BTNSHADOW / COLOR_BTNHIGHLIGHT. The client area is not touched.
-    function paintChildEdges(memory, hwnd) {
-        const target = sharedWindowSurfaces(windows).childFrameDC(hwnd);
-        if (!target || target.visible.length === 0) return;
+    // into: a DC to draw the edges into at its origin (WM_PRINT's PRF_NONCLIENT) instead of the window's own frame DC.
+    function paintChildEdges(memory, hwnd, into = 0) {
+        const target = into ? null : sharedWindowSurfaces(windows).childFrameDC(hwnd);
+        if (!into && (!target || target.visible.length === 0)) return;
         const gdi = windows.gdi();
         if (!gdi) throw Error("StandardWasm: drawing a window border needs the GDI host, which this launch did not create");
         const call = (name, ...args) => gdi.registry[name]({ memory }, ...args);
@@ -207,7 +208,7 @@ export function createWindowFrame(windows) {
         if ((style(hwnd) & 0x00800000) !== 0) rings.push([color(6), color(6)]);
         if ((extendedStyle(hwnd) & 0x200) !== 0) rings.push([color(16), color(20)], [color(21), color(22)]);
         if ((extendedStyle(hwnd) & 0x20000) !== 0) rings.push([color(16), color(20)]);
-        const hdc = gdi.acquireWindowDC(target);
+        const hdc = into || gdi.acquireWindowDC(target);
         const created = [];
         try {
             for (const [topLeft, bottomRight] of rings) {
@@ -221,8 +222,47 @@ export function createWindowFrame(windows) {
             }
         } finally {
             for (const handle of created) call("gdi32!DeleteObject", handle);
-            gdi.releaseWindowDC(hdc);
+            if (!into) gdi.releaseWindowDC(hdc);
         }
+    }
+
+    // Win32Web: DefWindowProcW(WM_PRINT, hdc, flags). Recorded on Windows 11 (child windows on a private desktop, a memory
+    // DC): the result is 1; PRF_NONCLIENT draws the window's edges at the DC's origin (WS_BORDER, WS_EX_CLIENTEDGE as
+    // WM_NCPAINT draws them, pixel for pixel); then, with the DC moved to the client area and clipped to it (its
+    // viewport origin still reads (0, 0)), PRF_ERASEBKGND sends WM_ERASEBKGND(hdc) and PRF_CLIENT WM_PRINTCLIENT(hdc,
+    // flags); PRF_CHILDREN then sends WM_PRINT(hdc, flags) to each visible child, moved to its place (bottom of the
+    // z-order first, TO RECORD with overlapping children). PRF_OWNED, PRF_CHECKVISIBLE on a hidden window, a framed
+    // top-level window's or a scroll bar's non-client area are named errors (not recorded).
+    function printWindow(state, hwnd, hdc, flags) {
+        const known = 0x1 | 0x2 | 0x4 | 0x8 | 0x10;
+        if ((flags & ~known) !== 0) throw Error("StandardWasm: DefWindowProcW(WM_PRINT) flags 0x" + flags.toString(16) + " (PRF_OWNED) are not implemented by this host");
+        if ((flags & 0x1) !== 0 && !windows.isWindowVisible(hwnd))
+            throw Error("StandardWasm: DefWindowProcW(WM_PRINT) with PRF_CHECKVISIBLE for a hidden window is not implemented by this host");
+        const gdi = windows.gdi();
+        if (!gdi) throw Error("StandardWasm: WM_PRINT needs the GDI host, which this launch did not create");
+        const geometry = windows.getWindowGeometry(hwnd);
+        if (!geometry) return 1;
+        const [left, top] = geometry.outer;
+        const client = [geometry.client[0] - left, geometry.client[1] - top, geometry.client[2] - left, geometry.client[3] - top];
+        if ((flags & 0x2) !== 0) {
+            if (familyOf(hwnd)) throw Error("StandardWasm: DefWindowProcW(WM_PRINT) PRF_NONCLIENT for a framed top-level window is not implemented by this host");
+            if ((style(hwnd) & 0x00300000) !== 0) throw Error("StandardWasm: DefWindowProcW(WM_PRINT) PRF_NONCLIENT with scroll bars is not implemented by this host");
+            if ((style(hwnd) & 0x00800000) !== 0 || (extendedStyle(hwnd) & 0x20200) !== 0) paintChildEdges(state.memory, hwnd, hdc);
+        }
+        if ((flags & (0x4 | 0x8 | 0x10)) === 0) return 1;
+        gdi.withDeviceOrigin(hdc, [client[0], client[1]], [0, 0, client[2] - client[0], client[3] - client[1]], () => {
+            if ((flags & 0x8) !== 0) send(hwnd, 0x0014, hdc, 0);
+            if ((flags & 0x4) !== 0 && windows.hasWindow(hwnd)) send(hwnd, 0x0318, hdc, flags);
+            if ((flags & 0x10) === 0 || !windows.hasWindow(hwnd)) return;
+            for (const child of [...windows.childWindows(hwnd)].reverse()) {
+                if (!windows.hasWindow(child) || !windows.isWindowVisible(child)) continue;
+                const outer = windows.getWindowGeometry(child)?.outer;
+                if (!outer) continue;
+                gdi.withDeviceOrigin(hdc, [outer[0] - geometry.client[0], outer[1] - geometry.client[1]], [0, 0, outer[2] - outer[0], outer[3] - outer[1]],
+                    () => send(child, 0x0317, hdc, flags));
+            }
+        });
+        return 1;
     }
 
     // Draws the frame of a visible framed top-level window (see the design above).
@@ -334,6 +374,7 @@ export function createWindowFrame(windows) {
         // DefWindowProcW messages of the frame, or undefined. destroy(hwnd) is DestroyWindow.
         defaultMessage(state, hwnd, message, wParam, lParam, destroy) {
             if (message === ncCalcSize && wParam !== 0) return calculateClient(state.memory, hwnd, lParam);
+            if (message === 0x0317) return printWindow(state, hwnd >>> 0, wParam >>> 0, lParam >>> 0); // WM_PRINT
             if (message === ncPaint) {
                 const family = familyOf(hwnd);
                 if (family) {

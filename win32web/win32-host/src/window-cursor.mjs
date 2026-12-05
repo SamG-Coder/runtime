@@ -44,18 +44,29 @@ export function cursorState(windows) {
     if (!state) {
         const listeners = new Set();
         let current = systemCursorHandle(arrow);
+        // ShowCursor's display counter: the cursor shows while it is at least 0.
+        let display = 0;
+        const notify = () => { for (const listener of listeners) listener(current, display >= 0); };
         state = {
             current: () => current,
+            // Recorded (Windows 11): the counter starts at 0 with a mouse, ShowCursor(FALSE) lowers it by one and any
+            // other argument raises it by one, and the call returns the new value (no error).
+            show(visible) {
+                const before = display >= 0;
+                display += visible ? 1 : -1;
+                if ((display >= 0) !== before) notify();
+                return display;
+            },
             // Returns the previous cursor. The handle is already validated.
             set(handle) {
                 const previous = current;
                 current = handle >>> 0;
-                if (current !== previous) for (const listener of listeners) listener(current);
+                if (current !== previous) notify();
                 return previous;
             },
             subscribe(listener) {
                 listeners.add(listener);
-                listener(current);
+                listener(current, display >= 0);
                 return () => listeners.delete(listener);
             }
         };
@@ -111,9 +122,9 @@ export function cssCursor(handle, windows) {
 
 // Shows the guest's current cursor on a DOM element. Returns the unsubscribe function.
 export function attachCursor(element, windows, onUnsupported = error => { throw error; }) {
-    return cursorState(windows).subscribe(handle => {
+    return cursorState(windows).subscribe((handle, visible = true) => {
         try {
-            element.style.cursor = cssCursor(handle, windows);
+            element.style.cursor = visible ? cssCursor(handle, windows) : "none";
         } catch (error) {
             onUnsupported(error);
         }
@@ -169,6 +180,10 @@ export function createCursorRegistry(windows) {
             return state.set(handle);
         },
         "user32!GetCursor": () => state.current(),
+        "user32!ShowCursor"(registryState, show) {
+            registryState.system = 0;
+            return state.show((show | 0) !== 0);
+        },
         // A page cannot move the pointer.
         "user32!SetCursorPos"() {
             throw Error("StandardWasm: user32!SetCursorPos cannot move the browser's pointer");
