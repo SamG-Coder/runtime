@@ -86,37 +86,57 @@ each frame, as MonoGame's SpriteBatch does). A `Timer` drives it.
 ![OpenTK GLControl on Win32Web](opengl-demo.jpg)
 
 Headless Edge 158, RTX 5080, 1280x800 display, the GL area 800x512. "Render" is the app's own
-Stopwatch around one frame (all GL calls and the swap); "frames/s" is what the app counts; the host's
-`[gl]` line counts swaps and the frames the browser actually presented.
+Stopwatch around one frame's GL calls and CPU work, without the swap (which waits for the display);
+"frames/s" is what the app counts; the host's `[gl]` line counts swaps and the frames the browser
+actually presented. Two render loops (`?loop=`):
+- **timer** (default): a WinForms `Timer { Interval = 1 }` whose Tick renders a frame;
+- **idle**: the classic game loop, `Application.Idle += ... while (PeekMessage(...) == 0) Render();`.
+  It never waits for a message, so it only works because of the swap barrier (below).
 
-| scene | frames/s (app) | render ms/frame | GL calls/frame | presented (headless) |
-|---|---|---|---|---|
-| quad only | 90.4 - 91.3 | 0.03 - 0.04 | 9 | 72 |
-| quad + 2,000 instanced sprites | 90.1 - 90.8 | 0.03 - 0.04 | 12 | 73 |
-| quad + 100,000 instanced sprites | 90.2 - 91.5 | 0.04 | 12 | 72 |
-| quad + 2,000 CPU sprite-batch sprites | 87.5 - 88.0 | 0.85 - 0.89 | 14 | 74 |
-| quad + 10,000 CPU sprite-batch sprites | 87.6 - 88.1 | 3.7 - 3.8 | 14 | 71 |
-| quad + 25,000 CPU sprite-batch sprites | 72.3 - 73.7 | 8.9 | 14 | 63 - 64 |
+| loop | scene | frames/s (app) | render ms/frame | GL calls/frame | presented / swapped |
+|---|---|---|---|---|---|
+| timer | quad only | 80.0 - 81.3 | 0.03 | 9 | 81.5 / 82.0 |
+| timer | quad + 2,000 instanced sprites | 79.9 - 80.7 | 0.03 | 12 | 81.5 / 81.5 |
+| timer | quad + 100,000 instanced sprites | 78.6 - 79.4 | 0.03 | 12 | 79.9 / 79.9 |
+| timer | quad + 2,000 CPU sprite-batch sprites | 81.8 - 83.0 | 0.86 - 0.88 | 14 | 81.5 / 82.0 |
+| timer | quad + 10,000 CPU sprite-batch sprites | 80.0 - 81.9 | 3.77 - 3.86 | 14 | 80.9 / 81.4 |
+| idle | quad only | 90.4 - 91.9 | 0.04 - 0.05 | 9 | 91.0 / 91.0 |
+| idle | quad + 2,000 instanced sprites | 91.8 - 92.0 | 0.04 - 0.05 | 12 | 92.0 / 92.0 |
+| idle | quad + 100,000 instanced sprites | 88.6 - 91.0 | 0.04 | 12 | 89.9 / 89.9 |
+| idle | quad + 2,000 CPU sprite-batch sprites | 90.7 - 91.0 | 1.70 - 2.22 | 14 | 90.4 / 90.4 |
+| idle | quad + 10,000 CPU sprite-batch sprites | 87.6 - 89.0 | 6.79 - 7.00 | 14 | 88.8 / 88.8 |
+
+(Before the swap barrier, the timer loop alone reached 87-91 frames/s, but only 63-80 of them were
+presented; 25,000 CPU sprites cost 8.9 ms a frame.)
 
 What the numbers say:
-- **The frame rate is the timer's, not the GPU's.** `SetTimer` has Windows' 10 ms minimum
-  (USER_TIMER_MINIMUM, which the host keeps), so a `Timer { Interval = 1 }` ticks ~91 times a second,
-  and every scene up to 10,000 CPU sprites holds it. (On Windows the timer's coarser default
-  resolution would pace it lower still; not measured here.)
+- **The frame rate is the browser's frame clock, not the GPU's.** Every swap waits for the page's next
+  animation frame, so every frame drawn is presented. Headless Edge's frame clock is not a display:
+  it ran at ~90 Hz in this batch and at 210 Hz in an earlier one (`?loop=idle` with 2,000 sprites:
+  210.0 frames/s, all presented; with 100,000: ~117, where the GPU's fill rate shows). In a visible
+  browser it is the display's refresh rate. The timer loop adds the timer's own 10 ms minimum
+  (USER_TIMER_MINIMUM, which the host keeps) to that wait.
 - **A GPU-side frame costs ~0.04 ms of the app's time**, 100,000 sprites included: each GL call is one
   wasm `call_indirect` into a JavaScript function that calls WebGL2, and the work stays on the GPU.
-- **CPU-written geometry costs what the interpreter costs**: ~0.38 us per sprite (six vertices
-  written in interpreted C#), and the 0.2-2.4 MB upload per frame is a view of wasm memory handed to
-  `bufferSubData` (no copy). At 25,000 sprites the 8.9 ms frame starts to show. AOT for the app's hot
-  code is the lever here, not the graphics path.
-- "Presented" is lower than swaps/s in headless Edge because the headless compositor runs its own
-  frame clock; in a visible browser it is the display's refresh rate.
+- **CPU-written geometry costs what the interpreter costs**: ~0.4-0.7 us per sprite (six vertices
+  written in interpreted C#), and the 0.2-1 MB upload per frame is a view of wasm memory handed to
+  `bufferSubData` (no copy). AOT for the app's hot code is the lever here, not the graphics path.
 - Open item: 50,000 CPU-written sprites crashes the page's renderer process within 4 seconds of
   start, during setup; not diagnosed yet.
 
+**The swap barrier** (`native/win32-graphics.c`). On Windows a render loop is paced by its swap: with
+vsync, SwapBuffers blocks until the display takes the frame. Here `glfwSwapBuffers` is hand-written:
+it swaps, then suspends (JSPI) until the browser's next animation frame, so the page composites and
+input arrives between frames, whether the loop is a timer, an Idle handler or anything else that
+never waits for a message. It may only suspend with no JavaScript frame under it: the adapter counts
+host calls in progress, and a swap reached from app code the host called (a window procedure the host
+sent a message to, a GLFW callback) returns at once, unpaced. `glfwSwapInterval(0)` is still paced:
+the browser cannot show more frames than it composites.
+
 Run it: publish the probe, then `PAGE_QUERY="?demo=opengl&sprites=2000" node run-page.mjs <wwwroot>
 <playwright-core dir> 25000` (or `node win32web/serve.mjs <wwwroot> 5280` and open
-`/index.html?demo=opengl`). Requires JSPI (Edge/Chrome 137+) and WebGL2.
+`/index.html?demo=opengl`; add `&loop=idle`, `&sprites=N`, `&spritemode=cpu`). Requires JSPI
+(Edge/Chrome 137+) and WebGL2.
 
 Two findings on the way, both matching recorded Windows behaviour:
 - `glControl.Invalidate()` does not repaint a GLControl: the control has WS_CLIPCHILDREN (every
@@ -145,7 +165,9 @@ Changes to existing hosts (small, for the reviewer of the window manager and GDI
 - `window-geometry.mjs` + `window-state.mjs`: SetParent of a *hidden* top-level window, followed by
   `SetWindowLong(GWL_STYLE)` adding WS_CHILD, makes it its new parent's child. GLControl does exactly
   this with its GLFW window. Visible top-level windows and other WS_CHILD changes stay named errors.
-- `wwwroot/win32-adapter.mjs`: creates the two hosts, gives them table functions (the existing
+- `native/win32-graphics.c` (new, hand-written stub): `glfwSwapBuffers` with the swap barrier; StubGen
+  `--native=glfw3!glfwSwapBuffers`.
+- `wwwroot/win32-adapter.mjs`: counts host calls in progress (for the barrier), creates the two hosts, gives them table functions (the existing
   GetProcAddress thunk), keeps GL canvases in place after each presenter flush, and logs `[gl]` frame
   rates every two seconds.
 - StubGen output: `glfw3.dll.c` (149 entries) and OpenTK's `kernel32`/`winmm`/bare-name `user32`
@@ -173,12 +195,6 @@ and native GLFW binaries do not apply to browser-wasm.
 
 ## 5. Known limits and next steps
 
-- **Render loops that never wait.** A GLControl app driven by a `Timer` (the demo) or by input works:
-  `GetMessageW` suspends between frames and the browser composites. An app that re-invalidates from
-  `Application.Idle` gets WM_PAINT every time it asks for a message and never yields, and one that
-  spins on `PeekMessage` never yields at all. Windows paces such apps in `SwapBuffers` (vsync); the
-  equivalent here is to make the swap a presentation barrier (`GetMessageW`/`PeekMessageW` wait for
-  the next animation frame after a swap). Not done yet.
 - **Overlap.** The GL canvas is above its top-level window's pixels: sibling windows drawn over the GL
   child, or a menu inside the same top-level, are covered by it. Separate top-level windows (dialogs,
   menus, combo lists) stack correctly. Clipping the canvas to the child's visible region is next.

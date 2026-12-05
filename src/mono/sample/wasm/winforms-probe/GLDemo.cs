@@ -215,8 +215,9 @@ void main()
             GL.UniformMatrix4(uTransform, false, ref transform);
             GL.BindVertexArray(quadVao);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 6);
-            glControl.SwapBuffers();
+            // The frame's own cost: its GL calls and CPU work, without the swap (which waits for the display).
             renderSeconds += Stopwatch.GetElapsedTime(renderStart).TotalSeconds;
+            glControl.SwapBuffers();
 
             framesInWindow++;
             if (now - fpsWindowStart >= 1)
