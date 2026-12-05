@@ -29,6 +29,7 @@ const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { attachMouseInput } = await import(base + 'mouse-input.mjs');
 const { attachKeyboardInput } = await import(base + 'keyboard-input.mjs');
 const { applyWindowStates } = await import(base + 'window-states.mjs');
+const { createScrollApi } = await import(base + 'scroll-api.mjs');
 const { threadMessageQueue } = await import(base + 'window-messages.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
@@ -173,6 +174,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
+    Object.assign(registry, createScrollApi(windows));
     // Maximized and minimized windows (win32-host/src/window-states.mjs). A minimized window has no place
     // on the screen, so the page lists it in a taskbar under the desktop; a click posts SC_RESTORE.
     const taskbar = desktop ? document.createElement('div') : null;

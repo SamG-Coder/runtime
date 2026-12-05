@@ -33,6 +33,8 @@ import { systemCursorHandle } from "./window-cursor.mjs";
 import { createEditClass } from "./edit-class.mjs";
 import { createProgressClass } from "./progress-class.mjs";
 import { createListBoxClass } from "./listbox-class.mjs";
+import { createScrollBarClass } from "./scrollbar-class.mjs";
+import { systemMetric } from "./system-metrics.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -673,7 +675,10 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
             style, clientSize, cursor: arrow }),
         // WinWAM: user32's list box (listbox-class.mjs).
         createListBoxClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, cursor: arrow })
+            parentOf, idOf, style, clientSize, cursor: arrow }),
+        // WinWAM: user32's scroll bar control (scrollbar-class.mjs).
+        createScrollBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, style, clientSize, systemMetric, cursor: arrow })
     ];
     // Connects the launch's native registry for painting.
     classes.useNativeRegistry = registry => { native = registry; };
