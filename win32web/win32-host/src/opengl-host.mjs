@@ -64,6 +64,12 @@ export function createOpenGLHost({ memory, log, scale = () => 1 } = {}) {
             antialias: attributes.antialias ?? false, alpha: attributes.alpha ?? false, premultipliedAlpha: false,
             preserveDrawingBuffer: false, powerPreference: 'high-performance' });
         if (!gl) throw Error('opengl32: this browser has no WebGL2 (Edge/Chrome 56+ required)');
+        // OpenGL 3.3 core makes the float formats (R/RG/RGBA 16F and 32F, R11F_G11F_B10F) colour-renderable
+        // and filterable; WebGL2 has them behind extensions. A framebuffer with one attached is
+        // incomplete without them, so a browser lacking them reports it when the app checks, as GL would.
+        gl.getExtension('EXT_color_buffer_float');
+        gl.getExtension('OES_texture_float_linear');
+        gl.getExtension('EXT_float_blend');
         const context = {
             canvas, gl,
             names: { buffer: new Map(), texture: new Map(), vertexArray: new Map([[0, null]]), program: new Map(), framebuffer: new Map(), renderbuffer: new Map(), sampler: new Map(), query: new Map() },
