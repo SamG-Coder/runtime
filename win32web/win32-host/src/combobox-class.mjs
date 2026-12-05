@@ -441,6 +441,16 @@ export function createComboBoxClasses(context) {
                     if (valid(target) && target !== combo.cursel) { setSelection(hwnd, target); notify(hwnd, CBN.SELCHANGE); }
                     return 0;
                 }
+                // Closed, Home and End select the first and last item, and PageUp and PageDown move by the drop-down's page
+                // (its visible rows less one, as the open list moves; documented: the keys reach the list box, Wine's
+                // LISTBOX_HandleKeyDown; TO RECORD the page against Windows).
+                if ([VK.PRIOR, VK.NEXT, VK.HOME, VK.END].includes(key) && count) {
+                    const page = Math.max(1, Math.max(1, Math.min(count, combo.minVisible)) - 1);
+                    const from = combo.cursel < 0 ? (key === VK.PRIOR ? count : -1) : combo.cursel;
+                    const target = Math.max(0, Math.min(count - 1, { [VK.PRIOR]: from - page, [VK.NEXT]: from + page, [VK.HOME]: 0, [VK.END]: count - 1 }[key]));
+                    if (valid(target) && target !== combo.cursel) { setSelection(hwnd, target); notify(hwnd, CBN.SELCHANGE); }
+                    return 0;
+                }
                 break;
             }
             case WM_MOUSEWHEEL: {
