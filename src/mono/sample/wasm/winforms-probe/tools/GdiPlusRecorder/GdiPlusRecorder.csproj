@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Records real GDI+ DrawImage output for HighQualityBilinear and HighQualityBicubic on memory bitmaps
        (no window is created), for win32web/win32-host/src/gdiplus-images.mjs. AnyCPU: run the dll with the
-       x64 or the x86 dotnet host to record either gdiplus.dll. -->
+       x64 or the x86 dotnet host to record either gdiplus.dll. "dashes" records dashed pens for gdiplus-host.mjs (DashRecorder.cs). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

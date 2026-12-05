@@ -11,7 +11,7 @@
 // - An entry this host lacks is absent from the registry, so the module raises
 //   EntryPointNotFoundException naming it.
 // - An implemented entry that meets a parameter combination it doesn't model throws a host
-//   Error naming the entry and the case, for example dashed pens or 8x8 antialiasing.
+//   Error naming the entry and the case, for example diagonal dashed lines or 8x8 antialiasing.
 // - Status codes are what Windows GDI+ returns, as measured by the Stage 450/451 oracles.
 // Neither case is ever a silent approximation.
 
@@ -297,11 +297,175 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         return pen.width * unitScale(pen.unit, "pen unit");
     }
 
+    // ------------------------------------------------------------ dashed pens
+    // Measured on Windows 11 x64 gdiplus.dll (10.0.26300) with GdiPlusRecorder's "dashes" recording;
+    // verify-dashes.mjs (next to verify-highquality.mjs) replays every recorded draw through this host.
+    //
+    // - **Pattern.** DashStyle Dash, Dot, DashDot and DashDotDot are [3, 1], [1, 1], [3, 1, 1, 1] and
+    //   [3, 1, 1, 1, 1, 1]; a custom array (GdipSetPenDashArray) alternates dash and gap. Lengths and
+    //   the dash offset are in pen widths, scaled by max(width, 1): a pen of width 0 or 0.5 dashes
+    //   like width 1. The offset is where the pattern starts: a positive offset moves the dashes
+    //   back along the figure.
+    // - **Phase.** Dashes are geometric: the pattern runs along the figure's length and continues
+    //   across its vertices; a dash that crosses a vertex keeps the corner. A rectangle's pattern
+    //   starts at its last corner (x, y + height) and runs up the closing edge first, then around
+    //   clockwise from (x, y); it is not joined across that start.
+    // - **Nominal pens** (width <= 1, aliased) draw each dash as GDI's grid-intersection lines: the
+    //   dash's vertices are rounded to 28.4 fixed point, and a pixel is lit when a segment of the
+    //   dash meets its diamond |x - cx| + |y - cy| < 1/2 (plus the diamond's right corner
+    //   (cx + 1/2, cy) and bottom corner (cx, cy + 1/2)) and the segment does not end inside it.
+    //   So a dash never lights its own end pixel, unlike a solid line, and a dash shorter than a
+    //   diamond can vanish. DashCap has no effect on them. Measured for opaque solid brushes; a
+    //   translucent pen draws each dash as from its left or top end with other vertex rules (one
+    //   corner pixel per few figures differs), so it stays a named error.
+    // - **Wide pens** (integer widths >= 2, aliased) widen each dash as one outline with flat ends:
+    //   the left offsets forward, then the right offsets back, a miter (up to the miter limit) on a
+    //   corner's outer side, and on its inner side the two segments' offset points joined directly;
+    //   the outlines fill with the winding rule like solid wide pens. When the pattern leaves an
+    //   open figure no dash at all (it fits in one gap), GDI+ strokes the whole figure solid.
+    //   Widths between 1 and 2 (1.5 draws one row, not two) and non-flat dash caps (which shorten
+    //   and move dashes) are not modelled.
+    // - Implemented for lines, polylines and rectangles whose device segments are all horizontal or
+    //   vertical, under a world-to-device transform that only translates. Diagonal dashes follow the
+    //   same geometry but their diamond exits differ from it by up to 1/16 pixel along 45-degree
+    //   lines, so they, antialiased dashes, curves, odd-length dash arrays (GDI+ draws stray
+    //   connecting lines for them) and the cases above throw named errors.
+    const dashPatterns = { 1: [3, 1], 2: [1, 1], 3: [3, 1, 1, 1], 4: [3, 1, 1, 1, 1, 1] };
+
+    // The dashes along one figure (device points), as open polylines. pattern alternates dash and
+    // gap lengths; offset is the pattern position at the figure's start.
+    function dashFigure(points, closed, pattern, offset) {
+        // A closed figure starts at its last point and runs the closing segment first.
+        const path = closed ? [points.at(-1), ...points] : points;
+        const period = pattern.reduce((sum, length) => sum + length, 0);
+        let index = 0, used = (offset % period + period) % period;
+        while (used >= pattern[index]) { used -= pattern[index]; index = (index + 1) % pattern.length; }
+        const dashes = [];
+        let current = index % 2 === 0 ? [path[0]] : null;
+        for (let i = 0; i + 1 < path.length; i++) {
+            const [ax, ay] = path[i], [bx, by] = path[i + 1];
+            const length = Math.hypot(bx - ax, by - ay);
+            if (length === 0) continue;
+            let at = 0;
+            for (;;) {
+                const left = pattern[index] - used;
+                if (at + left > length) { used += length - at; break; }
+                at += left; used = 0;
+                const point = [ax + (bx - ax) * at / length, ay + (by - ay) * at / length];
+                if (index % 2 === 0) { current.push(point); dashes.push(current); current = null; }
+                index = (index + 1) % pattern.length;
+                if (index % 2 === 0) current = [point];
+            }
+            if (current && (current.at(-1)[0] !== bx || current.at(-1)[1] !== by)) current.push([bx, by]);
+        }
+        if (current && current.length > 1) dashes.push(current);
+        return dashes;
+    }
+
+    // Pixels a nominal-width dash segment lights (see Nominal pens above), for an axis-aligned
+    // segment. The diamonds a horizontal line at y = m meets: when m is half-way between rows, the
+    // bottom corners (c, m) of row m - 1/2 only; otherwise the open chords (c - h, c + h) of row
+    // round(m), h = 1/2 - |m - row|, plus the right corner c + 1/2 when the line runs through the
+    // centers. A vertical line is the same with the axes swapped (right corners, bottom corner).
+    function nominalDashPixels(x0, y0, x1, y1, pixels) {
+        [x0, y0, x1, y1] = [Raster.fixed(x0), Raster.fixed(y0), Raster.fixed(x1), Raster.fixed(y1)];
+        const horizontal = y0 === y1;
+        const [a0, a1, m] = horizontal ? [x0, x1, y0] : [y0, y1, x0];
+        if (a0 === a1) return;
+        const low = Math.min(a0, a1), high = Math.max(a0, a1);
+        const between = m - Math.floor(m) === 0.5;
+        const cell = between ? m - 0.5 : Math.round(m), half = between ? 0 : 0.5 - Math.abs(m - cell), corner = m === cell;
+        const inside = (a, c) => between ? a === c : (a > c - half && a < c + half) || (corner && a === c + half);
+        for (let c = Math.floor(low) - 1; c <= Math.ceil(high) + 1; c++) {
+            const meets = between ? low <= c && c <= high : (low < c + half && high > c - half) || (corner && low <= c + half && c + half <= high);
+            // The segment's end pixel stays unlit: a GDI line leaves its last pixel out.
+            if (meets && !inside(a1, c)) pixels.add(pixelKey(horizontal ? c : cell, horizontal ? cell : c));
+        }
+    }
+    // gdiplus-raster.mjs's pixel set key (pixelSetMask decodes it).
+    const pixelKey = (x, y) => (y + 0x8000) * 0x10000 + (x + 0x8000);
+
+    // One dash widened to an outline polygon (see Wide pens above).
+    function dashOutline(points, width, miterLimit) {
+        const half = width / 2, normals = [];
+        for (let i = 0; i + 1 < points.length; i++) {
+            const dx = points[i + 1][0] - points[i][0], dy = points[i + 1][1] - points[i][1], length = Math.hypot(dx, dy);
+            normals.push([dy / length * half, -dx / length * half]);   // the left side in y-down device space
+        }
+        const offset = (point, normal, sign) => [point[0] + sign * normal[0], point[1] + sign * normal[1]];
+        const left = [offset(points[0], normals[0], 1)], right = [offset(points[0], normals[0], -1)];
+        for (let i = 1; i + 1 < points.length; i++) {
+            const n0 = normals[i - 1], n1 = normals[i], vertex = points[i];
+            const cross = n0[0] * n1[1] - n0[1] * n1[0], dot = n0[0] * n1[0] + n0[1] * n1[1];
+            if (cross === 0 && dot > 0) continue;
+            const direct = sign => [offset(vertex, n0, sign), offset(vertex, n1, sign)];
+            const miter = sign => {
+                const bx = n0[0] + n1[0], by = n0[1] + n1[1], length = Math.hypot(bx, by);
+                const reach = half / Math.sqrt(Math.max(1e-12, (1 + dot / (half * half)) / 2));
+                return length > 1e-12 && reach / half <= miterLimit
+                    ? [[vertex[0] + sign * bx / length * reach, vertex[1] + sign * by / length * reach]] : direct(sign);
+            };
+            // A right turn (cross > 0 in y-down space) puts the left side outside the corner.
+            left.push(...(cross > 0 ? miter(1) : direct(1)));
+            right.push(...(cross > 0 ? direct(-1) : miter(-1)));
+        }
+        left.push(offset(points.at(-1), normals.at(-1), 1));
+        right.push(offset(points.at(-1), normals.at(-1), -1));
+        return [...left, ...right.reverse()];
+    }
+
+    function strokeDashed(graphics, pen, figures, entryName, inDevice) {
+        const fail = what => { throw Error("StandardWasm gdiplus!" + entryName + ": dashed pens (DashStyle " + pen.dashStyle + ") " + what + " are not implemented"); };
+        if (inDevice) fail("on paths, ellipses and curves");
+        const matrix = deviceMatrix(graphics);
+        if (matrix[0] !== 1 || matrix[1] !== 0 || matrix[2] !== 0 || matrix[3] !== 1) fail("under a scaling, rotating or shearing transform");
+        if (antialiased(graphics)) fail("with antialiasing");
+        const width = penWidth(graphics, pen, matrix);
+        if (pen.alignment !== 0 && width > 1) fail("with pen alignment " + pen.alignment);
+        const pattern = pen.dashStyle === 5 ? pen.dashArray : dashPatterns[pen.dashStyle];
+        if (pattern.length % 2) fail("with an odd-length dash array");
+        if (width > 1 && !Number.isInteger(width)) fail("of width " + width);
+        if (width > 1 && pen.dashCap !== 0) fail("of width " + width + " with DashCap " + pen.dashCap);
+        if (width <= 1 && pen.dashCap !== 0 && pen.dashCap !== 2 && pen.dashCap !== 3) fail("with DashCap " + pen.dashCap);
+        if (width <= 1 && !opaqueSolid(pen.brush)) fail("of nominal width with a translucent or non-solid brush");
+        const scale = Math.max(width, 1), shift = pixelShift(graphics);
+        const device = figures.map(({ points, closed }) => ({ closed,
+            points: points.map(([x, y]) => { const [dx, dy] = Raster.apply(matrix, x, y); return [dx + shift, dy + shift]; }) }));
+        for (const { points, closed } of device)
+            for (let i = 0; i + 1 < points.length + (closed ? 1 : 0); i++) {
+                const [x0, y0] = points[i], [x1, y1] = points[(i + 1) % points.length];
+                if (x0 !== x1 && y0 !== y1) fail("on diagonal segments");
+            }
+        const bounds = targetBounds(graphics, entryName);
+        let mask;
+        if (width <= 1) {
+            const pixels = new Set();
+            for (const { points, closed } of device)
+                for (const dash of dashFigure(points, closed, pattern.map(v => v * scale), pen.dashOffset * scale))
+                    for (let i = 0; i + 1 < dash.length; i++) nominalDashPixels(...dash[i], ...dash[i + 1], pixels);
+            mask = Raster.pixelSetMask(pixels, bounds);
+        } else {
+            const polygons = [];
+            for (const { points, closed } of device) {
+                const dashes = dashFigure(points, closed, pattern.map(v => v * scale), pen.dashOffset * scale);
+                if (dashes.length === 0) {
+                    // The whole figure fell in a gap: GDI+ strokes it solid (measured on open figures).
+                    if (closed) fail("on a closed figure shorter than one gap");
+                    const distinct = points.filter((p, i) => i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
+                    if (distinct.length > 1) polygons.push(dashOutline(distinct, width, pen.miterLimit));
+                }
+                for (const dash of dashes) polygons.push(dashOutline(dash, width, pen.miterLimit));
+            }
+            mask = Raster.fillMask(polygons, { winding: true, antialias: false, clipBounds: bounds });
+        }
+        Raster.compositeMask(graphics.target, mask, shaderOf(graphics, pen.brush, entryName), clipTest(graphics), false);
+        return Ok;
+    }
+
     // Strokes polylines given in world coordinates: [{ points, closed }].
     // figures are in world coordinates, or in device coordinates when inDevice is set.
     function strokeFigures(graphics, pen, figures, entryName, inDevice = false) {
-        if (pen.dashStyle !== 0)
-            throw Error("StandardWasm gdiplus!" + entryName + ": dashed pens (DashStyle " + pen.dashStyle + ") are not implemented");
+        if (pen.dashStyle !== 0) return strokeDashed(graphics, pen, figures, entryName, inDevice);
         const matrix = deviceMatrix(graphics);
         const width = penWidth(graphics, pen, matrix);
         if (pen.alignment !== 0 && width > 1)
@@ -451,7 +615,7 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         };
     }
 
-    const newPen = (brush, width, unit) => ({ kind: "pen", brush, width, unit, dashStyle: 0, dashArray: [], dashOffset: 0,
+    const newPen = (brush, width, unit) => ({ kind: "pen", brush, width, unit, dashStyle: 0, dashArray: [], dashOffset: 0, dashCap: 0,
         alignment: 0, miterLimit: 10 });
     const validUnit = unit => unit >= UnitWorld && unit <= UnitMillimeter;
 
@@ -795,6 +959,19 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             pen.dashOffset = offset;
             return Ok;
         }),
+        // DashCap Flat (0), Round (2) or Triangle (3); strokeDashed decides what it can draw.
+        GdipSetPenDashCap197819: entry("GdipSetPenDashCap197819", (state, handle, cap) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen) return InvalidParameter;
+            pen.dashCap = cap;
+            return Ok;
+        }),
+        GdipGetPenDashCap197819: entry("GdipGetPenDashCap197819", (state, handle, out) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetPenDashCap197819", out, pen.dashCap);
+            return Ok;
+        }),
         GdipGetPenDashCount: entry("GdipGetPenDashCount", (state, handle, out) => {
             const pen = objectOf(handle, "pen");
             if (!pen || (out >>> 0) === 0) return InvalidParameter;
@@ -860,6 +1037,13 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             if (!(width > 0 && height > 0)) return Ok;
             return strokeFigures(graphics, pen, [{ points: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]], closed: true }],
                 "GdipDrawRectangle");
+        }),
+        GdipDrawRectangleI: withGraphics("GdipDrawRectangleI", (state, graphics, penHandle, x, y, width, height) => {
+            const pen = objectOf(penHandle, "pen");
+            if (!pen) return InvalidParameter;
+            if (!(width > 0 && height > 0)) return Ok;
+            return strokeFigures(graphics, pen, [{ points: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]], closed: true }],
+                "GdipDrawRectangleI");
         }),
         GdipDrawEllipse: withGraphics("GdipDrawEllipse", (state, graphics, penHandle, x, y, width, height) => {
             const pen = objectOf(penHandle, "pen");

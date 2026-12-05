@@ -27,7 +27,11 @@ using System.Text;
 // is not installed):
 //   dotnet run --project tools/GdiPlusRecorder -- tools/GdiPlusRecorder/recorded-highquality.json.gz
 // A .gz output name writes the JSON gzipped (about 36 MB of JSON, 2 MB gzipped).
-if (args.Length != 1) throw new ArgumentException("usage: GdiPlusRecorder <output.json[.gz]>");
+// "GdiPlusRecorder dashes <output>" records dashed pens instead, and "dash-probe" draws ad hoc pen
+// cases (DashRecorder.cs).
+if (args.Length == 2 && args[0] == "dashes") { DashRecorder.Run(args[1]); return; }
+if (args.Length == 3 && args[0] == "dash-probe") { DashRecorder.Probe(args[1], args[2]); return; }
+if (args.Length != 1) throw new ArgumentException("usage: GdiPlusRecorder <output.json[.gz]> | GdiPlusRecorder dashes <output.json[.gz]> | GdiPlusRecorder dash-probe <cases.json> <output.json>");
 
 var startup = new GdiPlus.StartupInput { Version = 1 };
 Check(GdiPlus.GdiplusStartup(out var token, ref startup, IntPtr.Zero), "GdiplusStartup");
