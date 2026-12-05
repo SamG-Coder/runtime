@@ -57,7 +57,6 @@ export function createWindowState() {
         zOrder.splice(0, zOrder.length, ...ordered);
     }
     const topLevelListeners = new Set();
-    const dropFromZOrder = handle => { const at = zOrder.indexOf(handle); if (at >= 0) zOrder.splice(at, 1); };
     const isTopLevel = (handle, window) => handle !== messageRoot && handle !== desktopRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
     // Listeners run synchronously after the change. One that throws does not stop the others; its
     // error is rethrown once every listener has run.
@@ -344,7 +343,9 @@ export function createWindowState() {
         const window = { style: style | 0, dispatch, title: "", attributes: { ...attributes },
             extra: new DataView(new ArrayBuffer(attributes.extraBytes ?? 0)), order: nextOrder++ };
         windows.set(handle, window);
-        if (isTopLevel(handle, window)) {
+        // Win32Web: the desktop and message-only roots are not top-level windows: they stay out of the z-order and
+        // send no top-level notifications (shell hooks, the taskbar).
+        if (!attributes.desktop && !attributes.messageRoot && isTopLevel(handle, window)) {
             zOrder.unshift(handle);
             keepBands();
             notifyTopLevel(handle, "create");
@@ -615,11 +616,9 @@ export function createWindowState() {
         // window procedure answers).
         getDesktopWindow() {
             if (desktopRoot === 0) {
+                // Not a top-level window (register): GetTopWindow(NULL) once returned it, and an app walking the
+                // z-order from there (DevExpress's drop-downs) never ended.
                 desktopRoot = register(0x96000000 | 0, () => 0, { desktop: true });
-                // Win32Web: register ran before desktopRoot was set, so isTopLevel took the desktop for a top-level
-                // window and put it on top of the z-order; it is not one (GetTopWindow(NULL) returned it, and an app
-                // walking the z-order from there, DevExpress's drop-downs, never ended).
-                dropFromZOrder(desktopRoot);
                 const size = [displayCapabilities?.[8] ?? 0, displayCapabilities?.[10] ?? 0];
                 const rect = [0, 0, ...size];
                 windows.get(desktopRoot).geometry = { outer: rect, client: [...rect] };
@@ -629,7 +628,7 @@ export function createWindowState() {
         getMessageRoot() {
             // Windows resolves HWND_MESSAGE to a real hidden parent before
             // dispatching CREATESTRUCT. Give each launch its own parent.
-            if (messageRoot === 0) { messageRoot = register(0); dropFromZOrder(messageRoot); }
+            if (messageRoot === 0) messageRoot = register(0, undefined, { messageRoot: true });
             return messageRoot;
         },
         isMessageOnlyWindow(handle) {
