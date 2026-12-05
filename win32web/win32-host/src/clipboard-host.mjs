@@ -34,10 +34,13 @@
 // Private Data") are not placed on the clipboard; OleSetClipboard does not report CO_E_NOTINITIALIZED (OleInitialize's
 // count lives in ole-host.mjs).
 //
-// The browser's system clipboard: written, never read. When CloseClipboard ends a change and CF_UNICODETEXT is present as
-// data (not delayed), its text is passed to navigator.clipboard.writeText, without waiting and ignoring a refusal (the
-// page may lack focus or permission). The Win32 clipboard above is the only source the app reads: browser clipboard
-// contents never reach the launch (reading is asynchronous and needs a permission prompt).
+// The browser's system clipboard. Written: when CloseClipboard ends a change and CF_UNICODETEXT is present as data (not
+// delayed), its text is passed to navigator.clipboard.writeText, without waiting and ignoring a refusal (the page may lack
+// focus or permission). Read only when the user pastes: the browser's paste event carries its text without a permission
+// prompt, and keyboard-input.mjs offers it (offerBrowserClipboardText) just before the app retrieves the paste key. Text
+// that differs from the launch's clipboard text replaces the clipboard as another process's copy would (the owner gets
+// WM_DESTROYCLIPBOARD, the new owner is no window, listeners get WM_CLIPBOARDUPDATE); the same text leaves the launch's
+// clipboard and its other formats alone. Line breaks compare and arrive as CR LF.
 import { threadMessageQueue } from "./window-messages.mjs";
 import { usKeyboardLayout } from "./keyboard-layout.mjs";
 import { createCodePageRegistry } from "./code-page-host.mjs";
@@ -197,6 +200,16 @@ const gdiFormat = format => format === CF_BITMAP || format === CF_METAFILEPICT |
 // OLE's clipboard window owns the clipboard while it holds a guest IDataObject (it is not a modelled window).
 const oleOwner = Symbol("OLE clipboard window");
 
+// Line breaks as Windows text has them: CR LF.
+const toCrLf = text => text.replace(/\r?\n/g, "\r\n");
+// The browser clipboard importer of each launch (keyed by its window manager), for keyboard-input.mjs.
+const browserImporters = new WeakMap();
+// Offers the browser clipboard's text to a launch's clipboard. Answers whether the clipboard changed. Runs inside input
+// retrieval (a guest import), since replacing the clipboard may send WM_DESTROYCLIPBOARD or render a delayed format.
+export function offerBrowserClipboardText(windows, text) {
+    return browserImporters.get(windows)?.(text) ?? false;
+}
+
 export function createClipboard({ windows, global = createGlobalMemory(), mirror = globalThis.navigator?.clipboard } = {}) {
     const codePages = createCodePageRegistry();
     const failNamed = problem => Error("StandardWasm user32 clipboard: " + problem);
@@ -343,6 +356,35 @@ export function createClipboard({ windows, global = createGlobalMemory(), mirror
         const text = textOf(state, entry.handle, CF_UNICODETEXT);
         try { mirror.writeText(text).catch(() => {}); } catch { /* no browser clipboard: the launch's clipboard is unaffected */ }
     }
+
+    function importBrowserText(text) {
+        // The app has the clipboard open: another process would wait for it, so this paste uses what the launch has.
+        if (clipboard.open || typeof text !== "string") return false;
+        const memory = windows?.guestMemory?.();
+        if (!memory) return false;
+        const state = { memory };
+        const windowsText = toCrLf(text);
+        const source = textFormats.find(format => clipboard.formats.has(format));
+        if (source !== undefined) {
+            const current = textOf(state, dataOf(state, source), source);
+            if (current !== null && toCrLf(current) === windowsText) return false;
+        }
+        const previous = clipboard.owner;
+        if (previous && previous !== oleOwner && hasWindow(previous)) send(previous, WM_DESTROYCLIPBOARD, 0, 0);
+        emptyFormats(state);
+        clipboard.owner = 0;
+        clipboard.ownerEmptied = false;
+        clipboard.formats.set(CF_UNICODETEXT, { handle: textHandle(state, windowsText, CF_UNICODETEXT) });
+        changed();
+        clipboard.changedSinceOpen = false;
+        const queue = threadMessageQueue(windows);
+        for (const hwnd of [...clipboard.listeners]) {
+            if (hasWindow(hwnd)) queue.post(hwnd, WM_CLIPBOARDUPDATE, 0, 0);
+            else clipboard.listeners.delete(hwnd);
+        }
+        return true;
+    }
+    if (windows) browserImporters.set(windows, importBrowserText);
 
     const registry = {
         "user32!OpenClipboard": (state, hwnd) => {

@@ -1,6 +1,7 @@
 import { keyboardState, mapVirtualKey } from "./keyboard-layout.mjs";
 import { threadMessageQueue } from "./window-messages.mjs";
 import { caretState } from "./window-caret.mjs";
+import { offerBrowserClipboardText } from "./clipboard-host.mjs";
 
 // Stage 374 (#329 lane C): browser keyboard events become the guest's keyboard input. Each
 // keydown or keyup updates the thread key state and posts WM_KEYDOWN/WM_KEYUP (or the WM_SYS*
@@ -62,7 +63,8 @@ export function createKeyboardInput(windows) {
         }
     }
     const target = () => windows.keyboardCapture?.() || windows.getFocus() || windows.getActiveWindow();
-    function deliver({ type, code, repeat = false, numLock: numLockOn, composing = false }) {
+    // before (optional) runs as the key is retrieved, ahead of the thread key state change (a paste's clipboard import).
+    function deliver({ type, code, repeat = false, numLock: numLockOn, composing = false, before }) {
         const entry = codes.get(code);
         if (!entry) throw Error(`StandardWasm: keyboard input has no virtual key for the browser key code "${code}"`);
         let [key, extended = false, side] = entry;
@@ -89,7 +91,7 @@ export function createKeyboardInput(windows) {
         const hwnd = target();
         if (!hwnd) return null;
         const wParam = composed ? processKey : key;
-        queue.postInput(hwnd, message, wParam, lParam | 0, () => apply(thread, down, key, side, toggles));
+        queue.postInput(hwnd, message, wParam, lParam | 0, () => { before?.(); apply(thread, down, key, side, toggles); });
         return { hwnd, message, wParam, lParam: lParam | 0 };
     }
     // Text that arrives without key strokes of its own: an input method's result, dictation, an on-screen
@@ -116,9 +118,32 @@ export function createKeyboardInput(windows) {
 // composes is not suppressed, or the composition would never start; it is posted as VK_PROCESSKEY. The text
 // area moves to the guest's caret when a composition starts, so the browser opens the input method's candidate
 // window there; scale() is screen pixels per element CSS pixel (as the mouse input's scale, inverted).
+//
+// Pasting: the browser's clipboard is only readable from a paste event, so the paste keys (Ctrl+V, Ctrl+Shift+V,
+// Shift+Insert) are not suppressed. Their key-down waits for the paste event the browser fires as the key's default action;
+// its text is offered to the launch's clipboard (clipboard-host.mjs) as the app retrieves that key-down, and the browser's
+// own paste is cancelled. Without a paste event (no text area focus) the key-down goes on at once.
 export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }, { scale = () => 1 } = {}) {
     const deliver = createKeyboardInput(windows);
+    let pendingPaste = null; // the held paste key-down: { fields, timer }
+    const releasePaste = text => {
+        const pending = pendingPaste;
+        if (!pending) return;
+        pendingPaste = null;
+        clearTimeout(pending.timer);
+        const before = typeof text === "string" ? () => offerBrowserClipboardText(windows, text) : undefined;
+        try { deliver({ ...pending.fields, before }); } catch (error) { onUnsupported(error); }
+    };
+    const isPasteKey = event => event.type === "keydown" && !event.altKey &&
+        ((event.code === "KeyV" && event.ctrlKey) || (event.code === "Insert" && event.shiftKey && !event.ctrlKey));
     const listener = event => {
+        // A key event after a held paste key-down follows it.
+        if (pendingPaste) releasePaste();
+        if (area && isPasteKey(event) && doc.activeElement === area && !(event.isComposing || event.keyCode === 229)) {
+            pendingPaste = { fields: { type: event.type, code: event.code, repeat: event.repeat, numLock: event.getModifierState?.("NumLock") },
+                timer: setTimeout(() => releasePaste(), 0) };
+            return;
+        }
         try {
             // keyCode 229 marks a key an input method took (Chrome and Edge send it for the key that starts a
             // composition, before isComposing is set).
@@ -147,6 +172,10 @@ export function attachKeyboardInput(element, windows, onUnsupported = error => {
     };
     const onCompositionStart = () => { composing = true; followCaret(); };
     const onCompositionEnd = () => { composing = false; flush(); };
+    const onPaste = event => {
+        event.preventDefault();
+        releasePaste(event.clipboardData?.getData("text/plain") ?? "");
+    };
     const onFocus = event => { if (event.target === element) { followCaret(); area.focus({ preventScroll: true }); } };
     if (area) {
         area.setAttribute("aria-hidden", "true");
@@ -159,6 +188,7 @@ export function attachKeyboardInput(element, windows, onUnsupported = error => {
             border: "0", opacity: "0", resize: "none", overflow: "hidden", pointerEvents: "none", zIndex: "-1" });
         element.appendChild(area);
         area.addEventListener("input", onInput);
+        area.addEventListener("paste", onPaste);
         area.addEventListener("compositionstart", onCompositionStart);
         area.addEventListener("compositionend", onCompositionEnd);
         element.addEventListener("focus", onFocus);
