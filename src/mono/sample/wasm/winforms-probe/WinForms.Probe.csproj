@@ -25,6 +25,42 @@
          runtime without threads it creates its window on the UI thread instead of a pump thread. -->
     <Reference Include="Microsoft.Win32.SystemEvents" HintPath="$(RepoRoot)artifacts/bin/Microsoft.Win32.SystemEvents/Release/net12.0-windows/Microsoft.Win32.SystemEvents.dll" />
     <Reference Include="Accessibility" HintPath="$(WinDesktop)Accessibility.dll" />
+    <!-- Resources a .NET (not .NET Framework) build embeds as preserialized data (bitmaps, icons in a
+         resx) are read through System.Resources.Extensions, part of WindowsDesktop.App. -->
+    <Reference Include="System.Resources.Extensions" HintPath="$(WinDesktop)System.Resources.Extensions.dll" />
+  </ItemGroup>
+  <!-- Third-party WinForms suites (Demos/, ?demo=<Suite>). Their packages target netX.0-windows, which a
+       browser app cannot PackageReference, so they are restored separately
+       (win32web/demos/enterprise-suites/restore) and referenced from that NuGet packages folder:
+       -p:SuitePackages=<folder>, and optionally -p:Suites=Krypton or -p:Suites=ReaLTaiizor (default both).
+       One suite per build measures it alone: two assemblies declaring one Win32 entry with different
+       signatures make the P/Invoke table drop that entry for both (WASM0001). Without SuitePackages the
+       probe builds as before, without the demos. -->
+  <PropertyGroup Condition="'$(SuitePackages)' != ''">
+    <Suites Condition="'$(Suites)' == ''">Krypton;ReaLTaiizor</Suites>
+    <SuiteTfm>net11.0-windows7.0</SuiteTfm>
+    <DefineConstants>$(DefineConstants);WIN32WEB_SUITES</DefineConstants>
+    <DefineConstants Condition="$(Suites.Contains('Krypton'))">$(DefineConstants);SUITE_KRYPTON</DefineConstants>
+    <DefineConstants Condition="$(Suites.Contains('ReaLTaiizor'))">$(DefineConstants);SUITE_REALTAIIZOR</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SuitePackages)' == ''">
+    <Compile Remove="Demos\**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SuitePackages)' != '' and $(Suites.Contains('Krypton'))">
+    <Reference Include="Krypton.Toolkit" HintPath="$(SuitePackages)\krypton.toolkit\110.26.11.334\lib\$(SuiteTfm)\Krypton.Toolkit.dll" />
+    <Reference Include="Krypton.Interop" HintPath="$(SuitePackages)\krypton.toolkit\110.26.11.334\lib\$(SuiteTfm)\Krypton.Interop.dll" />
+    <Reference Include="Krypton.Resources" HintPath="$(SuitePackages)\krypton.toolkit\110.26.11.334\lib\$(SuiteTfm)\Krypton.Resources.dll" />
+    <Reference Include="Krypton.Ribbon" HintPath="$(SuitePackages)\krypton.ribbon\110.26.11.334\lib\$(SuiteTfm)\Krypton.Ribbon.dll" />
+    <Reference Include="Krypton.Navigator" HintPath="$(SuitePackages)\krypton.navigator\110.26.11.334\lib\$(SuiteTfm)\Krypton.Navigator.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SuitePackages)' != '' and !$(Suites.Contains('Krypton'))">
+    <Compile Remove="Demos\KryptonDemo.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SuitePackages)' != '' and $(Suites.Contains('ReaLTaiizor'))">
+    <Reference Include="ReaLTaiizor" HintPath="$(SuitePackages)\realtaiizor\3.8.2.1\lib\$(SuiteTfm)\ReaLTaiizor.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SuitePackages)' != '' and !$(Suites.Contains('ReaLTaiizor'))">
+    <Compile Remove="Demos\ReaLTaiizorDemo.cs" />
   </ItemGroup>
   <PropertyGroup>
     <WasmBuildNative>true</WasmBuildNative>

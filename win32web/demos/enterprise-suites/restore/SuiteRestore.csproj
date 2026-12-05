@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Krypton.Toolkit" Version="110.26.11.334" />
+    <PackageReference Include="Krypton.Ribbon" Version="110.26.11.334" />
+    <PackageReference Include="Krypton.Navigator" Version="110.26.11.334" />
+    <PackageReference Include="ReaLTaiizor" Version="3.8.2.1" />
+  </ItemGroup>
+</Project>

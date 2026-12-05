@@ -83,6 +83,17 @@ static class Program
         // ?control=<Name>: the control gallery (ControlGallery.cs) instead of the probe's own form.
         string galleryControl = Environment.GetEnvironmentVariable("WIN32WEB_CONTROL");
         if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
+        // ?demo=<Suite>: a third-party WinForms suite's representative screen (Demos/).
+        string demo = Environment.GetEnvironmentVariable("WIN32WEB_DEMO");
+        if (!string.IsNullOrEmpty(demo))
+        {
+#if WIN32WEB_SUITES
+            return SuiteDemos.Run(demo, Step);
+#else
+            Console.WriteLine("FAIL  ?demo=" + demo + ": this probe was built without -p:SuitePackages (see win32web/demos/enterprise-suites.md)");
+            return 2;
+#endif
+        }
         Step("new Form()", () => { form = new Form { Text = "Hello from Win32Web", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
         {

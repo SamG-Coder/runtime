@@ -1,0 +1,2 @@
+Krypton.Interop.dll user32.dll!InvalidateRect: (i32,struct:Krypton.Toolkit.PI+RECT:4,i32)->i32 vs (i32,i32,i32)->i32
+Krypton.Interop.dll user32.dll!AdjustWindowRectEx: (i32,i32,i32,i32)->void vs (i32,i32,i32,i32)->i32

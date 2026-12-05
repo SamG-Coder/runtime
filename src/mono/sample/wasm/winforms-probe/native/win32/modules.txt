@@ -10,6 +10,7 @@ gdiplus.dll
 hhctrl.ocx
 IMM32.dll
 KERNEL32.dll
+ntdll.dll
 OLE32.dll
 OLEACC.dll
 OLEAUT32.dll
@@ -17,6 +18,7 @@ POWRPROF.dll
 shell32.dll
 SHLWAPI.dll
 UIAutomationCore.dll
+user32
 user32.dll
 UXTHEME.dll
 winspool.drv

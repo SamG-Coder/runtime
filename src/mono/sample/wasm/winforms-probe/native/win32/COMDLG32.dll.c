@@ -3,17 +3,21 @@
 #include <stdint.h>
 EM_JS(int32_t, h_COMDLG32_dll_0, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "ChooseColorW", [a0]); });
 int32_t Win32Web_COMDLG32_DLL_ChooseColorW(int32_t a0) { return h_COMDLG32_dll_0(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_1, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "ChooseFontW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_ChooseFontW(int32_t a0) { return h_COMDLG32_dll_1(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_2, (void), { return globalThis.win32Host.call("COMDLG32.dll", "CommDlgExtendedError", []); });
-int32_t Win32Web_COMDLG32_DLL_CommDlgExtendedError(void) { return h_COMDLG32_dll_2(); }
-EM_JS(int32_t, h_COMDLG32_dll_3, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "GetOpenFileNameW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_GetOpenFileNameW(int32_t a0) { return h_COMDLG32_dll_3(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_4, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "GetSaveFileNameW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_GetSaveFileNameW(int32_t a0) { return h_COMDLG32_dll_4(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_5, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PageSetupDlgW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_PageSetupDlgW(int32_t a0) { return h_COMDLG32_dll_5(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_6, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PrintDlgExW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_PrintDlgExW(int32_t a0) { return h_COMDLG32_dll_6(a0); }
-EM_JS(int32_t, h_COMDLG32_dll_7, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PrintDlgW", [a0]); });
-int32_t Win32Web_COMDLG32_DLL_PrintDlgW(int32_t a0) { return h_COMDLG32_dll_7(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_1, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "ChooseFont", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_ChooseFont(int32_t a0) { return h_COMDLG32_dll_1(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_2, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "ChooseFontW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_ChooseFontW(int32_t a0) { return h_COMDLG32_dll_2(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_3, (void), { return globalThis.win32Host.call("COMDLG32.dll", "CommDlgExtendedError", []); });
+int32_t Win32Web_COMDLG32_DLL_CommDlgExtendedError(void) { return h_COMDLG32_dll_3(); }
+EM_JS(int32_t, h_COMDLG32_dll_4, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "GetOpenFileNameW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_GetOpenFileNameW(int32_t a0) { return h_COMDLG32_dll_4(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_5, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "GetSaveFileNameW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_GetSaveFileNameW(int32_t a0) { return h_COMDLG32_dll_5(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_6, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PageSetupDlgW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_PageSetupDlgW(int32_t a0) { return h_COMDLG32_dll_6(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_7, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PrintDlg", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_PrintDlg(int32_t a0) { return h_COMDLG32_dll_7(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_8, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PrintDlgExW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_PrintDlgExW(int32_t a0) { return h_COMDLG32_dll_8(a0); }
+EM_JS(int32_t, h_COMDLG32_dll_9, (int32_t a0), { return globalThis.win32Host.call("COMDLG32.dll", "PrintDlgW", [a0]); });
+int32_t Win32Web_COMDLG32_DLL_PrintDlgW(int32_t a0) { return h_COMDLG32_dll_9(a0); }

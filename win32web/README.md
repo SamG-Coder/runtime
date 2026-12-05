@@ -193,6 +193,11 @@ keyboard input (a click on its button counts in its label). How:
 Regenerate the stubs (run StubGen outside the repo; the repo's build props interfere):
 `dotnet run -c Release -- <out> --suspending=USER32!GetMessageW,USER32!WaitMessage,USER32!MsgWaitForMultipleObjectsEx "--types=<NETCore.App>/System.Drawing.Primitives.dll;<NETCore.App>/System.Private.CoreLib.dll" <WindowsDesktop.App>/{System.Windows.Forms,System.Windows.Forms.Primitives,System.Drawing.Common,System.Private.Windows.Core,System.Private.Windows.GdiPlus,Microsoft.Win32.SystemEvents,Accessibility}.dll`
 then copy its `*.c` and `*.txt` over `native/win32/`.
+Since the enterprise-suites round the inputs also include `--native=USER32!DispatchMessageW,USER32!SendMessageW,USER32!CallWindowProcW`,
+the Windows builds of Microsoft.Win32.Registry and System.Security.AccessControl (System.Security.Principal.Windows in `--types`),
+and the third-party suites' assemblies (Krypton.Toolkit, Krypton.Interop, Krypton.Resources, Krypton.Ribbon,
+Krypton.Navigator, ReaLTaiizor), so their own Win32 imports are linked too. The exact command is in
+`win32web/demos/enterprise-suites.md`.
 
 Known limit: JSPI cannot suspend through JavaScript frames. A nested message loop started from inside a
 window procedure (ShowDialog or MessageBox in a click handler, a modal menu) is reached through the
