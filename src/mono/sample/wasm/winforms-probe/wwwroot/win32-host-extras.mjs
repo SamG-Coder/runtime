@@ -193,7 +193,34 @@ export function applyHostExtras(registry, memory, { display, windows }) {
 
     // GetAncestor(hwnd, GA_PARENT 1 | GA_ROOT 2 | GA_ROOTOWNER 3). GA_ROOT follows parents (WS_CHILD) to the
     // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent; for a top-level
-    // window Windows answers the desktop window, which the hosts do not model yet, so that is diagnosed.
+    // window Windows answers the desktop window. Win32Web: the desktop window is a handle of its own,
+    // GetDesktopWindow's (0x00010010, as Windows typically numbers it); the window manager does not model it
+    // as a window, so other calls with it behave as for any handle the launch did not create.
+    // Win32Web: the ANSI window-long entries (GetWindowLongA, SetWindowLongA and the Ptr forms), which an ANSI DllImport
+    // of the bare name binds to (suites declare them so): the same values as the W entries, except GWLP_WNDPROC, whose
+    // ANSI form is a different procedure handle on Windows and is not modelled.
+    for (const [ansi, wide] of [["GetWindowLongA", "GetWindowLongW"], ["GetWindowLongPtrA", "GetWindowLongPtrW"],
+        ["SetWindowLongA", "SetWindowLongW"], ["SetWindowLongPtrA", "SetWindowLongPtrW"]]) {
+        if (registry["user32!" + ansi]) continue;
+        registry["user32!" + ansi] = (state, hwnd, index, ...rest) => {
+            if ((index | 0) === -4) throw Error("Win32Web: user32!" + ansi + "(GWLP_WNDPROC), the ANSI window procedure, is not implemented");
+            return registry["user32!" + wide](state, hwnd, index, ...rest);
+        };
+    }
+    // The ANSI class-long entries likewise, except GCLP_WNDPROC (-24) and GCLP_MENUNAME (-8), whose ANSI forms differ.
+    for (const [ansi, wide] of [["GetClassLongA", "GetClassLongW"], ["GetClassLongPtrA", "GetClassLongPtrW"],
+        ["SetClassLongA", "SetClassLongW"], ["SetClassLongPtrA", "SetClassLongPtrW"]]) {
+        if (registry["user32!" + ansi]) continue;
+        registry["user32!" + ansi] = (state, hwnd, index, ...rest) => {
+            if ((index | 0) === -24 || (index | 0) === -8)
+                throw Error("Win32Web: user32!" + ansi + " index " + (index | 0) + " (its ANSI form) is not implemented");
+            const wideEntry = registry["user32!" + wide];
+            if (!wideEntry) throw Error("Win32Web: user32!" + ansi + " needs user32!" + wide + ", which this host does not implement");
+            return wideEntry(state, hwnd, index, ...rest);
+        };
+    }
+    const desktopWindow = 0x00010010;
+    registry["user32!GetDesktopWindow"] = () => desktopWindow;
     registry["user32!GetAncestor"] = (state, hwnd, flags) => {
         let current = hwnd >>> 0;
         if (!windows.hasWindow(current)) { state.system = 1400; return 0; }
@@ -201,7 +228,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         const parent = handle => windows.getWindowAttributes(handle).parent >>> 0;
         switch (flags >>> 0) {
             case 1:
-                if (!isChild(current)) throw Error("Win32Web: GetAncestor(GA_PARENT) of a top-level window (the desktop window) is not implemented");
+                if (!isChild(current)) return desktopWindow;
                 return parent(current);
             case 2: case 3:
                 while (isChild(current) && parent(current)) current = parent(current);

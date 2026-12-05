@@ -382,6 +382,38 @@ export function createGdiplusImages(context) {
         return bitmap;
     }
 
+    // Win32Web: the point overloads of DrawImage draw at the image's physical size (measured with tools/GdiPlusHicon's dpi
+    // modes: a 72-dpi image of 10 pixels draws 13 wide, and 95.8 dpi resamples): pixels x 96 / the image's resolution,
+    // at this host's 96-dpi Graphics. The scaled draw is drawImage's, exact or declared as it is.
+    const physical = (image, width, height) => {
+        const [dpiX, dpiY] = image.resolution ?? [96, 96];
+        return [width * 96 / dpiX, height * 96 / dpiY];
+    };
+
+    function composeTexture(handle, other, order) {
+        const brush = objectOf(handle, "texture");
+        if (!brush || (order !== 0 && order !== 1)) return InvalidParameter;
+        const next = order === 1 ? Raster.multiply(brush.transform, other) : Raster.multiply(other, brush.transform);
+        if (!Raster.invert(next)) return InvalidParameter;
+        brush.transform = next.map(Math.fround);
+        return Ok;
+    }
+    function createTexturePart(state, entryName, handle, wrap, [x, y, width, height], out) {
+        const image = imageOf(handle);
+        if (!image || (out >>> 0) === 0) return InvalidParameter;
+        if (wrap < 0 || wrap > 4) return OutOfMemory;
+        if (image.locked) return WrongState;
+        if (![x, y, width, height].every(Number.isInteger) || x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > image.width || y + height > image.height)
+            throw Error("StandardWasm gdiplus!" + entryName + ": a texture rectangle (" + [x, y, width, height].join(", ") + ") that is not whole pixels inside the " +
+                image.width + "x" + image.height + " image is not implemented");
+        const store = storeOf(image);
+        const pixels = new Uint32Array(width * height);
+        for (let row = 0; row < height; row++)
+            for (let column = 0; column < width; column++) pixels[row * width + column] = sourceColor(image.format, store.get(x + column, y + row));
+        writeUint(state, entryName, out, mint({ kind: "texture", width, height, pixels, wrap, transform: [1, 0, 0, 1, 0, 0] }));
+        return Ok;
+    }
+
     function disposeBitmap(bitmap) {
         if (bitmap.owned) free(bitmap.memory, bitmap.scan0, bitmap.stride * bitmap.height);
         if (bitmap.lockBuffer) free(bitmap.memory, bitmap.lockBuffer.address, bitmap.lockBuffer.bytes);
@@ -490,6 +522,18 @@ export function createGdiplusImages(context) {
             const copy = highQualityCopyOffsets([sx, sy, sw, sh], right - left, bottom - top);
             if (copy) { [sx, sy] = copy; identity = true; }
         }
+        // Win32Web (measured with tools/GdiPlusHicon's hqhalf modes, every pixel of 8 scaled draws): with PixelOffsetMode
+        // Half or HighQuality, a scaled HighQuality draw whose device rectangle before the half-pixel shift is whole pixels
+        // maps pixel areas to pixel areas: the same filter at that rectangle, each source offset moved by half a
+        // destination pixel less half a source pixel, in 16.16: round(offset * 65536) + ceil((step - 65536) / 2), where
+        // step = round(source / destination * 65536).
+        if (highQuality && !identity && shift !== 0 && [left - shift, top - shift, right - shift, bottom - shift].every(Number.isInteger)) {
+            left -= shift; right -= shift; top -= shift; bottom -= shift;
+            const halfStep = (source, destination, offset) =>
+                (Math.round(offset * 65536) + Math.ceil((Math.round(source / destination * 65536) - 65536) / 2)) / 65536;
+            sx = halfStep(sw, right - left, sx);
+            sy = halfStep(sh, bottom - top, sy);
+        }
         const describe = () => " (source " + [sx, sy, sw, sh].join(",") + " to device " + [left, top, right - left, bottom - top].join(",") + ")";
         if (highQuality && !identity) {
             // The measured HighQuality filters (see highQualityResample) cover whole-pixel device
@@ -513,8 +557,14 @@ export function createGdiplusImages(context) {
             for (let j = 0; j < image.height; j++)
                 for (let i = 0; i < image.width; i++) pixels[j * image.width + i] = sourceColor(image.format, store.get(i, j));
             const drawn = highQualityResample(mode, pixels, image.width, image.height, [sx, sy, sw, sh], width, height);
+            // Win32Web: under gamma-corrected compositing the filtered pixel goes to the table straight (unpremultiplied as
+            // GDI+ converts PARGB to ARGB; measured: every pixel of HighQualityBilinear draws, all but 1 of 20480 of
+            // HighQualityBicubic's, which is declared).
+            const gamma = !!graphics.target?.gammaCompositing;
+            if (gamma && mode === 7) context.approximate("gamma-corrected HighQualityBicubic images");
             Raster.compositeMask(graphics.target, mask, (x, y) => {
                 const p = drawn[(y - top) * width + (x - left)];
+                if (gamma) { const q = unpremultiplyArgb(p); return [q >>> 24, q >>> 16 & 0xff, q >>> 8 & 0xff, q & 0xff, true]; }
                 return [p >>> 24, p >>> 16 & 0xff, p >>> 8 & 0xff, p & 0xff, false];
             }, clipTest(graphics), false);
             return Ok;
@@ -540,6 +590,7 @@ export function createGdiplusImages(context) {
         // u(x) = sx * 65536 + x * du - round(left * 65536 * scale), with du = round(65536 * scale)
         // (Stage 452). The truncated step makes a destination starting at x = 9 with scale 1/3
         // begin 3/65536 left of the source edge. The bilinear weight is bits 8..15.
+        const straightForGamma = !!graphics.target?.gammaCompositing && !recolor;
         const du = Math.round(65536 * scaleX), dv = Math.round(65536 * scaleY);
         const u0 = Math.round(sx * 65536) - Math.round(left * 65536 * scaleX), v0 = Math.round(sy * 65536) - Math.round(top * 65536 * scaleY);
         const shade = (x, y) => {
@@ -548,15 +599,29 @@ export function createGdiplusImages(context) {
                 const i = (u + 32768) >> 16, j = (v + 32768) >> 16;
                 // NearestNeighbor reads columns past the source rectangle but not rows (measured).
                 if (nearest && (j < sy || j >= sy + sh)) return [0, 0, 0, 0, false];
+                // Win32Web: gamma-corrected compositing takes each image pixel's straight color and alpha through
+                // gdiplus-gamma.mjs's table (measured: every pixel of unscaled ARGB and PARGB draws), so the pixel goes to
+                // the compositor straight. Filtered (scaled) and recolored pixels stay premultiplied, a named error there.
+                if (straightForGamma && i >= 0 && j >= 0 && i < image.width && j < image.height && !wrap) {
+                    const stored = store.get(i, j);
+                    const argb = image.format === PixelFormat32bppRGB || image.format === PixelFormat24bppRGB ? (0xff000000 | stored) >>> 0 : storedToArgb(image.format, stored);
+                    return [...unpack(argb), true];
+                }
                 return [...unpack(sample(i, j)), false];
             }
             const i = u >> 16, j = v >> 16, fx = (u >> 8) & 255, fy = (v >> 8) & 255;
             const p00 = unpack(sample(i, j)), p10 = unpack(sample(i + 1, j)), p01 = unpack(sample(i, j + 1)), p11 = unpack(sample(i + 1, j + 1));
-            return [0, 1, 2, 3].map(k => {
+            const filtered = [0, 1, 2, 3].map(k => {
                 // Rows first, each rounded to 8 bits, then the column (measured, Stage 452).
                 const upper = (p00[k] * (256 - fx) + p10[k] * fx + 128) >> 8, lower = (p01[k] * (256 - fx) + p11[k] * fx + 128) >> 8;
                 return (upper * (256 - fy) + lower * fy + 128) >> 8;
-            }).concat(false);
+            });
+            // Win32Web: gamma-corrected compositing takes the filtered pixel straight (measured: every pixel of Bilinear draws).
+            if (straightForGamma) {
+                const q = unpremultiplyArgb(((filtered[0] << 24) | (filtered[1] << 16) | (filtered[2] << 8) | filtered[3]) >>> 0);
+                return [q >>> 24, q >>> 16 & 0xff, q >>> 8 & 0xff, q & 0xff, true];
+            }
+            return filtered.concat(false);
         };
         Raster.compositeMask(graphics.target, mask, shade, clipTest(graphics), false);
         return Ok;
@@ -690,6 +755,12 @@ export function createGdiplusImages(context) {
             return Ok;
         }),
         GdipImageForceValidation: withImage("GdipImageForceValidation", () => Ok),
+        // Win32Web: Bitmap.SetResolution: the resolution the image then reports (documented; positive values only).
+        GdipBitmapSetResolution: withImage("GdipBitmapSetResolution", (state, image, x, y) => {
+            if (!(x > 0) || !(y > 0)) return InvalidParameter;
+            image.resolution = [Math.fround(x), Math.fround(y)];
+            return Ok;
+        }),
         GdipGetImageWidth: withImage("GdipGetImageWidth", (state, image, out) => out >>> 0 ? (writeUint(state, "GdipGetImageWidth", out, image.width), Ok) : InvalidParameter),
         GdipGetImageHeight: withImage("GdipGetImageHeight", (state, image, out) => out >>> 0 ? (writeUint(state, "GdipGetImageHeight", out, image.height), Ok) : InvalidParameter),
         // A decoded indexed image reports its file's format (decision 0146); the rest their own.
@@ -705,9 +776,9 @@ export function createGdiplusImages(context) {
         }),
         // Memory bitmaps report 96 dpi; decoded images their file's resolution (Stage 484).
         GdipGetImageHorizontalResolution: withImage("GdipGetImageHorizontalResolution", (state, image, out) =>
-            out >>> 0 ? (writeFloat(state, "GdipGetImageHorizontalResolution", out, image.decoded?.dpi[0] ?? 96), Ok) : InvalidParameter),
+            out >>> 0 ? (writeFloat(state, "GdipGetImageHorizontalResolution", out, image.resolution?.[0] ?? image.decoded?.dpi[0] ?? 96), Ok) : InvalidParameter),
         GdipGetImageVerticalResolution: withImage("GdipGetImageVerticalResolution", (state, image, out) =>
-            out >>> 0 ? (writeFloat(state, "GdipGetImageVerticalResolution", out, image.decoded?.dpi[1] ?? 96), Ok) : InvalidParameter),
+            out >>> 0 ? (writeFloat(state, "GdipGetImageVerticalResolution", out, image.resolution?.[1] ?? image.decoded?.dpi[1] ?? 96), Ok) : InvalidParameter),
         // ColorPalette { Flags, Count, Entries[] }: indexed images their palette, every other
         // image an empty one that still reports 12 bytes (measured, Stage 484).
         GdipGetImagePaletteSize: withImage("GdipGetImagePaletteSize", (state, image, out) =>
@@ -921,6 +992,24 @@ export function createGdiplusImages(context) {
             writeUint(state, "GdipCreateBitmapFromHICON", out, mint(bitmap));
             return Ok;
         }),
+        // Win32Web: Bitmap.GetHicon (measured on Windows with tools/GdiPlusHicon): a 32-bpp icon of the bitmap's size whose
+        // color bits are its pixels premultiplied, alpha kept, with the AND mask set wherever alpha is not 255; a
+        // bitmap without alpha (32bppRGB, 24bppRGB) gives opaque pixels and an empty mask.
+        GdipCreateHICONFromBitmap: withImage("GdipCreateHICONFromBitmap", (state, image, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            if (typeof context.createIcon !== "function")
+                throw Error("StandardWasm gdiplus!GdipCreateHICONFromBitmap: no icon host is connected (icon-host.mjs)");
+            const store = storeOf(image), count = image.width * image.height;
+            const pixels = new Uint32Array(count), mask = new Uint8Array(count);
+            for (let i = 0; i < count; i++) {
+                const argb = storedToArgb(image.format, store.get(i % image.width, Math.floor(i / image.width)));
+                const opaqueFormat = image.format === PixelFormat32bppRGB || image.format === PixelFormat24bppRGB;
+                pixels[i] = opaqueFormat ? (0xff000000 | argb) >>> 0 : premultiplyArgb(argb);
+                mask[i] = !opaqueFormat && argb >>> 24 !== 255 ? 1 : 0;
+            }
+            writeUint(state, "GdipCreateHICONFromBitmap", out, context.createIcon(image.width, image.height, Array.from(pixels), Array.from(mask)));
+            return Ok;
+        }),
         GdipCreateHBITMAPFromBitmap: withImage("GdipCreateHBITMAPFromBitmap", (state, image, out, background) => {
             if ((out >>> 0) === 0) return InvalidParameter;
             if (image.locked) return WrongState;
@@ -1009,10 +1098,39 @@ export function createGdiplusImages(context) {
                 transform: [1, 0, 0, 1, 0, 0] }));
             return Ok;
         }),
+        // Win32Web: a texture from a part of an image (TextureBrush(Image, WrapMode, RectangleF), documented): the
+        // rectangle's pixels, as GdipCreateTexture takes the whole image's. A rectangle that is not whole pixels inside
+        // the image is a named error (not measured).
+        GdipCreateTexture2: entry("GdipCreateTexture2", (state, handle, wrap, x, y, width, height, out) =>
+            createTexturePart(state, "GdipCreateTexture2", handle, wrap, [x, y, width, height], out)),
+        GdipCreateTexture2I: entry("GdipCreateTexture2I", (state, handle, wrap, x, y, width, height, out) =>
+            createTexturePart(state, "GdipCreateTexture2I", handle, wrap, [x, y, width, height], out)),
         GdipSetTextureTransform: entry("GdipSetTextureTransform", (state, handle, matrixHandle) => {
             const brush = objectOf(handle, "texture"), matrix = objectOf(matrixHandle, "matrix");
             if (!brush || !matrix || !Raster.invert(matrix.elements)) return InvalidParameter;
             brush.transform = [...matrix.elements];
+            return Ok;
+        }),
+        // Win32Web: the texture transform's other operations, composed as the world transform's are (MatrixOrderPrepend 0
+        // applies the new transform first, MatrixOrderAppend 1 last; documented). Rotation is by degrees, clockwise in
+        // device space: [cos, sin, -sin, cos].
+        GdipTranslateTextureTransform: entry("GdipTranslateTextureTransform", (state, handle, dx, dy, order) =>
+            composeTexture(handle, [1, 0, 0, 1, dx, dy], order)),
+        GdipScaleTextureTransform: entry("GdipScaleTextureTransform", (state, handle, sx, sy, order) =>
+            composeTexture(handle, [sx, 0, 0, sy, 0, 0], order)),
+        GdipRotateTextureTransform: entry("GdipRotateTextureTransform", (state, handle, angle, order) => {
+            const radians = angle * Math.PI / 180, cos = Math.fround(Math.cos(radians)), sin = Math.fround(Math.sin(radians));
+            return composeTexture(handle, [cos, sin, -sin, cos, 0, 0], order);
+        }),
+        GdipMultiplyTextureTransform: entry("GdipMultiplyTextureTransform", (state, handle, matrixHandle, order) => {
+            const matrix = objectOf(matrixHandle, "matrix");
+            if (!matrix) return InvalidParameter;
+            return composeTexture(handle, matrix.elements, order);
+        }),
+        GdipResetTextureTransform: entry("GdipResetTextureTransform", (state, handle) => {
+            const brush = objectOf(handle, "texture");
+            if (!brush) return InvalidParameter;
+            brush.transform = [1, 0, 0, 1, 0, 0];
             return Ok;
         }),
         GdipGetTextureTransform: entry("GdipGetTextureTransform", (state, handle, matrixHandle) => {
@@ -1036,12 +1154,25 @@ export function createGdiplusImages(context) {
         GdipDrawImage: withGraphics("GdipDrawImage", (state, graphics, handle, x, y) => {
             const image = imageOf(handle);
             if (!image) return InvalidParameter;
-            return drawImage(state, graphics, image, "GdipDrawImage", [x, y, image.width, image.height], [0, 0, image.width, image.height]);
+            return drawImage(state, graphics, image, "GdipDrawImage", [x, y, ...physical(image, image.width, image.height)], [0, 0, image.width, image.height]);
         }),
         GdipDrawImageRect: withGraphics("GdipDrawImageRect", (state, graphics, handle, x, y, width, height) => {
             const image = imageOf(handle);
             if (!image) return InvalidParameter;
             return drawImage(state, graphics, image, "GdipDrawImageRect", [x, y, width, height], [0, 0, image.width, image.height]);
+        }),
+        // Win32Web: a part of an image at a point, at its own size (documented; source in pixels).
+        GdipDrawImagePointRect: withGraphics("GdipDrawImagePointRect", (state, graphics, handle, x, y, sx, sy, sw, sh, unit) => {
+            const image = imageOf(handle);
+            if (!image) return InvalidParameter;
+            if (unit !== 2) throw Error("StandardWasm gdiplus!GdipDrawImagePointRect: source unit " + unit + " (only UnitPixel) is not implemented");
+            return drawImage(state, graphics, image, "GdipDrawImagePointRect", [x, y, ...physical(image, sw, sh)], [sx, sy, sw, sh]);
+        }),
+        GdipDrawImagePointRectI: withGraphics("GdipDrawImagePointRectI", (state, graphics, handle, x, y, sx, sy, sw, sh, unit) => {
+            const image = imageOf(handle);
+            if (!image) return InvalidParameter;
+            if (unit !== 2) throw Error("StandardWasm gdiplus!GdipDrawImagePointRectI: source unit " + unit + " (only UnitPixel) is not implemented");
+            return drawImage(state, graphics, image, "GdipDrawImagePointRectI", [x, y, ...physical(image, sw, sh)], [sx, sy, sw, sh]);
         }),
         GdipDrawImageRectRect: withGraphics("GdipDrawImageRectRect", (state, graphics, handle, dx, dy, dw, dh, sx, sy, sw, sh, unit,
             attributes, callback, callbackData) => {

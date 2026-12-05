@@ -244,7 +244,7 @@ namespace Internal.TypeSystem.Interop
             {
                 CharSet.Ansi => true,
                 CharSet.Unicode => false,
-                CharSet.Auto => !parameterType.Context.Target.IsWindows,
+                CharSet.Auto => !parameterType.Context.Target.IsAutoCharSetUnicode,
                 _ => true
             };
 

@@ -11,6 +11,9 @@
 // from the snapshot's printable-ASCII kerning pairs (decision 0117).
 
 import snapshot from "./gdi-font-metrics.json" with { type: "json" };
+// Win32Web: each record's ABC widths (GetCharABCWidthsW), recorded by tools/GdiAbcWidths, which checks A + B + C
+// against the record's advances.
+import abcSnapshot from "./gdi-abc-widths.json" with { type: "json" };
 
 export const logFontBytes = 92, textMetricBytes = 60;
 
@@ -31,9 +34,14 @@ function kerningPairs(base64) {
     return pairs;
 }
 
+const signed = base64 => Int8Array.from(decode(base64), b => (b << 24) >> 24);
+const abcRecords = new Map(abcSnapshot.fonts.map(font => [
+    font.face.toLowerCase() + "|" + font.weight + "|" + font.italic + "|" + font.height, { a: signed(font.a), c: signed(font.c) }]));
+if (JSON.stringify(abcSnapshot.ranges) !== JSON.stringify(snapshot.ranges)) throw Error("StandardWasm: gdi-abc-widths.json does not match gdi-font-metrics.json's ranges");
 const records = new Map(snapshot.fonts.map(font => [
     font.face.toLowerCase() + "|" + font.weight + "|" + font.italic + "|" + font.height,
-    { textMetric: decode(font.textMetric), advances: decode(font.advances), kerning: kerningPairs(font.kerning) }
+    { textMetric: decode(font.textMetric), advances: decode(font.advances), kerning: kerningPairs(font.kerning),
+        abc: abcRecords.get(font.face.toLowerCase() + "|" + font.weight + "|" + font.italic + "|" + font.height) }
 ]));
 
 // LOGFONTW fields (x86): lfHeight 0, lfWidth 4, lfEscapement 8, lfOrientation 12, lfWeight 16,
@@ -158,6 +166,24 @@ export function createTextHost(backend, onApproximateFont = font =>
         faceName: font => font.face,
         textMetric,
         // GetTextExtentPoint32W: the sum of the integer advances and the cell height.
+        // Win32Web: GetCharABCWidthsW: [A, B, C] per character; exact for the snapshot's fonts and characters, else
+        // the advance as B with no bearings (the reported approximation of fonts outside the snapshot).
+        abcWidths(font, codeUnits) {
+            const measured = record(font), abc = measured?.abc;
+            const width = advances(font, codeUnits);
+            return codeUnits.map((unit, i) => {
+                if (abc && rangeIndex.has(unit)) {
+                    const at = rangeIndex.get(unit), a = abc.a[at], c = abc.c[at];
+                    return [a, measured.advances[at] - a - c, c];
+                }
+                const name = "abc|" + font.face + "|" + font.height + "|" + font.weight + "|" + font.italic;
+                if (!reported.has(name)) {
+                    reported.add(name);
+                    onApproximateFont({ ...font, reason: "ABC widths outside the Windows metrics snapshot are taken as the advance with no bearings" });
+                }
+                return [0, width[i], 0];
+            });
+        },
         extent(font, codeUnits) {
             const width = advances(font, codeUnits).reduce((sum, value) => sum + value, 0);
             const height = new DataView(textMetric(font).buffer).getInt32(0, true);

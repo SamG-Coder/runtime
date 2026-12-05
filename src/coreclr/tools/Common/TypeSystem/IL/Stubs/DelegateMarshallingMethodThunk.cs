@@ -160,7 +160,7 @@ namespace Internal.IL.Stubs
                         {
                             CharSet.Ansi => true,
                             CharSet.Unicode => false,
-                            CharSet.Auto => !_delegateType.Context.Target.IsWindows,
+                            CharSet.Auto => !_delegateType.Context.Target.IsAutoCharSetUnicode,
                             _ => true
                         };
 

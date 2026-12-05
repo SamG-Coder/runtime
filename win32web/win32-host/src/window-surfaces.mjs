@@ -57,7 +57,7 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
         // GetDC(NULL): the virtual screen, as SIMPLEREGION of its size.
         const width = Math.max(1, globalThis.screen?.width || 1024), height = Math.max(1, globalThis.screen?.height || 768);
         if (!screen || screen.width !== width || screen.height !== height) screen = backend.createSurface(width, height);
-        return { surface: screen, origin: [0, 0], visible: [[0, 0, width, height]] };
+        return { surface: screen, origin: [0, 0], visible: [[0, 0, width, height]], screen: [0, 0] };
     }
 
     return {
@@ -71,13 +71,15 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             const shown = windows.isWindowVisible(hwnd);
             if (!topGeometry || !geometry) {
                 if (shown) throw Error("StandardWasm: a visible window without geometry has no device context surface");
-                return { surface: surfaceOf(top, 1, 1), origin: [0, 0], visible: [] };
+                return { surface: surfaceOf(top, 1, 1), origin: [0, 0], visible: [], screen: [0, 0] };
             }
             const [outerLeft, outerTop, outerRight, outerBottom] = topGeometry.outer;
             const [left, topEdge] = geometry.client;
             const surface = surfaceOf(top, outerRight - outerLeft, outerBottom - outerTop);
             const origin = [left - outerLeft, topEdge - outerTop];
-            if (!shown) return { surface, origin, visible: [] };
+            // Win32Web: screen is the DC's device origin on the screen (GetRandomRgn's SYSRGN is in screen coordinates).
+            const screen = [left, topEdge];
+            if (!shown) return { surface, origin, visible: [], screen };
             let visible = offsetRegion(clipping.clientRegion(hwnd, clipping_), -left, -topEdge);
             if (clip) visible = intersectRegions(visible, clip);
             // What a blit reads from this DC (Stage 631): Windows reads the screen, unclipped by the DC's
@@ -85,7 +87,7 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             // their top-level's surface, so that is the whole client rectangle on this surface.
             const [, , right, bottom] = geometry.client;
             const readable = [[0, 0, right - left, bottom - topEdge]];
-            return { surface, origin, visible, readable };
+            return { surface, origin, visible, readable, screen };
         },
         // Stage 443: a DC over a top-level window's non-client area (the window rectangle minus the
         // client) in window coordinates, or null for a window that is not visible.
@@ -100,7 +102,7 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             const [cl, ct, cr, cb] = geometry.client.map((value, index) => value - (index % 2 === 0 ? left : top));
             const visible = [[0, 0, width, ct], [0, ct, cl, cb], [cr, ct, width, cb], [0, cb, width, height]]
                 .filter(([x0, y0, x1, y1]) => x0 < x1 && y0 < y1);
-            return { surface, origin: [0, 0], visible };
+            return { surface, origin: [0, 0], visible, screen: [left, top] };
         },
         // Win32Web: GetWindowDC, a DC over a whole window (non-client and client area) in window coordinates
         // (documented); the client part is clipped as a client DC is (window-clipping.mjs: siblings, and children
@@ -114,10 +116,10 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             const surface = surfaceOf(top, outerRight - outerLeft, outerBottom - outerTop);
             const [left, topEdge] = geometry.outer;
             const origin = [left - outerLeft, topEdge - outerTop];
-            if (!windows.isWindowVisible(hwnd)) return { surface, origin, visible: [] };
+            if (!windows.isWindowVisible(hwnd)) return { surface, origin, visible: [], screen: [left, topEdge] };
             const frame = subtractRegions(clipping.windowRegion(hwnd), [geometry.client]);
             const whole = [...frame, ...clipping.clientRegion(hwnd)];
-            return { surface, origin, visible: offsetRegion(whole, -left, -topEdge) };
+            return { surface, origin, visible: offsetRegion(whole, -left, -topEdge), screen: [left, topEdge] };
         },
         // Stage 521: a DC over a child window's non-client area (its window rectangle less its client
         // area, clipped as window-clipping.mjs clips the window) in window coordinates, for WM_NCPAINT
@@ -132,9 +134,9 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
             const surface = surfaceOf(top, outerRight - outerLeft, outerBottom - outerTop);
             const [left, topEdge] = geometry.outer;
             const origin = [left - outerLeft, topEdge - outerTop];
-            if (!windows.isWindowVisible(hwnd)) return { surface, origin, visible: [] };
+            if (!windows.isWindowVisible(hwnd)) return { surface, origin, visible: [], screen: [left, topEdge] };
             const frame = subtractRegions(clipping.windowRegion(hwnd), [geometry.client]);
-            return { surface, origin, visible: offsetRegion(frame, -left, -topEdge) };
+            return { surface, origin, visible: offsetRegion(frame, -left, -topEdge), screen: [left, topEdge] };
         },
         // The backing surface of a top-level window, for lane D's presenter.
         windowSurface(hwnd) {

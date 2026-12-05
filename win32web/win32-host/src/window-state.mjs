@@ -74,11 +74,14 @@ export function createWindowState() {
     let styleScratch = 0, styleDepth = 0; // SetWindowLongW(GWL_STYLE)'s STYLESTRUCT page
     let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
     const messageObservers = new Map(); // hwnd -> Set of observers (observeWindowMessages)
+    // Win32Web: listeners for every message sent to a window procedure (not DispatchMessage of a posted one), before
+    // the procedure runs: WH_CALLWNDPROC hooks (window-hooks.mjs).
+    const sentListeners = new Set(), retrieveListeners = new Set();
     function notifyObservers(handle, message, wparam, lparam) {
         const observers = messageObservers.get(handle >>> 0);
         if (observers) for (const observe of [...observers]) observe(message >>> 0, wparam, lparam);
     }
-    let gdi, classState;
+    let gdi, classState, paintImports;
     let displayCapabilities;
     const frames = [];
     let frameDepth = 0;
@@ -375,6 +378,13 @@ export function createWindowState() {
         classState() {
             return classState;
         },
+        // Win32Web: the launch's window paint host (window-paint.mjs imports), for DefWindowProc's WM_PAINT.
+        usePaint(imports) {
+            paintImports = imports;
+        },
+        paint() {
+            return paintImports;
+        },
         gdi() {
             return gdi;
         },
@@ -667,12 +677,27 @@ export function createWindowState() {
             const window = windows.get(handle >>> 0);
             if (window) window.title = title;
         },
-        dispatchWindowMessage(handle, message, wparam, lparam) {
+        dispatchWindowMessage(handle, message, wparam, lparam, posted = false) {
+            if (!posted) for (const listener of [...sentListeners]) listener(handle >>> 0, message >>> 0, wparam, lparam);
             // Win32Web: observers see a window's messages before its procedure, as a comctl32 window subclass
             // (SetWindowSubclass) does, without replacing the procedure the application sees (a tooltip's
             // TTF_SUBCLASS tools; tooltip-class.mjs).
             notifyObservers(handle, message, wparam, lparam);
             return windows.get(handle >>> 0)?.dispatch?.(message, wparam, lparam);
+        },
+        // Win32Web: a message about to be sent to hwnd's procedure by a direct call (the probe's SendMessageW into the
+        // app's own procedures), for the sent-message listeners; returns the function that removes a listener.
+        notifySentMessage(handle, message, wparam, lparam) {
+            for (const listener of [...sentListeners]) listener(handle >>> 0, message >>> 0, wparam, lparam);
+        },
+        onSentMessage(listener) { sentListeners.add(listener); return () => sentListeners.delete(listener); },
+        // Win32Web: listeners for a mouse message GetMessage or PeekMessage is about to return (WH_MOUSE); a listener
+        // returning true discards it. retrieveMouseMessage(entry, removing) asks them.
+        onRetrieveMouseMessage(listener) { retrieveListeners.add(listener); return () => retrieveListeners.delete(listener); },
+        retrieveMouseMessage(entry, removing) {
+            let discard = false;
+            for (const listener of [...retrieveListeners]) discard = listener(entry, removing) || discard;
+            return discard;
         },
         // Runs hwnd's observers for a message; a host that calls a window procedure without
         // dispatchWindowMessage (the probe's direct calls into the app's own procedures) calls this first.
@@ -1077,6 +1102,8 @@ export function createRedrawWindow(memory, windows, setError) {
 }
 
 export function createDefaultWindowProcedure(memory, windows) {
+    const paintFrames = [];
+    let paintDepth = 0;
     return function defWindowProcW(hwnd, message, wparam, lparam) {
         if (message === 0) return 0; // WM_NULL
         if (!windows.hasWindow(hwnd)) {
@@ -1089,6 +1116,20 @@ export function createDefaultWindowProcedure(memory, windows) {
         // Stage 520: WM_DWMNCRENDERINGCHANGED, posted on a framed window's first show, is only a
         // notification; DefWindowProc answers 0.
         if (message === 0x031f) return 0;
+        // Win32Web: WM_PAINT validates the update region as BeginPaint and EndPaint do (documented: DefWindowProc
+        // validates it, sending WM_NCPAINT and WM_ERASEBKGND when the frame or background need it), with a scratch
+        // PAINTSTRUCT; 0.
+        if (message === 0x000f) {
+            const paint = windows.paint?.();
+            if (!paint) throw new Error("StandardWasm: DefWindowProc's WM_PAINT needs the launch's window paint host.");
+            const frame = paintFrames[paintDepth] ??= memory.grow(1) * 65536;
+            paintDepth++;
+            try {
+                paint.beginPaint(hwnd, frame);
+                paint.endPaint(hwnd, frame);
+            } finally { paintDepth--; }
+            return 0;
+        }
         // Stage 441: activation and focus defaults apply to every window.
         const activation = defaultActivationMessage(windows, hwnd, message, wparam, lparam);
         if (activation !== undefined) return activation;

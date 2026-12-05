@@ -430,6 +430,10 @@ export function createIconHost({ gdi, systemMetric = () => defaultIconSize, modu
         registry,
         // { width, height, pixels (0xAARRGGBB as stored), mask (1 = AND bit), alpha, isIcon, hotspot }
         // for a created icon or cursor, or undefined.
-        iconImage: handle => icons.get(handle >>> 0)
+        iconImage: handle => icons.get(handle >>> 0),
+        // Win32Web: a new icon from 32-bpp pixels (0xAARRGGBB as stored) and an AND mask (1 per masked pixel), for GDI+'s
+        // GdipCreateHICONFromBitmap; its hotspot is the centre, as for any icon.
+        createIcon: (width, height, pixels, mask) => mint({ width, height, pixels, mask, alpha: pixels.some(p => p >>> 24 !== 0),
+            isIcon: true, hotspot: [width >> 1, height >> 1] })
     };
 }

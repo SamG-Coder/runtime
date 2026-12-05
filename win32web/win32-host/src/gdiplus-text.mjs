@@ -256,6 +256,10 @@ export function createGdiplusText(context) {
                     throw fail(name, "SystemDefault text after a drawing with hint " + firstHint + " is not implemented (GDI+ then draws it mono, decision 0230)");
                 mode = "clearType";
             } else throw fail(name, "text rendering hint " + graphics.textHint + " is not implemented (decision 0230)");
+            if (mode !== "mono" && graphics.compositingMode === 1)
+                throw fail(name, (mode === "gray" ? "AntiAliasGridFit" : "ClearType") + " text under CompositingMode SourceCopy is not implemented (not measured)");
+            if (mode !== "mono" && (graphics.textContrast ?? 4) !== 4)
+                throw fail(name, (mode === "gray" ? "AntiAliasGridFit" : "ClearType") + " text at text contrast " + graphics.textContrast + " is not implemented (recorded at the default 4)");
             if (mode === "clearType" && !graphics.hdc)
                 throw fail(name, "ClearType text on a Graphics that is not over a DC is not implemented (decision 0230)");
             // AntiAliasGridFit on a bitmap's Graphics draws exactly as over a DC where the destination is opaque (measured

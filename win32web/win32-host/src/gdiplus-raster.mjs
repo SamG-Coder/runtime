@@ -40,6 +40,8 @@
 
 // ------------------------------------------------------------------ numbers and colors
 
+import { gammaBlend } from "./gdiplus-gamma.mjs";
+
 export const div255 = value => { const x = value + 128; return (x + (x >> 8)) >> 8; };
 export const fixed = value => Math.floor(value * 16 + 0.5) / 16;
 
@@ -332,8 +334,40 @@ export function compositeMask(target, mask, shade, inClip, fast) {
             } else if (coverage < 256) {
                 pa = (a * coverage + 128) >> 8; pr = (r * coverage + 128) >> 8; pg = (g * coverage + 128) >> 8; pb = (b * coverage + 128) >> 8;
             }
-            if (target.gammaCompositing && pa !== 0 && pa !== 255)
-                throw Error("StandardWasm GDI+: compositing a translucent pixel with CompositingQuality HighQuality or GammaCorrected (gamma-corrected blending) is not implemented");
+            if (target.sourceCopy) {
+                // SourceCopy (gdiplus-host.mjs): the source replaces the pixel, scaled by its coverage.
+                pixels[at] = (pa << 24 | pr << 16 | pg << 8 | pb) >>> 0;
+                touched = true;
+                continue;
+            }
+            if (target.gammaCompositing && pa !== 0 && pa !== 255) {
+                // Gamma-corrected source-over (gdiplus-gamma.mjs), as recorded: a solid brush over an opaque destination.
+                // A partly covered (antialiased) pixel uses the table at alpha x coverage, a declared approximation
+                // (measured: 97.8% of edge pixels exact, the rest within 4 levels). Gradient, texture and image pixels
+                // and translucent destinations were not measured.
+                const d = pixels[at];
+                if (!straight)
+                    throw Error("StandardWasm GDI+: gamma-corrected compositing (CompositingQuality HighQuality or GammaCorrected) of a gradient, texture or image pixel is not implemented");
+                if (coverage < 256) target.gammaCompositing.approximate?.("gamma-corrected antialiased edges");
+                const da = d >>> 24;
+                if (target.gdi || da === 255) {
+                    pixels[at] = (0xff000000 | gammaBlend(pa, r, d >>> 16 & 0xff) << 16 | gammaBlend(pa, g, d >>> 8 & 0xff) << 8 | gammaBlend(pa, b, d & 0xff)) >>> 0;
+                } else {
+                    // Over a translucent pixel GDI+ blends in its 13-bit linear format, which is not recorded: a declared
+                    // approximation. The result alpha is source-over's; each channel is the table at the source's share of
+                    // that alpha over the unpremultiplied destination, premultiplied again (measured over PARGB: 61% of
+                    // channels exact, 98% within one level).
+                    target.gammaCompositing.approximate?.("gamma-corrected compositing over translucent pixels");
+                    const outAlpha = pa + div255(da * (255 - pa)), share = Math.round(255 * pa / outAlpha);
+                    const channel = (s, shift) => {
+                        const straight = da === 0 ? s : gammaBlend(share, s, Math.min(255, Math.round((d >>> shift & 0xff) * 255 / da)));
+                        return div255(straight * outAlpha) << shift;
+                    };
+                    pixels[at] = ((outAlpha << 24) | channel(r, 16) | channel(g, 8) | channel(b, 0)) >>> 0;
+                }
+                touched = true;
+                continue;
+            }
             const d = pixels[at], inverse = 255 - pa;
             // Each channel saturates at 255: a premultiplied color above its alpha (an
             // ImageAttributes clamp color is taken raw) must not carry into its neighbor.

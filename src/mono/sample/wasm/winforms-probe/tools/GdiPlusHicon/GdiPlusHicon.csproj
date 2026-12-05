@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Measures GdipCreateHICONFromBitmap (Bitmap.GetHicon), DrawImage at a point by image DPI, and HighQuality draws under PixelOffsetMode Half for
+       win32web/win32-host/src/gdiplus-images.mjs. Console only, draws into memory bitmaps; run outside the repo. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App" /></ItemGroup>
+</Project>

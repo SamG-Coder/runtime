@@ -47,6 +47,27 @@ export function createSystemMenuRegistry(windows) {
         }
         return menu;
     };
+    function getMenuItemInfo(state, entry, handle, item, byPos, info) {
+        const menu = liveMenu(handle);
+        if (!menu) { state.system = invalidMenu; return 0; }
+        const found = byPos ? menu.items[item >>> 0] : menu.items.find(candidate => candidate.id === (item >>> 0));
+        if (!found) { state.system = 1456; return 0; }   // ERROR_MENU_ITEM_NOT_FOUND
+        if ((info >>> 0) === 0) { state.system = 87; return 0; }
+        const view = new DataView(state.memory.buffer, info >>> 0, 48);
+        const size = view.getUint32(0, true), mask = view.getUint32(4, true);
+        if (size !== 48) throw Error("Win32Web: user32!" + entry + " with a MENUITEMINFO of " + size + " bytes is not implemented");
+        if (mask & (0x10 | 0x40 | 0x80))
+            throw Error("Win32Web: user32!" + entry + " for a system menu item's text or bitmap (fMask 0x" + mask.toString(16) + ") is not implemented");
+        if (mask & ~(0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x100))
+            throw Error("Win32Web: user32!" + entry + " with fMask 0x" + mask.toString(16) + " is not implemented");
+        if (mask & 0x100) view.setUint32(8, found.id === 0 ? 0x800 : 0, true);
+        if (mask & 0x1) view.setUint32(12, found.state, true);
+        if (mask & 0x2) view.setUint32(16, found.id, true);
+        if (mask & 0x4) view.setUint32(20, 0, true);
+        if (mask & 0x8) { view.setUint32(24, 0, true); view.setUint32(28, 0, true); }
+        if (mask & 0x20) view.setUint32(32, 0, true);
+        return 1;
+    }
     return {
         "user32!GetSystemMenu"(state, hwnd, revert) {
             hwnd >>>= 0;
@@ -71,6 +92,12 @@ export function createSystemMenuRegistry(windows) {
             shared.byWindow.set(hwnd, menu);
             return menu.handle;
         },
+        // Win32Web: GetMenuItemInfoW/A over the system menu copy (documented MENUITEMINFO, 48 bytes on wasm32): MIIM_STATE
+        // (the item's MF_GRAYED | MF_DISABLED bits), MIIM_ID, MIIM_SUBMENU (none), MIIM_CHECKMARKS (none), MIIM_DATA (0)
+        // and MIIM_FTYPE (MFT_SEPARATOR for the separator, else MFT_STRING). The items' strings and bitmaps are not
+        // recorded, so MIIM_TYPE, MIIM_STRING and MIIM_BITMAP are named errors.
+        "user32!GetMenuItemInfoW": (state, handle, item, byPos, info) => getMenuItemInfo(state, "GetMenuItemInfoW", handle, item, byPos, info),
+        "user32!GetMenuItemInfoA": (state, handle, item, byPos, info) => getMenuItemInfo(state, "GetMenuItemInfoA", handle, item, byPos, info),
         "user32!EnableMenuItem"(state, handle, item, flags) {
             const menu = liveMenu(handle);
             if (!menu) {
