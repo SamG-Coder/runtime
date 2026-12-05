@@ -175,6 +175,66 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return windows.dispatchWindowMessage(hwnd >>> 0, 0x0164, 0, info | 0) | 0;
     };
 
+    // GetAncestor(hwnd, GA_PARENT 1 | GA_ROOT 2 | GA_ROOTOWNER 3). GA_ROOT follows parents (WS_CHILD) to the
+    // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent; for a top-level
+    // window Windows answers the desktop window, which the hosts do not model yet, so that is diagnosed.
+    registry["user32!GetAncestor"] = (state, hwnd, flags) => {
+        let current = hwnd >>> 0;
+        if (!windows.hasWindow(current)) { state.system = 1400; return 0; }
+        const isChild = handle => (windows.getWindowLong(handle, -16, () => {}) & 0x40000000) !== 0;
+        const parent = handle => windows.getWindowAttributes(handle).parent >>> 0;
+        switch (flags >>> 0) {
+            case 1:
+                if (!isChild(current)) throw Error("Win32Web: GetAncestor(GA_PARENT) of a top-level window (the desktop window) is not implemented");
+                return parent(current);
+            case 2: case 3:
+                while (isChild(current) && parent(current)) current = parent(current);
+                if ((flags >>> 0) === 3) for (let owner = windows.getOwner(current); owner; owner = windows.getOwner(current)) current = owner;
+                return current;
+        }
+        return 0;
+    };
+
+    // DrawEdge(hdc, RECT*, edge, flags): the classic 3D edges, as Microsoft documents them with Wine's colour
+    // table (UITOOLS95_DrawRectEdge; TO RECORD). The outer ring is BDR_RAISEDOUTER (top-left COLOR_3DLIGHT,
+    // bottom-right COLOR_3DDKSHADOW) or BDR_SUNKENOUTER (COLOR_BTNSHADOW, COLOR_BTNHIGHLIGHT); the inner ring
+    // BDR_RAISEDINNER (COLOR_BTNHIGHLIGHT, COLOR_BTNSHADOW) or BDR_SUNKENINNER (COLOR_3DDKSHADOW, COLOR_3DLIGHT).
+    // BF_FLAT draws the outer ring in COLOR_BTNSHADOW and the inner in COLOR_BTNFACE (BF_MONO: COLOR_WINDOWFRAME
+    // and COLOR_WINDOW); BF_LEFT/TOP/RIGHT/BOTTOM pick the sides; BF_MIDDLE fills the inside with
+    // COLOR_BTNFACE (COLOR_WINDOW when mono); BF_ADJUST shrinks the RECT by the edges drawn. BF_DIAGONAL is not
+    // implemented.
+    registry["user32!DrawEdge"] = (state, hdc, rectPointer, edge, flags) => {
+        edge >>>= 0; flags >>>= 0;
+        if (flags & 0x10) throw Error("Win32Web: user32!DrawEdge with BF_DIAGONAL is not implemented");
+        const view = new DataView(memory.buffer), at = rectPointer >>> 0;
+        let [left, top, right, bottom] = [0, 4, 8, 12].map(o => view.getInt32(at + o, true));
+        const flat = (flags & 0x4000) !== 0, mono = (flags & 0x8000) !== 0;
+        const rings = [];
+        const outer = edge & 0x3, inner = edge & 0xc;
+        if (outer) rings.push(flat || mono ? [mono ? 6 : 16, mono ? 6 : 16] : outer & 1 ? [22, 21] : [16, 20]);
+        if (inner) rings.push(flat || mono ? [mono ? 5 : 15, mono ? 5 : 15] : inner & 4 ? [20, 16] : [21, 22]);
+        const brush = index => registry["user32!GetSysColorBrush"](state, index);
+        const fill = (rect, index) => {
+            if (rect[2] <= rect[0] || rect[3] <= rect[1]) return;
+            [0, 4, 8, 12].forEach((o, i) => view.setInt32(rectScratch + o, rect[i], true));
+            registry["user32!FillRect"](state, hdc, rectScratch, brush(index));
+        };
+        for (const [topLeft, bottomRight] of rings) {
+            if (flags & 0x1) fill([left, top, left + 1, bottom], topLeft);
+            if (flags & 0x2) fill([left, top, right, top + 1], topLeft);
+            if (flags & 0x4) fill([right - 1, top, right, bottom], bottomRight);
+            if (flags & 0x8) fill([left, bottom - 1, right, bottom], bottomRight);
+            if (flags & 0x1) left++;
+            if (flags & 0x2) top++;
+            if (flags & 0x4) right--;
+            if (flags & 0x8) bottom--;
+        }
+        if (flags & 0x800) fill([left, top, right, bottom], mono ? 5 : 15);
+        if (flags & 0x2000) [left, top, right, bottom].forEach((v, i) => view.setInt32(at + 4 * i, v, true));
+        return 1;
+    };
+    let rectScratch = memory.grow(1) * 65536;
+
     // GetThreadLocale: the thread's LCID. The hosts model an en-US machine (the US keyboard layout
     // 0x04090409, UI language 0x409), so 0x0409, en-US.
     registry["kernel32!GetThreadLocale"] = () => 0x0409;
