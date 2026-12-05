@@ -220,6 +220,14 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         };
     }
     const desktopWindow = 0x00010010;
+    // Win32Web: GetTopWindow (documented): NULL (or the desktop window) gives the topmost top-level window of the z-order,
+    // a window its topmost child; 0 when there is none (no error).
+    registry["user32!GetTopWindow"] = (state, hwnd) => {
+        hwnd >>>= 0;
+        if (hwnd === 0 || hwnd === desktopWindow) return windows.zOrder()[0] ?? 0;
+        if (!windows.hasWindow(hwnd)) { state.system = 1400; return 0; }
+        return windows.childWindows(hwnd)[0] ?? 0;
+    };
     registry["user32!GetDesktopWindow"] = () => desktopWindow;
     registry["user32!GetAncestor"] = (state, hwnd, flags) => {
         let current = hwnd >>> 0;

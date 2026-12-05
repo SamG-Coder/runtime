@@ -578,7 +578,14 @@ export function createWindowState() {
             else if (target === 0xfffffffe || target === 1) window.attributes.extendedStyle = (window.attributes.extendedStyle & ~0x8) | 0;
             const rest = zOrder.filter(other => other !== handle);
             const bandStart = topmost(handle) ? 0 : rest.filter(topmost).length;
-            const at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
+            let at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
+            // Win32Web: an owned window stays above its owner (documented, "Owned Windows"): a place below the owner, such as
+            // hWndInsertAfter = the owner (DevExpress's drop-downs do that), is the place just above it. TO RECORD on an
+            // interactive desktop: a probe on a private desktop, where nothing is active, kept the window below its owner;
+            // the native DevExpress drop-down (owner active) shows above its form.
+            const owner = ownerOf(handle);
+            const ownerAt = owner ? rest.indexOf(owner) : -1;
+            if (ownerAt >= 0 && at > ownerAt) at = ownerAt;
             rest.splice(at, 0, handle);
             const before = zOrder.slice();
             zOrder.splice(0, zOrder.length, ...rest);

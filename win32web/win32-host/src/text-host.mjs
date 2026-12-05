@@ -86,8 +86,8 @@ const substitutes = new Map([["ms shell dlg", "Microsoft Sans Serif"], ["ms shel
 export const actualFace = face => substitutes.get(face.toLowerCase()) ?? face;
 
 export function createTextHost(backend, onApproximateFont = font =>
-    console.warn("StandardWasm GDI: " + font.face + " " + font.height + " (weight " + font.weight +
-        ") is outside the Windows metrics snapshot; its text metrics are browser approximations.")) {
+    console.warn("StandardWasm GDI: " + font.face + " " + font.height + " (weight " + font.weight + "): " +
+        (font.reason ?? "outside the Windows metrics snapshot; its text metrics are browser approximations") + ".")) {
     const reported = new Set();
 
     // The Windows-measured record for a font, or undefined. A weight of 0 (FW_DONTCARE) is
@@ -110,11 +110,27 @@ export function createTextHost(backend, onApproximateFont = font =>
         return { ...font, emHeight: -font.height };
     }
 
+    // Win32Web: per character. A snapshot font's recorded characters keep their recorded advances; only the characters
+    // outside its ranges (or every character of a font outside the snapshot) are measured by the backend, reported once.
+    // (All-or-nothing before: one unrecorded character in a run, as in GetCharWidth32W's U+0020..U+0420, turned the whole
+    // run into browser measurements.)
     function advances(font, codeUnits) {
         const measured = record(font);
         if (measured && codeUnits.every(unit => rangeIndex.has(unit)))
             return codeUnits.map(unit => measured.advances[rangeIndex.get(unit)]);
-        return backend.measureAdvances(approximate(font), codeUnits).map(Math.round);
+        if (!measured) return backend.measureAdvances(approximate(font), codeUnits).map(Math.round);
+        const outside = codeUnits.filter(unit => !rangeIndex.has(unit));
+        const name = "chars|" + font.face + "|" + font.height + "|" + font.weight + "|" + font.italic;
+        if (!reported.has(name)) {
+            reported.add(name);
+            onApproximateFont({ ...font, reason: "characters outside the Windows metrics snapshot's ranges are browser measurements" });
+        }
+        const em = font.height < 0 ? -font.height : undefined;
+        if (em === undefined)
+            throw Error("StandardWasm GDI: characters outside the snapshot's ranges in " + font.face + " with lfHeight " + font.height + " (a cell height) are not implemented");
+        const measuredOutside = backend.measureAdvances({ ...font, emHeight: em }, outside).map(Math.round);
+        let k = 0;
+        return codeUnits.map(unit => rangeIndex.has(unit) ? measured.advances[rangeIndex.get(unit)] : measuredOutside[k++]);
     }
 
     function textMetric(font) {

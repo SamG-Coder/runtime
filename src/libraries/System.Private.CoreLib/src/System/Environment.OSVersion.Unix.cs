@@ -5,7 +5,20 @@ namespace System
 {
     public static partial class Environment
     {
+#if TARGET_BROWSER
+        // Win32Web: a page that runs Win32 code against the JS Win32 hosts sets WIN32WEB_WINDOWS_VERSION (for example
+        // "10.0.26300"), and the app then sees the Windows it emulates, as Windows libraries expect (DevExpress picks its
+        // controls' Windows 10+ look from Environment.OSVersion). Without it the browser reports as before.
+        private static OperatingSystem GetOSVersion()
+        {
+            string? windows = GetEnvironmentVariable("WIN32WEB_WINDOWS_VERSION");
+            return windows != null && Version.TryParse(windows, out Version? version)
+                ? new OperatingSystem(PlatformID.Win32NT, new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision)))
+                : GetOperatingSystem(Interop.Sys.GetUnixRelease());
+        }
+#else
         private static OperatingSystem GetOSVersion() => GetOperatingSystem(Interop.Sys.GetUnixRelease());
+#endif
 
         // Tests exercise this method for corner cases via private reflection
         private static OperatingSystem GetOperatingSystem(string release)

@@ -135,6 +135,26 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         return Raster.multiply(graphics.world, [scale, 0, 0, scale, 0, 0]);
     }
 
+    const rotation = angle => { const r = angle * Math.PI / 180, c = Math.fround(Math.cos(r)), n = Math.fround(Math.sin(r)); return [c, n, -n, c, 0, 0]; };
+    function composeMatrix(handle, other, mode) {
+        const matrix = objectOf(handle, "matrix");
+        if (!matrix || (mode !== 0 && mode !== 1)) return InvalidParameter;
+        matrix.elements = order(matrix.elements, other, mode).map(f32);
+        return Ok;
+    }
+    // Points through a matrix, in place (vectors ignore the translation); Point (int) arrays round.
+    function mapMatrixPoints(state, entryName, handle, points, count, ints, vector) {
+        const matrix = objectOf(handle, "matrix");
+        if (!matrix || (points >>> 0) === 0 || count <= 0) return InvalidParameter;
+        const values = (ints ? readInts : readFloats)(state, entryName, points, 2 * count);
+        const m = vector ? [...matrix.elements.slice(0, 4), 0, 0] : matrix.elements;
+        for (let i = 0; i < count; i++) {
+            const [x, y] = Raster.apply(m, values[2 * i], values[2 * i + 1]);
+            if (ints) { writeInt(state, entryName, (points >>> 0) + 8 * i, Math.round(x)); writeInt(state, entryName, (points >>> 0) + 8 * i + 4, Math.round(y)); }
+            else { writeFloat(state, entryName, (points >>> 0) + 8 * i, x); writeFloat(state, entryName, (points >>> 0) + 8 * i + 4, y); }
+        }
+        return Ok;
+    }
     function order(matrix, other, append) {
         return append === 1 ? Raster.multiply(matrix, other) : Raster.multiply(other, matrix);
     }
@@ -967,6 +987,50 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             const matrix = objectOf(handle, "matrix");
             if (!matrix || (mode !== 0 && mode !== 1)) return InvalidParameter;
             matrix.elements = order(matrix.elements, [1, 0, 0, 1, dx, dy], mode).map(f32);
+            return Ok;
+        }),
+        // Win32Web: the rest of the matrix API (documented; float32 elements, MatrixOrderPrepend 0 applies the new
+        // transform first, MatrixOrderAppend 1 last). Rotation is by degrees, [cos, sin, -sin, cos]. InvertMatrix of a
+        // singular matrix fails with InvalidParameter and leaves it unchanged.
+        GdipCloneMatrix: entry("GdipCloneMatrix", (state, handle, out) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix || (out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipCloneMatrix", out, mint({ kind: "matrix", elements: [...matrix.elements] }));
+            return Ok;
+        }),
+        GdipScaleMatrix: entry("GdipScaleMatrix", (state, handle, sx, sy, mode) => composeMatrix(handle, [sx, 0, 0, sy, 0, 0], mode)),
+        GdipShearMatrix: entry("GdipShearMatrix", (state, handle, shx, shy, mode) => composeMatrix(handle, [1, shy, shx, 1, 0, 0], mode)),
+        GdipRotateMatrix: entry("GdipRotateMatrix", (state, handle, angle, mode) => composeMatrix(handle, rotation(angle), mode)),
+        GdipMultiplyMatrix: entry("GdipMultiplyMatrix", (state, handle, otherHandle, mode) => {
+            const other = objectOf(otherHandle, "matrix");
+            return other ? composeMatrix(handle, other.elements, mode) : InvalidParameter;
+        }),
+        GdipInvertMatrix: entry("GdipInvertMatrix", (state, handle) => {
+            const matrix = objectOf(handle, "matrix");
+            const inverse = matrix && Raster.invert(matrix.elements);
+            if (!inverse) return InvalidParameter;
+            matrix.elements = inverse.map(f32);
+            return Ok;
+        }),
+        GdipIsMatrixIdentity: entry("GdipIsMatrixIdentity", (state, handle, out) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipIsMatrixIdentity", out, matrix.elements.every((v, i) => v === [1, 0, 0, 1, 0, 0][i]) ? 1 : 0);
+            return Ok;
+        }),
+        GdipIsMatrixInvertible: entry("GdipIsMatrixInvertible", (state, handle, out) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipIsMatrixInvertible", out, Raster.invert(matrix.elements) ? 1 : 0);
+            return Ok;
+        }),
+        GdipTransformMatrixPoints: entry("GdipTransformMatrixPoints", (state, handle, points, count) => mapMatrixPoints(state, "GdipTransformMatrixPoints", handle, points, count, false, false)),
+        GdipTransformMatrixPointsI: entry("GdipTransformMatrixPointsI", (state, handle, points, count) => mapMatrixPoints(state, "GdipTransformMatrixPointsI", handle, points, count, true, false)),
+        GdipVectorTransformMatrixPoints: entry("GdipVectorTransformMatrixPoints", (state, handle, points, count) => mapMatrixPoints(state, "GdipVectorTransformMatrixPoints", handle, points, count, false, true)),
+        GdipVectorTransformMatrixPointsI: entry("GdipVectorTransformMatrixPointsI", (state, handle, points, count) => mapMatrixPoints(state, "GdipVectorTransformMatrixPointsI", handle, points, count, true, true)),
+        GdipRotateWorldTransform: withGraphics("GdipRotateWorldTransform", (state, graphics, angle, mode) => {
+            if (mode !== 0 && mode !== 1) return InvalidParameter;
+            graphics.world = order(graphics.world, rotation(angle), mode);
             return Ok;
         }),
         GdipSetMatrixElements: entry("GdipSetMatrixElements", (state, handle, m11, m12, m21, m22, dx, dy) => {
