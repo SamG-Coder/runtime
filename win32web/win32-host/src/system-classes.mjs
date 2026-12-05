@@ -39,6 +39,8 @@ import { createComboBoxClasses } from "./combobox-class.mjs";
 import { createTrackBarClass } from "./trackbar-class.mjs";
 import { createTabControlClass } from "./tabcontrol-class.mjs";
 import { createTreeViewClass } from "./treeview-class.mjs";
+import { createHeaderClass } from "./header-class.mjs";
+import { createListViewClass } from "./listview-class.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -683,6 +685,11 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         // Win32Web: user32's scroll bar control (scrollbar-class.mjs).
         createScrollBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, style, clientSize, systemMetric, cursor: arrow }),
+        // Win32Web: comctl32's header and list view (header-class.mjs, listview-class.mjs).
+        createHeaderClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, idOf, style, clientSize, cursor: arrow, sizeCursor: systemCursorHandle(32644) }),
+        createListViewClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),
         // Win32Web: comctl32's tree view (treeview-class.mjs).
         createTreeViewClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, cursor: arrow }),
