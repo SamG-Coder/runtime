@@ -1,14 +1,14 @@
-// Adapter: the StandardWasm Win32 hosts (served from /sw/ = a StandardWasm checkout) behind the
+// Adapter: WinWAM's Win32 hosts (winwam/win32-host in this repo, published as ./win32-host/) behind the
 // generated C stubs' globalThis.win32Host.call(module, entry, args) on .NET's browser-wasm runtime.
 //
-// Two host shapes exist in StandardWasm:
+// Two host shapes exist (inherited from StandardWasm, where these hosts started):
 //  - the native registry, keyed "<dll without .dll, lower case>!<Entry>", each f(state, ...args)
 //    (kernel32, user32 basics, gdi32, gdiplus, uxtheme, ole32...);
 //  - win32-host (window manager: classes, windows, messages, paint), camelCase f(...args).
 // Pointers are addresses in the .NET runtime's linear memory, which both hosts read through
 // `memory.buffer`. Managed callbacks (WNDPROCs) arrive as wasm table indices: the dynamic-library
 // host is extended to call those through the runtime's table.
-const base = '/sw/demos/stage-74-executable-entry/';
+const base = './win32-host/';
 const { createWindowState } = await import(base + 'window-state.mjs');
 const { createPlatformServices } = await import(base + 'platform-services.mjs');
 const { createUser32Registry } = await import(base + 'user32-host.mjs');
@@ -28,7 +28,7 @@ const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs')
 const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
-const { windowsScalars, windowsClock, normalizeDll } = await import('/sw/scripts/native-imports.mjs');
+const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'native-imports.mjs');
 const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
 const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
 const { applyHostExtras } = await import('./win32-host-extras.mjs');

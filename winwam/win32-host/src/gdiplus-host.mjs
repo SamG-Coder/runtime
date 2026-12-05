@@ -1,0 +1,1033 @@
+// gdiplus.dll's flat API (Gdip*) for the browser host (lane D2 of #329, decision 0135).
+//
+// createGdiplusHost returns a decision 0083 registry ("gdiplus!Entry" -> function(state, ...)).
+// GDI+ draws through lane D's GDI host (decision 0116). A Graphics made from an HDC snapshots
+// the DC's drawing target when it is created: its surface, origin, visible clip and
+// logical-to-device offset. GDI+ does the same: DC origin or clip changes made after
+// GdipCreateFromHDC don't affect it (measured, Stage 450). Pixels then go through
+// gdiplus-raster.mjs, which records GDI+'s measured rules.
+//
+// Errors:
+// - An entry this host lacks is absent from the registry, so the module raises
+//   EntryPointNotFoundException naming it.
+// - An implemented entry that meets a parameter combination it doesn't model throws a host
+//   Error naming the entry and the case, for example dashed pens or 8x8 antialiasing.
+// - Status codes are what Windows GDI+ returns, as measured by the Stage 450/451 oracles.
+// Neither case is ever a silent approximation.
+
+import * as Region from "./gdi-region.mjs";
+import * as Raster from "./gdiplus-raster.mjs";
+import { createGdiplusImages } from "./gdiplus-images.mjs";
+
+// GpStatus.
+const Ok = 0, GenericError = 1, InvalidParameter = 2, OutOfMemory = 3, ObjectBusy = 4, NotImplemented = 6,
+    WrongState = 8, UnsupportedGdiplusVersion = 17, GdiplusNotInitialized = 18;
+// Units.
+const UnitWorld = 0, UnitDisplay = 1, UnitPixel = 2, UnitPoint = 3, UnitInch = 4, UnitDocument = 5, UnitMillimeter = 6;
+// GDI+'s infinite region spans these world coordinates (GdipGetRegionBounds reports them).
+const infiniteRect = [-4194304, -4194304, 4194304, 4194304];
+const dpi = 96;
+// Curve flatness in device pixels (gdiplus-raster.mjs explains the two values).
+const aliasedFlatness = 1 / 4, antialiasedFlatness = 1 / 2;
+
+// onApproximation(kind) is called once per kind the first time a drawing uses one of decision
+// 0135's documented approximations ("antialiased strokes", "Bezier flattening",
+// "linear gradient interpolation"), so a launch reports that its pixels are not Windows-exact.
+// By default it is a console warning, as text-host.mjs warns about fonts outside its snapshot.
+// strictApproximations: true makes every such drawing throw a host Error naming the
+// approximation instead, for launches that must be Windows-exact.
+//
+// extensions: functions that receive the host context below and return more entries
+// ({ GdipName: (state, ...args) => status }). Lane D's GDI+ text module plugs in this way, so it
+// shares the handles, graphics state and pixel pipeline without editing this file. An extension
+// may not replace an entry this host defines.
+// callbacks: guest-callbacks.mjs (decision 0148), so an extension can call a guest COM object's vtable,
+// such as the managed IStream behind Image.FromStream (decision 0207). Without it that is a named error.
+export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensions = [], strictApproximations = false, onApproximation = kind =>
+    console.warn("StandardWasm GDI+: " + kind + " is approximate, not Windows-exact (decision 0135 tolerances).") } = {}) {
+    if (!gdi || typeof gdi.drawingTarget !== "function")
+        throw Error("StandardWasm GDI+ needs lane D's GDI host with drawingTarget (decision 0116).");
+    const objects = new Map();
+    let nextHandle = 1;
+    let startups = 0;
+    let nextState = 1;
+
+    const reported = new Set();
+    // Brush kinds: the host's own, plus those extensions add with addBrushKind (texture brushes).
+    const brushKinds = ["solid", "linear"];
+    const brushShaders = new Map();
+    const approximate = kind => {
+        if (strictApproximations)
+            throw Error("StandardWasm GDI+: " + kind + " is approximate, not Windows-exact, and strictApproximations is set");
+        if (reported.has(kind)) return;
+        reported.add(kind);
+        onApproximation?.(kind);
+    };
+
+    const mint = object => {
+        const handle = (0x7e000000 + 16 * nextHandle++) >>> 0;
+        objects.set(handle, object);
+        return handle;
+    };
+
+    // ------------------------------------------------------------ guest memory
+
+    function view(state, entry, address, length) {
+        if (!(state.memory instanceof WebAssembly.Memory))
+            throw Error("StandardWasm gdiplus!" + entry + " dereferences a pointer, but the host set no state.memory");
+        const start = address >>> 0;
+        if (start === 0 || start + length > state.memory.buffer.byteLength)
+            throw Error("StandardWasm: access violation at native address " + start + " in gdiplus!" + entry);
+        return new DataView(state.memory.buffer, start, length);
+    }
+    const writeInt = (state, entry, address, value) => view(state, entry, address, 4).setInt32(0, value, true);
+    const writeUint = (state, entry, address, value) => view(state, entry, address, 4).setUint32(0, value >>> 0, true);
+    const writeFloat = (state, entry, address, value) => view(state, entry, address, 4).setFloat32(0, value, true);
+    const readFloats = (state, entry, address, count) => {
+        const data = view(state, entry, address, 4 * count);
+        return Array.from({ length: count }, (_, i) => data.getFloat32(4 * i, true));
+    };
+    const readInts = (state, entry, address, count) => {
+        const data = view(state, entry, address, 4 * count);
+        return Array.from({ length: count }, (_, i) => data.getInt32(4 * i, true));
+    };
+    const f32 = Math.fround;
+
+    // ------------------------------------------------------------ objects
+
+    // The object behind a handle when it has the expected kind, else undefined.
+    const objectOf = (handle, ...kinds) => {
+        const object = objects.get(handle >>> 0);
+        return object && kinds.includes(object.kind) ? object : undefined;
+    };
+
+    // Wraps an entry: GDI+ must be started, and a Graphics whose DC is out is busy.
+    function entry(name, body) {
+        return (state, ...args) => {
+            if (startups === 0) return GdiplusNotInitialized;
+            return body(state, ...args);
+        };
+    }
+    function graphicsOf(handle) {
+        const graphics = objectOf(handle, "graphics");
+        if (!graphics) return { status: InvalidParameter };
+        if (graphics.dcOut) return { status: ObjectBusy };
+        return { graphics };
+    }
+
+    // ------------------------------------------------------------ transforms
+
+    function unitScale(unit, entryName) {
+        switch (unit) {
+            case UnitWorld: case UnitDisplay: case UnitPixel: return 1;
+            case UnitPoint: return dpi / 72;
+            case UnitInch: return dpi;
+            case UnitDocument: return dpi / 300;
+            case UnitMillimeter: return dpi / 25.4;
+        }
+        throw Error("StandardWasm gdiplus!" + entryName + ": unit " + unit + " is not a GDI+ unit");
+    }
+
+    // World -> device: the world transform, then the page transform.
+    function deviceMatrix(graphics) {
+        const scale = graphics.pageUnit === UnitDisplay || graphics.pageUnit === UnitPixel ? graphics.pageScale
+            : unitScale(graphics.pageUnit, "page unit") * graphics.pageScale;
+        return Raster.multiply(graphics.world, [scale, 0, 0, scale, 0, 0]);
+    }
+
+    function order(matrix, other, append) {
+        return append === 1 ? Raster.multiply(matrix, other) : Raster.multiply(other, matrix);
+    }
+
+    // ------------------------------------------------------------ regions
+    // A region shape is one of:
+    //   { infinite: true }
+    //   { rect: [x, y, width, height] }: one rectangle exactly as given, negative extents included
+    //   { rects: [[l, t, r, b], ...] }: the result of combining shapes, in canonical banded form
+    //   { polygons }: shapes a rotation or shear produced
+    // GDI+ reports a single rectangle's bounds exactly, as floats. It reports a combined region's
+    // bounds from its pixels, sampled at pixel centers, so they are integers (measured, Stage 450).
+    // A region created from a rectangle with a negative extent is empty. GdipCombineRegionRect and
+    // GdipSetClipRect normalize their rectangle first.
+
+    const infiniteRegion = () => ({ infinite: true });
+    const isInfinite = shape => shape.infinite === true;
+    // A rectangle with its extents made non-negative, as [x, y, width, height].
+    const normalized = (x, y, width, height) => [Math.min(x, x + width), Math.min(y, y + height), Math.abs(width), Math.abs(height)];
+
+    function rectsOf(shape, entryName) {
+        if (shape.infinite) return [[...infiniteRect]];
+        if (shape.rect) { const [x, y, w, h] = shape.rect; return w > 0 && h > 0 ? [[x, y, x + w, y + h]] : []; }
+        if (shape.rects) return shape.rects;
+        throw Error("StandardWasm gdiplus!" + entryName + ": combining regions made under rotation or shear is not implemented");
+    }
+
+    function combineRegions(first, second, mode, entryName) {
+        if (mode < 0 || mode > 5) return undefined;
+        if (mode === 0) return structuredClone(second);                                     // Replace
+        if (mode === 1 && first.infinite) return structuredClone(second);                   // Intersect
+        if (mode === 1 && second.infinite) return structuredClone(first);
+        if (mode === 2 && (first.infinite || second.infinite)) return infiniteRegion();     // Union
+        const a = rectsOf(first, entryName), b = rectsOf(second, entryName);
+        const combine = [null, Region.intersectRegions, Region.unionRegions, Region.xorRegions, Region.subtractRegions,
+            (x, y) => Region.subtractRegions(y, x)][mode];                                  // Xor, Exclude, Complement
+        return { rects: combine(a, b) };
+    }
+
+    function transformRegion(shape, matrix) {
+        if (shape.infinite) return infiniteRegion();
+        if (shape.polygons) return { polygons: shape.polygons.map(p => p.map(([x, y]) => Raster.apply(matrix, x, y))) };
+        if (Raster.isAxisAligned(matrix)) {
+            if (shape.rect) {
+                const [x, y, w, h] = shape.rect;
+                const [x0, y0] = Raster.apply(matrix, x, y), [x1, y1] = Raster.apply(matrix, x + w, y + h);
+                return { rect: [x0, y0, x1 - x0, y1 - y0] };
+            }
+            const rects = shape.rects.map(([l, t, r, b]) => {
+                const [x0, y0] = Raster.apply(matrix, l, t), [x1, y1] = Raster.apply(matrix, r, b);
+                return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+            });
+            return { rects: rects.length ? Region.unionRegions(rects, []) : [] };
+        }
+        return { polygons: rectsOf(shape, "transform").map(([l, t, r, b]) =>
+            [[l, t], [r, t], [r, b], [l, b]].map(([x, y]) => Raster.apply(matrix, x, y))) };
+    }
+
+    function regionContains(shape, x, y) {
+        if (shape.infinite) return true;
+        if (!shape.polygons) return Region.regionContains(rectsOf(shape, "clip"), x, y);
+        let inside = false;
+        for (const polygon of shape.polygons) {
+            for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+                const [xi, yi] = polygon[i], [xj, yj] = polygon[j];
+                if ((yi <= y) !== (yj <= y) && x >= xi + (y - yi) * (xj - xi) / (yj - yi)) inside = !inside;
+            }
+        }
+        return inside;
+    }
+
+    // The pixel rectangles a combined region covers: pixel i is inside when l <= i < r.
+    const pixelRects = rects => rects.map(([l, t, r, b]) => [Math.ceil(l), Math.ceil(t), Math.ceil(r), Math.ceil(b)]).filter(r => !Region.isEmptyRect(r));
+
+    // Bounds as [x, y, width, height].
+    function regionBounds(shape, entryName) {
+        if (shape.infinite) return [infiniteRect[0], infiniteRect[1], infiniteRect[2] - infiniteRect[0], infiniteRect[3] - infiniteRect[1]];
+        if (shape.rect) return [...shape.rect];
+        if (shape.polygons) throw Error("StandardWasm gdiplus!" + entryName + ": bounds of a rotated or sheared region are not implemented");
+        const pixels = pixelRects(shape.rects);
+        if (!pixels.length) return [0, 0, 0, 0];
+        const l = Math.min(...pixels.map(r => r[0])), t = Math.min(...pixels.map(r => r[1]));
+        return [l, t, Math.max(...pixels.map(r => r[2])) - l, Math.max(...pixels.map(r => r[3])) - t];
+    }
+
+    function regionEmpty(shape, entryName) {
+        if (shape.infinite) return false;
+        if (shape.rect) return !(shape.rect[2] > 0 && shape.rect[3] > 0);
+        const [, , width, height] = regionBounds(shape, entryName);
+        return !(width > 0 && height > 0);
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    // The device-pixel bounds the target can reach, as an integer rectangle in GDI+ device space.
+    function targetBounds(graphics, entryName) {
+        const target = graphics.target;
+        if (graphics.targetError) throw Error("StandardWasm gdiplus!" + entryName + ": " + graphics.targetError);
+        if (!target) throw Error("StandardWasm gdiplus!" + entryName + ": drawing on the desktop (GdipCreateFromHWND(NULL)) is not supported");
+        const [l, t, r, b] = target.clip.length ? Region.boundingBox(target.clip) : [0, 0, 0, 0];
+        return [l - target.offset[0], t - target.offset[1], r - target.offset[0], b - target.offset[1]];
+    }
+
+    function clipTest(graphics) {
+        const { clip, offset: [dx, dy] } = graphics.target;
+        const own = graphics.clip;
+        const half = graphics.pixelOffset === 2 || graphics.pixelOffset === 4 ? 0.5 : 0;
+        return (x, y) => Region.regionContains(clip, x + dx, y + dy) && (!own || regionContains(own, x + half, y + half));
+    }
+
+    const antialiased = graphics => graphics.smoothing === 4;
+    const pixelShift = graphics => graphics.pixelOffset === 2 || graphics.pixelOffset === 4 ? -0.5 : 0;
+
+    // A brush's color at device pixel (x, y) as [a, r, g, b, straight].
+    function shaderOf(graphics, brush, entryName) {
+        if (brush.kind === "solid") {
+            const c = brush.color;
+            const color = [c >>> 24, c >>> 16 & 0xff, c >>> 8 & 0xff, c & 0xff, true];
+            return () => color;
+        }
+        if (brush.kind === "linear") {
+            approximate("linear gradient interpolation");
+            const inverse = Raster.invert(Raster.multiply(brush.transform, deviceMatrix(graphics)));
+            if (!inverse) return () => [0, 0, 0, 0, false];
+            const [x0, y0, w, h] = brush.rect;
+            const p1 = Raster.premultiply(brush.colors[0]), p2 = Raster.premultiply(brush.colors[1]);
+            const half = -pixelShift(graphics);
+            return (x, y) => {
+                const [wx, wy] = Raster.apply(inverse, x + half, y + half);
+                const u = f32((wx - x0) / w), v = f32((wy - y0) / h);
+                let t = brush.mode === 0 ? u : brush.mode === 1 ? v : brush.mode === 2 ? (u + v) / 2 : (1 - u + v) / 2;
+                if (brush.wrap === 0) t -= Math.floor(t);
+                else { t = Math.abs(t) % 2; if (t > 1) t = 2 - t; }
+                // GDI+ interpolates premultiplied colors through a 256-entry table.
+                const k = Math.min(255, Math.floor(f32(t * 256) + 0.5));
+                return [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8)).concat(false);
+            };
+        }
+        const extension = brushShaders.get(brush.kind);
+        if (extension) return extension(graphics, brush, entryName);
+        throw Error("StandardWasm gdiplus!" + entryName + ": " + brush.kind + " brushes are not implemented");
+    }
+
+    const opaqueSolid = brush => brush.kind === "solid" && brush.color >>> 24 === 255;
+
+    // Fills device polygons with a brush. rectangle marks an axis-aligned rectangle, which with an
+    // opaque solid brush and no antialiasing takes GDI's fast path.
+    function fillPolygons(graphics, brush, polygons, winding, entryName, rectangle) {
+        const shift = pixelShift(graphics);
+        const shifted = shift ? polygons.map(p => p.map(([x, y]) => [x + shift, y + shift])) : polygons;
+        const mask = Raster.fillMask(shifted, { winding, antialias: antialiased(graphics), clipBounds: targetBounds(graphics, entryName) });
+        // GDI's fast path exists only for a Graphics over an HDC.
+        const fast = graphics.target.gdi === true && rectangle && !antialiased(graphics) && opaqueSolid(brush);
+        Raster.compositeMask(graphics.target, mask, shaderOf(graphics, brush, entryName), clipTest(graphics), fast);
+        return Ok;
+    }
+
+    function penWidth(graphics, pen, matrix) {
+        if (pen.unit === UnitWorld) return pen.width * Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]));
+        return pen.width * unitScale(pen.unit, "pen unit");
+    }
+
+    // Strokes polylines given in world coordinates: [{ points, closed }].
+    // figures are in world coordinates, or in device coordinates when inDevice is set.
+    function strokeFigures(graphics, pen, figures, entryName, inDevice = false) {
+        if (pen.dashStyle !== 0)
+            throw Error("StandardWasm gdiplus!" + entryName + ": dashed pens (DashStyle " + pen.dashStyle + ") are not implemented");
+        const matrix = deviceMatrix(graphics);
+        const width = penWidth(graphics, pen, matrix);
+        if (pen.alignment !== 0 && width > 1)
+            throw Error("StandardWasm gdiplus!" + entryName + ": pen alignment " + pen.alignment + " wider than one pixel is not implemented");
+        if (antialiased(graphics)) approximate("antialiased strokes");
+        const shift = pixelShift(graphics);
+        const device = figures.map(({ points, closed }) => ({ closed,
+            points: points.map(([x, y]) => { const [dx, dy] = inDevice ? [x, y] : Raster.apply(matrix, x, y); return [dx + shift, dy + shift]; }) }));
+        const bounds = targetBounds(graphics, entryName);
+        let mask;
+        if (width <= 1 && !antialiased(graphics)) {
+            const pixels = new Set();
+            for (const { points, closed } of device) {
+                const count = closed ? points.length : points.length - 1;
+                for (let i = 0; i < count; i++) {
+                    const [x0, y0] = points[i], [x1, y1] = points[(i + 1) % points.length];
+                    Raster.thinLinePixels(x0, y0, x1, y1, pixels, opaqueSolid(pen.brush));
+                }
+            }
+            mask = Raster.pixelSetMask(pixels, bounds);
+        } else {
+            const polygons = device.flatMap(({ points, closed }) => Raster.widenPolyline(points, Math.max(width, 1), closed, pen.miterLimit));
+            mask = Raster.fillMask(polygons, { winding: true, antialias: antialiased(graphics), clipBounds: bounds });
+        }
+        Raster.compositeMask(graphics.target, mask, shaderOf(graphics, pen.brush, entryName), clipTest(graphics), false);
+        return Ok;
+    }
+
+    const rectPolygon = (matrix, x, y, width, height) =>
+        [[x, y], [x + width, y], [x + width, y + height], [x, y + height]].map(([px, py]) => Raster.apply(matrix, px, py));
+
+    // A path's figures flattened in world coordinates.
+    // A path's figures in device coordinates: Beziers are affine-invariant, so the control points
+    // are transformed first and the curves flattened in device space.
+    const flattenTolerance = graphics => antialiased(graphics) ? antialiasedFlatness : aliasedFlatness;
+    const flattenPath = (path, matrix, tolerance) => path.figures.filter(f => f.points.length).map(f => (f.types.includes(3) &&
+        approximate("Bezier flattening"), {
+        points: Raster.flattenFigure({ ...f, points: f.points.map(([x, y]) => Raster.apply(matrix, x, y)) }, tolerance), closed: f.closed }));
+
+    function isRectanglePath(path) {
+        if (path.figures.length !== 1) return false;
+        const { points, types } = path.figures[0];
+        if (types.some(t => t === 3)) return false;
+        const p = points.length === 5 && points[4][0] === points[0][0] && points[4][1] === points[0][1] ? points.slice(0, 4) : points;
+        if (p.length !== 4) return false;
+        return [0, 1, 2, 3].every(i => { const a = p[i], b = p[(i + 1) % 4]; return a[0] === b[0] || a[1] === b[1]; }) &&
+            (p[0][0] === p[1][0]) !== (p[1][0] === p[2][0]);
+    }
+
+    // ------------------------------------------------------------ paths
+
+    function currentFigure(path) {
+        let figure = path.figures.at(-1);
+        if (!figure || figure.closed || figure.ended) { figure = { points: [], types: [], closed: false }; path.figures.push(figure); }
+        return figure;
+    }
+    function addPoints(path, points, type) {
+        const figure = currentFigure(path);
+        points.forEach((point, i) => {
+            const first = figure.points.length === 0;
+            if (i === 0 && !first) {
+                const last = figure.points.at(-1);
+                if (last[0] === point[0] && last[1] === point[1]) return;
+                figure.points.push(point); figure.types.push(1);
+                return;
+            }
+            figure.points.push(point);
+            figure.types.push(first ? 0 : i === 0 ? 1 : type);
+        });
+    }
+
+    // ------------------------------------------------------------ the registry
+
+    // A Graphics target over an HDC (a snapshot, see the header). A DC whose selected bitmap has
+    // no 32-bpp surface still yields a Graphics, as on Windows; drawing on it is then the named
+    // error lane D's host raised.
+    function hdcTarget(hdc) {
+        let target;
+        try { target = gdi.drawingTarget(hdc); }
+        catch (error) { return { target: null, targetError: String(error.message).replace(/^StandardWasm [^:]*: /, "") }; }
+        if (!target) return { status: OutOfMemory };
+        return { target: { ...target, gdi: true } };
+    }
+
+    const graphicsDefaults = () => ({
+        world: Raster.identity(), pageUnit: UnitDisplay, pageScale: 1, smoothing: 3, pixelOffset: 0, textHint: 0,
+        interpolation: 3, compositingMode: 0, clip: null
+    });
+    const snapshot = graphics => ({ world: [...graphics.world], pageUnit: graphics.pageUnit, pageScale: graphics.pageScale,
+        smoothing: graphics.smoothing, pixelOffset: graphics.pixelOffset, textHint: graphics.textHint,
+        interpolation: graphics.interpolation, compositingMode: graphics.compositingMode,
+        clip: graphics.clip && structuredClone(graphics.clip) });
+
+    function withGraphics(name, body) {
+        return entry(name, (state, handle, ...args) => {
+            const { graphics, status } = graphicsOf(handle);
+            return graphics ? body(state, graphics, ...args) : status;
+        });
+    }
+
+    function setter(field, valid) {
+        return (state, graphics, value) => {
+            if (!valid(value)) return InvalidParameter;
+            graphics[field] = value;
+            return Ok;
+        };
+    }
+    function getter(name, field) {
+        return withGraphics(name, (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, name, out, graphics[field]);
+            return Ok;
+        });
+    }
+
+    function deleter(name, ...kinds) {
+        return entry(name, (state, handle) => {
+            const object = objectOf(handle, ...kinds);
+            if (!object) return InvalidParameter;
+            objects.delete(handle >>> 0);
+            return Ok;
+        });
+    }
+
+    function createInto(name, out, object) {
+        return (state) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, name, out, mint(object));
+            return Ok;
+        };
+    }
+
+    const newPen = (brush, width, unit) => ({ kind: "pen", brush, width, unit, dashStyle: 0, dashArray: [], dashOffset: 0,
+        alignment: 0, miterLimit: 10 });
+    const validUnit = unit => unit >= UnitWorld && unit <= UnitMillimeter;
+
+    const api = {
+        GdiplusStartup(state, token, input, output) {
+            if ((token >>> 0) === 0 || (input >>> 0) === 0) return InvalidParameter;
+            const data = view(state, "GdiplusStartup", input, 16);
+            const version = data.getUint32(0, true);
+            if (version < 1 || version > 3) return UnsupportedGdiplusVersion;
+            if (data.getInt32(4, true) !== 0)
+                throw Error("StandardWasm gdiplus!GdiplusStartup: a debug event callback is not supported");
+            if (data.getInt32(8, true) !== 0) {
+                if ((output >>> 0) === 0) return InvalidParameter;
+                throw Error("StandardWasm gdiplus!GdiplusStartup: SuppressBackgroundThread (notification hooks) is not supported");
+            }
+            startups++;
+            writeUint(state, "GdiplusStartup", token, startups);
+            return Ok;
+        },
+        GdiplusShutdown(state, token) {
+            if (startups > 0) startups--;
+            if (startups === 0) objects.clear();
+        },
+
+        // ---------------------------------------------------- graphics
+        GdipCreateFromHDC: entry("GdipCreateFromHDC", (state, hdc, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            const { target, targetError, status } = hdcTarget(hdc);
+            if (status) return status;
+            writeUint(state, "GdipCreateFromHDC", out, mint({ kind: "graphics", hdc: hdc >>> 0, target, targetError, ...graphicsDefaults(), saved: [] }));
+            return Ok;
+        }),
+        GdipCreateFromHWND: entry("GdipCreateFromHWND", (state, hwnd, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            if ((hwnd >>> 0) === 0) {
+                // The desktop: transforms, DPI and measuring work; drawing fails with a named error.
+                writeUint(state, "GdipCreateFromHWND", out, mint({ kind: "graphics", hdc: 0, target: null, ...graphicsDefaults(), saved: [] }));
+                return Ok;
+            }
+            if (typeof windowDC !== "function")
+                throw Error("StandardWasm gdiplus!GdipCreateFromHWND: window DCs are not connected to the GDI+ host yet (lane C handoff)");
+            const { hdc, release } = windowDC(hwnd >>> 0);
+            const { target, targetError, status } = hdcTarget(hdc);
+            if (status) return status;
+            writeUint(state, "GdipCreateFromHWND", out, mint({ kind: "graphics", hdc, release, target, targetError, ...graphicsDefaults(), saved: [] }));
+            return Ok;
+        }),
+        GdipDeleteGraphics: entry("GdipDeleteGraphics", (state, handle) => {
+            const graphics = objectOf(handle, "graphics");
+            if (!graphics) return InvalidParameter;
+            if (graphics.dcOut) return ObjectBusy;
+            graphics.release?.();
+            objects.delete(handle >>> 0);
+            return Ok;
+        }),
+        GdipGetDC: entry("GdipGetDC", (state, handle, out) => {
+            const graphics = objectOf(handle, "graphics");
+            if (!graphics || (out >>> 0) === 0) return InvalidParameter;
+            if (graphics.dcOut) return ObjectBusy;
+            // A bitmap's Graphics lends a DC over a copy of its pixels (gdiplus-images.mjs).
+            const hdc = graphics.lendDC ? graphics.lendDC(state) : graphics.hdc;
+            if (!hdc) throw Error("StandardWasm gdiplus!GdipGetDC: a Graphics from GdipCreateFromHWND(NULL) (the desktop) has no DC in the browser host");
+            graphics.dcOut = hdc;
+            writeUint(state, "GdipGetDC", out, hdc);
+            return Ok;
+        }),
+        GdipReleaseDC: entry("GdipReleaseDC", (state, handle, hdc) => {
+            const graphics = objectOf(handle, "graphics");
+            if (!graphics) return InvalidParameter;
+            if (!graphics.dcOut || (hdc >>> 0) !== graphics.dcOut) return InvalidParameter;
+            graphics.returnDC?.(state, hdc >>> 0);
+            graphics.dcOut = false;
+            return Ok;
+        }),
+        GdipSaveGraphics: withGraphics("GdipSaveGraphics", (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            const token = nextState++;
+            graphics.saved.push({ token, state: snapshot(graphics) });
+            writeUint(state, "GdipSaveGraphics", out, token);
+            return Ok;
+        }),
+        GdipRestoreGraphics: withGraphics("GdipRestoreGraphics", (state, graphics, token) => {
+            const index = graphics.saved.findIndex(entry => entry.token === token >>> 0);
+            // An unknown or already restored state is ignored, as in GDI+.
+            if (index < 0) return Ok;
+            Object.assign(graphics, graphics.saved[index].state);
+            graphics.saved.length = index;
+            return Ok;
+        }),
+
+        GdipGetWorldTransform: withGraphics("GdipGetWorldTransform", (state, graphics, matrix) => {
+            const target = objectOf(matrix, "matrix");
+            if (!target) return InvalidParameter;
+            target.elements = [...graphics.world];
+            return Ok;
+        }),
+        GdipSetWorldTransform: withGraphics("GdipSetWorldTransform", (state, graphics, matrix) => {
+            const source = objectOf(matrix, "matrix");
+            if (!source) return InvalidParameter;
+            graphics.world = [...source.elements];
+            return Ok;
+        }),
+        GdipResetWorldTransform: withGraphics("GdipResetWorldTransform", (state, graphics) => { graphics.world = Raster.identity(); return Ok; }),
+        GdipTranslateWorldTransform: withGraphics("GdipTranslateWorldTransform", (state, graphics, dx, dy, mode) => {
+            if (mode !== 0 && mode !== 1) return InvalidParameter;
+            graphics.world = order(graphics.world, [1, 0, 0, 1, dx, dy], mode);
+            return Ok;
+        }),
+        GdipScaleWorldTransform: withGraphics("GdipScaleWorldTransform", (state, graphics, sx, sy, mode) => {
+            if (mode !== 0 && mode !== 1) return InvalidParameter;
+            graphics.world = order(graphics.world, [sx, 0, 0, sy, 0, 0], mode);
+            return Ok;
+        }),
+        GdipMultiplyWorldTransform: withGraphics("GdipMultiplyWorldTransform", (state, graphics, matrix, mode) => {
+            const source = objectOf(matrix, "matrix");
+            if (!source || (mode !== 0 && mode !== 1)) return InvalidParameter;
+            graphics.world = order(graphics.world, source.elements, mode);
+            return Ok;
+        }),
+        GdipSetPageUnit: withGraphics("GdipSetPageUnit", (state, graphics, unit) => {
+            if (unit <= UnitWorld || unit > UnitMillimeter) return InvalidParameter;
+            graphics.pageUnit = unit;
+            return Ok;
+        }),
+        GdipGetPageUnit: getter("GdipGetPageUnit", "pageUnit"),
+        GdipSetPageScale: withGraphics("GdipSetPageScale", (state, graphics, scale) => {
+            if (!(scale > 0) || scale > 1000000000) return InvalidParameter;
+            graphics.pageScale = scale;
+            return Ok;
+        }),
+        GdipGetPageScale: withGraphics("GdipGetPageScale", (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            writeFloat(state, "GdipGetPageScale", out, graphics.pageScale);
+            return Ok;
+        }),
+        GdipSetSmoothingMode: withGraphics("GdipSetSmoothingMode", (state, graphics, mode) => {
+            if (mode === 5) throw Error("StandardWasm gdiplus!GdipSetSmoothingMode: SmoothingModeAntiAlias8x8 is not implemented");
+            if (mode < 0 || mode > 4) return InvalidParameter;
+            // Default and HighSpeed read back as None, HighQuality as AntiAlias.
+            graphics.smoothing = mode === 0 || mode === 1 ? 3 : mode === 2 ? 4 : mode;
+            return Ok;
+        }),
+        GdipGetSmoothingMode: getter("GdipGetSmoothingMode", "smoothing"),
+        GdipSetPixelOffsetMode: withGraphics("GdipSetPixelOffsetMode", (state, graphics, mode) => {
+            if (mode < 0 || mode > 4) return InvalidParameter;
+            graphics.pixelOffset = mode;
+            return Ok;
+        }),
+        GdipGetPixelOffsetMode: getter("GdipGetPixelOffsetMode", "pixelOffset"),
+        GdipSetInterpolationMode: withGraphics("GdipSetInterpolationMode", (state, graphics, mode) => {
+            if (mode < 0 || mode > 7) return InvalidParameter;
+            // Default and Low mean Bilinear, High means HighQualityBicubic.
+            graphics.interpolation = mode === 0 || mode === 1 ? 3 : mode === 2 ? 7 : mode;
+            return Ok;
+        }),
+        GdipGetInterpolationMode: getter("GdipGetInterpolationMode", "interpolation"),
+        GdipSetTextRenderingHint: withGraphics("GdipSetTextRenderingHint", setter("textHint", mode => mode >= 0 && mode <= 5)),
+        GdipGetTextRenderingHint: getter("GdipGetTextRenderingHint", "textHint"),
+        GdipGetDpiX: withGraphics("GdipGetDpiX", (state, graphics, out) => { writeFloat(state, "GdipGetDpiX", out, dpi); return Ok; }),
+        GdipGetDpiY: withGraphics("GdipGetDpiY", (state, graphics, out) => { writeFloat(state, "GdipGetDpiY", out, dpi); return Ok; }),
+        // A 32-bpp target represents every color exactly.
+        GdipGetNearestColor: withGraphics("GdipGetNearestColor", (state, graphics, address) => (address >>> 0) === 0 ? InvalidParameter : Ok),
+        GdipGraphicsClear: withGraphics("GdipGraphicsClear", (state, graphics, argb) => {
+            const bounds = targetBounds(graphics, "GdipGraphicsClear");
+            const mask = Raster.fillMask([[[bounds[0], bounds[1]], [bounds[2], bounds[1]], [bounds[2], bounds[3]], [bounds[0], bounds[3]]]],
+                { clipBounds: bounds });
+            const color = argb >>> 0, opaque = color >>> 24 === 255 && graphics.target.gdi === true;
+            // Clear copies the premultiplied color, without blending; an opaque color takes GDI's path.
+            const [a, r, g, b] = Raster.premultiply(color);
+            const { surface, origin: [ox, oy], offset: [dx, dy] } = graphics.target;
+            const test = clipTest(graphics);
+            const pixels = surface.read(0, 0, surface.width, surface.height);
+            let changed = false;
+            for (let y = mask.top; y < mask.top + mask.height; y++)
+                for (let x = mask.left; x < mask.left + mask.width; x++) {
+                    const sx = x + dx + ox, sy = y + dy + oy;
+                    if (sx < 0 || sy < 0 || sx >= surface.width || sy >= surface.height || !test(x, y)) continue;
+                    pixels[sy * surface.width + sx] = opaque ? (color & 0xffffff) >>> 0 : ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+                    changed = true;
+                }
+            if (changed) surface.write(0, 0, surface.width, surface.height, pixels);
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- clipping
+        GdipSetClipRect: withGraphics("GdipSetClipRect", (state, graphics, x, y, width, height, mode) => {
+            return setClip(graphics, transformRegion({ rect: normalized(x, y, width, height) }, deviceMatrix(graphics)), mode);
+        }),
+        GdipSetClipRegion: withGraphics("GdipSetClipRegion", (state, graphics, handle, mode) => {
+            const region = objectOf(handle, "region");
+            if (!region) return InvalidParameter;
+            return setClip(graphics, transformRegion(region.shape, deviceMatrix(graphics)), mode);
+        }),
+        GdipResetClip: withGraphics("GdipResetClip", (state, graphics) => { graphics.clip = null; return Ok; }),
+        GdipGetClip: withGraphics("GdipGetClip", (state, graphics, handle) => {
+            const region = objectOf(handle, "region");
+            if (!region) return InvalidParameter;
+            const inverse = Raster.invert(deviceMatrix(graphics));
+            region.shape = graphics.clip ? transformRegion(graphics.clip, inverse) : infiniteRegion();
+            return Ok;
+        }),
+        GdipTranslateClip: withGraphics("GdipTranslateClip", (state, graphics, dx, dy) => {
+            if (!graphics.clip || isInfinite(graphics.clip)) return Ok;
+            const m = deviceMatrix(graphics);
+            const [ox, oy] = [dx * m[0] + dy * m[2], dx * m[1] + dy * m[3]];
+            graphics.clip = transformRegion(graphics.clip, [1, 0, 0, 1, ox, oy]);
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- matrices
+        GdipCreateMatrix: entry("GdipCreateMatrix", (state, out) => createInto("GdipCreateMatrix", out, { kind: "matrix", elements: Raster.identity() })(state)),
+        GdipCreateMatrix2: entry("GdipCreateMatrix2", (state, m11, m12, m21, m22, dx, dy, out) =>
+            createInto("GdipCreateMatrix2", out, { kind: "matrix", elements: [m11, m12, m21, m22, dx, dy] })(state)),
+        GdipDeleteMatrix: deleter("GdipDeleteMatrix", "matrix"),
+        GdipTranslateMatrix: entry("GdipTranslateMatrix", (state, handle, dx, dy, mode) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix || (mode !== 0 && mode !== 1)) return InvalidParameter;
+            matrix.elements = order(matrix.elements, [1, 0, 0, 1, dx, dy], mode).map(f32);
+            return Ok;
+        }),
+        GdipSetMatrixElements: entry("GdipSetMatrixElements", (state, handle, m11, m12, m21, m22, dx, dy) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix) return InvalidParameter;
+            matrix.elements = [m11, m12, m21, m22, dx, dy];
+            return Ok;
+        }),
+        GdipGetMatrixElements: entry("GdipGetMatrixElements", (state, handle, out) => {
+            const matrix = objectOf(handle, "matrix");
+            if (!matrix || (out >>> 0) === 0) return InvalidParameter;
+            const data = view(state, "GdipGetMatrixElements", out, 24);
+            matrix.elements.forEach((value, i) => data.setFloat32(4 * i, value, true));
+            return Ok;
+        }),
+        GdipIsMatrixEqual: entry("GdipIsMatrixEqual", (state, first, second, out) => {
+            const a = objectOf(first, "matrix"), b = objectOf(second, "matrix");
+            if (!a || !b || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipIsMatrixEqual", out, a.elements.every((v, i) => f32(v) === f32(b.elements[i])) ? 1 : 0);
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- brushes
+        GdipCreateSolidFill: entry("GdipCreateSolidFill", (state, argb, out) =>
+            createInto("GdipCreateSolidFill", out, { kind: "solid", color: argb >>> 0 })(state)),
+        GdipSetSolidFillColor: entry("GdipSetSolidFillColor", (state, handle, argb) => {
+            const brush = objectOf(handle, "solid");
+            if (!brush) return InvalidParameter;
+            brush.color = argb >>> 0;
+            return Ok;
+        }),
+        GdipGetSolidFillColor: entry("GdipGetSolidFillColor", (state, handle, out) => {
+            const brush = objectOf(handle, "solid");
+            if (!brush || (out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipGetSolidFillColor", out, brush.color);
+            return Ok;
+        }),
+        GdipCreateLineBrushFromRect: entry("GdipCreateLineBrushFromRect", (state, rect, color1, color2, mode, wrap, out) => {
+            if ((rect >>> 0) === 0 || (out >>> 0) === 0) return InvalidParameter;
+            const [x, y, width, height] = readFloats(state, "GdipCreateLineBrushFromRect", rect, 4);
+            // Windows' order and codes: a clamping wrap is invalid; a bad mode or an empty
+            // rectangle fails creation with OutOfMemory.
+            if (wrap < 0 || wrap > 3) return InvalidParameter;
+            if (mode < 0 || mode > 3 || width === 0 || height === 0) return OutOfMemory;
+            if (wrap !== 0)
+                throw Error("StandardWasm gdiplus!GdipCreateLineBrushFromRect: wrap mode " + wrap + " (flipped tiling) is not implemented");
+            writeUint(state, "GdipCreateLineBrushFromRect", out, mint({ kind: "linear", rect: [x, y, width, height],
+                colors: [color1 >>> 0, color2 >>> 0], mode, wrap, transform: Raster.identity() }));
+            return Ok;
+        }),
+        GdipTranslateLineTransform: entry("GdipTranslateLineTransform", (state, handle, dx, dy, mode) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (mode !== 0 && mode !== 1)) return InvalidParameter;
+            brush.transform = order(brush.transform, [1, 0, 0, 1, dx, dy], mode);
+            return Ok;
+        }),
+        GdipDeleteBrush: entry("GdipDeleteBrush", (state, handle) => {
+            if (!objectOf(handle, ...brushKinds)) return InvalidParameter;
+            objects.delete(handle >>> 0);
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- pens
+        GdipCreatePen1: entry("GdipCreatePen1", (state, argb, width, unit, out) => {
+            if ((out >>> 0) === 0 || !validUnit(unit) || unit === UnitDisplay) return InvalidParameter;
+            writeUint(state, "GdipCreatePen1", out, mint(newPen({ kind: "solid", color: argb >>> 0 }, width, unit)));
+            return Ok;
+        }),
+        GdipCreatePen2: entry("GdipCreatePen2", (state, brushHandle, width, unit, out) => {
+            const brush = objectOf(brushHandle, ...brushKinds);
+            if (!brush || (out >>> 0) === 0 || !validUnit(unit) || unit === UnitDisplay) return InvalidParameter;
+            // The pen keeps its own copy of the brush, as GDI+ clones it.
+            writeUint(state, "GdipCreatePen2", out, mint(newPen(structuredClone(brush), width, unit)));
+            return Ok;
+        }),
+        GdipDeletePen: deleter("GdipDeletePen", "pen"),
+        GdipSetPenColor: entry("GdipSetPenColor", (state, handle, argb) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen) return InvalidParameter;
+            pen.brush = { kind: "solid", color: argb >>> 0 };
+            return Ok;
+        }),
+        GdipSetPenDashStyle: entry("GdipSetPenDashStyle", (state, handle, style) => {
+            const pen = objectOf(handle, "pen");
+            // Windows accepts any style from Custom (5) up and keeps the custom dash array for it.
+            if (!pen || style < 0) return InvalidParameter;
+            pen.dashStyle = Math.min(style, 5);
+            pen.dashArray = [[], [3, 1], [1, 1], [3, 1, 1, 1], [3, 1, 1, 1, 1, 1], pen.dashArray][pen.dashStyle];
+            return Ok;
+        }),
+        GdipSetPenDashArray: entry("GdipSetPenDashArray", (state, handle, dashes, count) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen || (dashes >>> 0) === 0 || count <= 0) return InvalidParameter;
+            const values = readFloats(state, "GdipSetPenDashArray", dashes, count);
+            if (values.some(v => !(v > 0))) return InvalidParameter;
+            pen.dashArray = values;
+            pen.dashStyle = 5;
+            return Ok;
+        }),
+        GdipSetPenDashOffset: entry("GdipSetPenDashOffset", (state, handle, offset) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen) return InvalidParameter;
+            pen.dashOffset = offset;
+            return Ok;
+        }),
+        GdipGetPenDashCount: entry("GdipGetPenDashCount", (state, handle, out) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetPenDashCount", out, pen.dashStyle === 0 ? 0 : pen.dashArray.length);
+            return Ok;
+        }),
+        GdipSetPenMode: entry("GdipSetPenMode", (state, handle, mode) => {
+            const pen = objectOf(handle, "pen");
+            // Center, Inset, Outset, Left and Right are all accepted; only Center draws yet.
+            if (!pen || mode < 0 || mode > 4) return InvalidParameter;
+            pen.alignment = mode;
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- drawing
+        GdipFillRectangle: withGraphics("GdipFillRectangle", (state, graphics, brushHandle, x, y, width, height) => {
+            const brush = objectOf(brushHandle, ...brushKinds);
+            if (!brush) return InvalidParameter;
+            return fillRects(graphics, brush, [[x, y, width, height]], "GdipFillRectangle");
+        }),
+        GdipFillRectangles: withGraphics("GdipFillRectangles", (state, graphics, brushHandle, rects, count) => {
+            const brush = objectOf(brushHandle, ...brushKinds);
+            if (!brush || (rects >>> 0) === 0 || count <= 0) return InvalidParameter;
+            const values = readFloats(state, "GdipFillRectangles", rects, 4 * count);
+            return fillRects(graphics, brush, Array.from({ length: count }, (_, i) => values.slice(4 * i, 4 * i + 4)), "GdipFillRectangles");
+        }),
+        GdipFillRectanglesI: withGraphics("GdipFillRectanglesI", (state, graphics, brushHandle, rects, count) => {
+            const brush = objectOf(brushHandle, ...brushKinds);
+            if (!brush || (rects >>> 0) === 0 || count <= 0) return InvalidParameter;
+            const values = readInts(state, "GdipFillRectanglesI", rects, 4 * count);
+            return fillRects(graphics, brush, Array.from({ length: count }, (_, i) => values.slice(4 * i, 4 * i + 4)), "GdipFillRectanglesI");
+        }),
+        GdipFillPolygon: withGraphics("GdipFillPolygon", (state, graphics, brushHandle, points, count, fillMode) =>
+            fillPolygonEntry(state, graphics, brushHandle, points, count, fillMode, "GdipFillPolygon", readFloats)),
+        GdipFillPolygonI: withGraphics("GdipFillPolygonI", (state, graphics, brushHandle, points, count, fillMode) =>
+            fillPolygonEntry(state, graphics, brushHandle, points, count, fillMode, "GdipFillPolygonI", readInts)),
+        GdipFillEllipse: withGraphics("GdipFillEllipse", (state, graphics, brushHandle, x, y, width, height) => {
+            const brush = objectOf(brushHandle, ...brushKinds);
+            if (!brush) return InvalidParameter;
+            const polygons = flattenPath({ figures: [ellipseFigure(x, y, width, height)] }, deviceMatrix(graphics), flattenTolerance(graphics));
+            return fillPolygons(graphics, brush, polygons.map(f => f.points), false, "GdipFillEllipse", false);
+        }),
+        GdipFillPath: withGraphics("GdipFillPath", (state, graphics, brushHandle, pathHandle) => {
+            const brush = objectOf(brushHandle, ...brushKinds), path = objectOf(pathHandle, "path");
+            if (!brush || !path) return InvalidParameter;
+            const m = deviceMatrix(graphics);
+            const polygons = flattenPath(path, m, flattenTolerance(graphics)).map(f => f.points);
+            return fillPolygons(graphics, brush, polygons, path.fillMode === 1, "GdipFillPath", Raster.isAxisAligned(m) && isRectanglePath(path));
+        }),
+        GdipDrawLine: withGraphics("GdipDrawLine", (state, graphics, penHandle, x1, y1, x2, y2) => {
+            const pen = objectOf(penHandle, "pen");
+            if (!pen) return InvalidParameter;
+            return strokeFigures(graphics, pen, [{ points: [[x1, y1], [x2, y2]], closed: false }], "GdipDrawLine");
+        }),
+        GdipDrawLines: withGraphics("GdipDrawLines", (state, graphics, penHandle, points, count) =>
+            drawLinesEntry(state, graphics, penHandle, points, count, "GdipDrawLines", readFloats)),
+        GdipDrawLinesI: withGraphics("GdipDrawLinesI", (state, graphics, penHandle, points, count) =>
+            drawLinesEntry(state, graphics, penHandle, points, count, "GdipDrawLinesI", readInts)),
+        GdipDrawRectangle: withGraphics("GdipDrawRectangle", (state, graphics, penHandle, x, y, width, height) => {
+            const pen = objectOf(penHandle, "pen");
+            if (!pen) return InvalidParameter;
+            // An empty or inverted rectangle draws nothing.
+            if (!(width > 0 && height > 0)) return Ok;
+            return strokeFigures(graphics, pen, [{ points: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]], closed: true }],
+                "GdipDrawRectangle");
+        }),
+        GdipDrawEllipse: withGraphics("GdipDrawEllipse", (state, graphics, penHandle, x, y, width, height) => {
+            const pen = objectOf(penHandle, "pen");
+            if (!pen) return InvalidParameter;
+            return strokeFigures(graphics, pen, flattenPath({ figures: [ellipseFigure(x, y, width, height)] }, deviceMatrix(graphics),
+                flattenTolerance(graphics)), "GdipDrawEllipse", true);
+        }),
+        GdipDrawPath: withGraphics("GdipDrawPath", (state, graphics, penHandle, pathHandle) => {
+            const pen = objectOf(penHandle, "pen"), path = objectOf(pathHandle, "path");
+            if (!pen || !path) return InvalidParameter;
+            return strokeFigures(graphics, pen, flattenPath(path, deviceMatrix(graphics), flattenTolerance(graphics)), "GdipDrawPath", true);
+        }),
+
+        // ---------------------------------------------------- paths
+        GdipCreatePath: entry("GdipCreatePath", (state, fillMode, out) => {
+            // Windows accepts any fill mode value here; only FillModeWinding (1) fills by winding.
+            if ((out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipCreatePath", out, mint({ kind: "path", fillMode, figures: [] }));
+            return Ok;
+        }),
+        GdipDeletePath: deleter("GdipDeletePath", "path"),
+        GdipStartPathFigure: entry("GdipStartPathFigure", (state, handle) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            const figure = path.figures.at(-1);
+            if (figure && figure.points.length) figure.ended = true;
+            return Ok;
+        }),
+        GdipClosePathFigure: entry("GdipClosePathFigure", (state, handle) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            const figure = path.figures.at(-1);
+            if (figure && figure.points.length && !figure.ended) figure.closed = true;
+            return Ok;
+        }),
+        GdipAddPathLine: entry("GdipAddPathLine", (state, handle, x1, y1, x2, y2) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            addPoints(path, [[x1, y1], [x2, y2]], 1);
+            return Ok;
+        }),
+        GdipAddPathArc: entry("GdipAddPathArc", (state, handle, x, y, width, height, start, sweep) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            if (width <= 0 || height <= 0) return InvalidParameter;
+            addPoints(path, Raster.arcBeziers(x, y, width, height, start, sweep), 3);
+            return Ok;
+        }),
+        GdipAddPathRectangle: entry("GdipAddPathRectangle", (state, handle, x, y, width, height) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            if (width <= 0 || height <= 0) return Ok;
+            path.figures.push({ points: [[x, y], [x + width, y], [x + width, y + height], [x, y + height]], types: [0, 1, 1, 1], closed: true });
+            return Ok;
+        }),
+        GdipAddPathEllipse: entry("GdipAddPathEllipse", (state, handle, x, y, width, height) => {
+            const path = objectOf(handle, "path");
+            if (!path) return InvalidParameter;
+            path.figures.push(ellipseFigure(x, y, width, height));
+            return Ok;
+        }),
+
+        // ---------------------------------------------------- regions
+        GdipCreateRegion: entry("GdipCreateRegion", (state, out) => createInto("GdipCreateRegion", out, { kind: "region", shape: infiniteRegion() })(state)),
+        GdipCreateRegionRect: entry("GdipCreateRegionRect", (state, rect, out) => {
+            if ((rect >>> 0) === 0 || (out >>> 0) === 0) return InvalidParameter;
+            const [x, y, width, height] = readFloats(state, "GdipCreateRegionRect", rect, 4);
+            writeUint(state, "GdipCreateRegionRect", out, mint({ kind: "region", shape: { rect: [x, y, width, height] } }));
+            return Ok;
+        }),
+        GdipCloneRegion: entry("GdipCloneRegion", (state, handle, out) => {
+            const region = objectOf(handle, "region");
+            if (!region || (out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipCloneRegion", out, mint({ kind: "region", shape: structuredClone(region.shape) }));
+            return Ok;
+        }),
+        GdipDeleteRegion: deleter("GdipDeleteRegion", "region"),
+        GdipCombineRegionRect: entry("GdipCombineRegionRect", (state, handle, rect, mode) => {
+            const region = objectOf(handle, "region");
+            if (!region || (rect >>> 0) === 0) return InvalidParameter;
+            const [x, y, width, height] = readFloats(state, "GdipCombineRegionRect", rect, 4);
+            const combined = combineRegions(region.shape, { rect: normalized(x, y, width, height) }, mode, "GdipCombineRegionRect");
+            if (!combined) return InvalidParameter;
+            region.shape = combined;
+            return Ok;
+        }),
+        GdipCombineRegionRegion: entry("GdipCombineRegionRegion", (state, handle, otherHandle, mode) => {
+            const region = objectOf(handle, "region"), other = objectOf(otherHandle, "region");
+            if (!region || !other) return InvalidParameter;
+            const combined = combineRegions(region.shape, other.shape, mode, "GdipCombineRegionRegion");
+            if (!combined) return InvalidParameter;
+            region.shape = combined;
+            return Ok;
+        }),
+        GdipTranslateRegion: entry("GdipTranslateRegion", (state, handle, dx, dy) => {
+            const region = objectOf(handle, "region");
+            if (!region) return InvalidParameter;
+            if (!isInfinite(region.shape)) region.shape = transformRegion(region.shape, [1, 0, 0, 1, dx, dy]);
+            return Ok;
+        }),
+        GdipIsInfiniteRegion: entry("GdipIsInfiniteRegion", (state, handle, graphicsHandle, out) => {
+            const region = objectOf(handle, "region");
+            if (!region || !objectOf(graphicsHandle, "graphics") || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipIsInfiniteRegion", out, isInfinite(region.shape) ? 1 : 0);
+            return Ok;
+        }),
+        GdipIsEmptyRegion: entry("GdipIsEmptyRegion", (state, handle, graphicsHandle, out) => {
+            const region = objectOf(handle, "region");
+            if (!region || !objectOf(graphicsHandle, "graphics") || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipIsEmptyRegion", out, regionEmpty(region.shape, "GdipIsEmptyRegion") ? 1 : 0);
+            return Ok;
+        }),
+        GdipGetRegionBounds: entry("GdipGetRegionBounds", (state, handle, graphicsHandle, out) => {
+            const region = objectOf(handle, "region");
+            if (!region || !objectOf(graphicsHandle, "graphics") || (out >>> 0) === 0) return InvalidParameter;
+            const data = view(state, "GdipGetRegionBounds", out, 16);
+            regionBounds(region.shape, "GdipGetRegionBounds").forEach((value, i) => data.setFloat32(4 * i, value, true));
+            return Ok;
+        }),
+        GdipGetRegionHRgn: entry("GdipGetRegionHRgn", (state, handle, graphicsHandle, out) => {
+            const region = objectOf(handle, "region");
+            const graphics = graphicsHandle >>> 0 ? objectOf(graphicsHandle, "graphics") : undefined;
+            if (!region || ((graphicsHandle >>> 0) && !graphics) || (out >>> 0) === 0) return InvalidParameter;
+            if (isInfinite(region.shape)) { writeUint(state, "GdipGetRegionHRgn", out, 0); return Ok; }
+            const device = graphics ? transformRegion(region.shape, deviceMatrix(graphics)) : region.shape;
+            if (device.polygons) throw Error("StandardWasm gdiplus!GdipGetRegionHRgn: rotated or sheared regions are not implemented");
+            // Pixel rows of the region, sampled at pixel centers as GDI+ rasterizes it.
+            const rects = pixelRects(rectsOf(device, "GdipGetRegionHRgn"));
+            const make = gdi.registry["gdi32!CreateRectRgn"], combine = gdi.registry["gdi32!CombineRgn"];
+            const hrgn = make(state, 0, 0, 0, 0);
+            for (const [l, t, r, b] of rects) {
+                const piece = make(state, l, t, r, b);
+                combine(state, hrgn, hrgn, piece, 2);
+                gdi.registry["gdi32!DeleteObject"](state, piece);
+            }
+            writeUint(state, "GdipGetRegionHRgn", out, hrgn);
+            return Ok;
+        })
+    };
+
+    function setClip(graphics, region, mode) {
+        if (mode < 0 || mode > 5) return InvalidParameter;
+        const current = graphics.clip ?? infiniteRegion();
+        const combined = combineRegions(current, region, mode, "GdipSetClip");
+        graphics.clip = combined;
+        return Ok;
+    }
+
+    function fillRects(graphics, brush, rects, entryName) {
+        const m = deviceMatrix(graphics);
+        // Empty and negative rectangles draw nothing.
+        const kept = rects.filter(([, , w, h]) => w > 0 && h > 0);
+        if (!kept.length) return Ok;
+        const polygons = kept.map(([x, y, w, h]) => rectPolygon(m, x, y, w, h));
+        return fillPolygons(graphics, brush, polygons, true, entryName, Raster.isAxisAligned(m));
+    }
+
+    function fillPolygonEntry(state, graphics, brushHandle, points, count, fillMode, entryName, read) {
+        const brush = objectOf(brushHandle, ...brushKinds);
+        if (!brush || (points >>> 0) === 0 || count <= 0 || (fillMode !== 0 && fillMode !== 1)) return InvalidParameter;
+        const values = read(state, entryName, points, 2 * count);
+        const m = deviceMatrix(graphics);
+        const world = Array.from({ length: count }, (_, i) => [values[2 * i], values[2 * i + 1]]);
+        const polygon = world.map(([x, y]) => Raster.apply(m, x, y));
+        const path = { figures: [{ points: world, types: world.map((_, i) => i ? 1 : 0), closed: true }] };
+        return fillPolygons(graphics, brush, [polygon], fillMode === 1, entryName, Raster.isAxisAligned(m) && isRectanglePath(path));
+    }
+
+    function drawLinesEntry(state, graphics, penHandle, points, count, entryName, read) {
+        const pen = objectOf(penHandle, "pen");
+        if (!pen || (points >>> 0) === 0 || count <= 1) return InvalidParameter;
+        const values = read(state, entryName, points, 2 * count);
+        return strokeFigures(graphics, pen, [{ points: Array.from({ length: count }, (_, i) => [values[2 * i], values[2 * i + 1]]), closed: false }], entryName);
+    }
+
+    // GDI+ builds an ellipse from four Beziers, one per quadrant, starting at the right.
+    function ellipseFigure(x, y, width, height) {
+        const points = Raster.arcBeziers(x, y, width, height, 0, 360);
+        return { points, types: points.map((_, i) => i ? 3 : 0), closed: true };
+    }
+
+    // The context extensions share. Coordinates: deviceMatrix(graphics) maps world to GDI+ device
+    // pixels. compositeMask(graphics, mask, shade, fast) draws through the Graphics' target and
+    // clips. Statuses are the GpStatus values.
+    const context = {
+        // iconImage(hicon) from icon-host.mjs (decision 0139), for GdipCreateBitmapFromHICON.
+        gdi, iconImage, callbacks, Raster, Region, status: { Ok, GenericError, InvalidParameter, OutOfMemory, ObjectBusy, NotImplemented, WrongState },
+        entry, withGraphics, objectOf, mint, release: handle => objects.delete(handle >>> 0),
+        view, writeInt, writeUint, writeFloat, readFloats, readInts,
+        deviceMatrix, antialiased, pixelShift, targetBounds, clipTest, shaderOf, approximate,
+        // A new Graphics over a target ({ surface, origin, clip, offset }, gdi: false), with the
+        // usual defaults, plus extra fields such as lendDC/returnDC hooks.
+        // A brush kind an extension owns: shader(graphics, brush, entry) returns shade(x, y) like
+        // shaderOf's, and fills, pens and GdipDeleteBrush then accept it.
+        addBrushKind: (kind, shader) => { brushKinds.push(kind); brushShaders.set(kind, shader); },
+        newGraphics: (target, extra = {}) => mint({ kind: "graphics", hdc: 0, target, ...graphicsDefaults(), saved: [], ...extra }),
+        compositeMask: (graphics, mask, shade, fast = false) => Raster.compositeMask(graphics.target, mask, shade, clipTest(graphics), fast)
+    };
+    for (const extend of [createGdiplusImages, ...extensions]) {
+        for (const [name, fn] of Object.entries(extend(context))) {
+            if (Object.hasOwn(api, name)) throw Error("StandardWasm GDI+ extension redefines gdiplus!" + name);
+            api[name] = fn;
+        }
+    }
+    const registry = Object.create(null);
+    for (const [name, fn] of Object.entries(api)) registry["gdiplus!" + name] = fn;
+    return { registry, debug: { objectCount: () => objects.size } };
+}

@@ -13,6 +13,8 @@
   <ItemGroup>
     <!-- tools/Win32Recorder is a separate Windows program (records the host's reference values). -->
     <Compile Remove="tools\**" />
+    <!-- WinWAM's Win32 hosts (JavaScript), published next to the app as wwwroot/win32-host/. -->
+    <Content Include="$(RepoRoot)winwam\win32-host\src\**" Link="wwwroot\win32-host\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Reference Include="System.Windows.Forms" HintPath="$(WinDesktop)System.Windows.Forms.dll" />
     <Reference Include="System.Windows.Forms.Primitives" HintPath="$(WinDesktop)System.Windows.Forms.Primitives.dll" />
     <Reference Include="System.Drawing.Common" HintPath="$(WinDesktop)System.Drawing.Common.dll" />

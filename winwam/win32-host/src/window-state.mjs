@@ -1,0 +1,1237 @@
+import { defaultActivationMessage } from "./window-activation.mjs";
+import { getNonClientInsets } from "./window-rect.mjs";
+import { defaultControlMessage } from "./control-colors.mjs";
+import { defaultUiStateMessage } from "./ui-state.mjs";
+
+const disabledStyle = 0x08000000; // WS_DISABLED
+const childStyle = 0x40000000; // WS_CHILD
+const visibleStyle = 0x10000000; // WS_VISIBLE
+const setFocusMessage = 0x0007; // WM_SETFOCUS
+const killFocusMessage = 0x0008; // WM_KILLFOCUS
+const enableMessage = 0x000a; // WM_ENABLE
+const cancelModeMessage = 0x001f; // WM_CANCELMODE
+const userMessage = 0x0400; // WM_USER
+// Stage 441 (decision 0131): the activation sequence.
+const activateMessage = 0x0006, activateAppMessage = 0x001c, ncActivateMessage = 0x0086, getIconMessage = 0x007f;
+const windowPosChangingMessage = 0x0046, windowPosChangedMessage = 0x0047;
+const imeSetContextMessage = 0x0281, imeShowAll = 0xc000000f | 0; // ISC_SHOWUIALL
+const activationPositionFlags = 0x0003; // SWP_NOSIZE | SWP_NOMOVE
+const activatedPositionFlags = 0x180b; // SWP_NOSIZE | SWP_NOMOVE | SWP_NOREDRAW | SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE
+const noActivateFlag = 0x0010; // SWP_NOACTIVATE, for the owned windows an activation restacks
+// WM_NCACTIVATE's lParam on Windows is an internal handle when another window takes part in the
+// change and 0 otherwise. DefWindowProc only tests it for -1 (no repaint), so the host passes this
+// non-zero token.
+const ncActivateToken = 0x00010001;
+const systemMenuStyle = 0x00080000; // captionStyle is declared with the creation constants below
+
+const invalidWindow = 1400, invalidIndex = 1413, invalidParameter = 87;
+const procedureIndex = -4; // GWL_WNDPROC
+let nextOwnerId = 1;
+export const windowImportNames = [
+    "isWindow", "isWindowVisible", "isWindowEnabled", "enableWindow", "getWindowLongW", "getWindowLongPtrW", "setWindowLongW", "setWindowLongPtrW",
+    "getActiveWindow", "setActiveWindow", "getFocus", "setFocus"
+];
+
+export function createWindowState() {
+    const windows = new Map();
+    // HWND 0 is NULL and HWND_TOP and 1 is HWND_BOTTOM in SetWindowPos (Stage 494), so the launch's
+    // handles start at 2, as Windows never issues either value.
+    let nextHandle = 2;
+    let activeWindow = 0;
+    let reorderedWindows = false;
+    let focusedWindow = 0;
+    let focusChange = 0;
+    let messageRoot = 0;
+    let destroyedWindows = 0;
+    // Top-level windows, top first. A new window starts on top (decision 0128's presenter adapter,
+    // window-adapter.mjs); activation and ShowWindow reorder and notify through the same list.
+    const zOrder = [];
+    const topLevelListeners = new Set();
+    const isTopLevel = (handle, window) => handle !== messageRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
+    // Listeners run synchronously after the change. One that throws does not stop the others; its
+    // error is rethrown once every listener has run.
+    function notifyTopLevel(handle, kind) {
+        let failure;
+        for (const listener of [...topLevelListeners]) {
+            try {
+                listener(handle, kind);
+            } catch (error) {
+                failure ??= error;
+            }
+        }
+        if (failure) throw failure;
+    }
+    // Guest memory 0 for the WINDOWPOS of activation (useMemory); a page per nested activation.
+    let memory = null;
+    let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
+    let gdi, classState;
+    let displayCapabilities;
+    const frames = [];
+    let frameDepth = 0;
+    if (nextOwnerId > 0xfffffffe) throw new RangeError("Win32 window owner ID space is exhausted.");
+    // A launch currently owns one process and one GUI thread. These IDs
+    // belong to the guest, independent of the renderer's OS identities.
+    const owner = Object.freeze({ processId: nextOwnerId++, threadId: nextOwnerId++ });
+
+    const send = (handle, message, wparam, lparam) => windows.get(handle)?.dispatch?.(message, wparam, lparam);
+    // The other application's thread in WM_ACTIVATEAPP: never a launch thread, never 0.
+    const foreignThreadId = () => owner.threadId + 0x10000;
+
+    // The Stage 441 oracle: WM_KILLFOCUS, WM_IME_SETCONTEXT(FALSE) to the old focus, then
+    // WM_IME_SETCONTEXT(TRUE) and WM_SETFOCUS to the new one (DefWindowProc's WM_IME_SETCONTEXT
+    // sends the IME status notifications, window-activation.mjs).
+    function changeFocus(handle, notifySame = false) {
+        const previous = focusedWindow;
+        if (previous === handle && !notifySame) return previous;
+        const change = ++focusChange;
+        focusedWindow = handle;
+        // Both callbacks observe the new focus. A nested focus change or a
+        // destruction in the first callback supersedes this notification.
+        send(previous, killFocusMessage, handle, 0);
+        if (focusChange === change && windows.has(previous)) send(previous, imeSetContextMessage, 0, imeShowAll);
+        if (focusChange === change && windows.has(handle)) send(handle, imeSetContextMessage, 1, imeShowAll);
+        if (focusChange === change) send(handle, setFocusMessage, previous, 0);
+        return previous;
+    }
+
+    function within(handle, top) {
+        for (let remaining = windows.size; remaining > 0 && handle !== 0; remaining--) {
+            if (handle === top) return true;
+            const window = windows.get(handle);
+            if (!window || (window.style & childStyle) === 0) return false;
+            handle = window.attributes.parent >>> 0;
+        }
+        return false;
+    }
+
+    // WM_WINDOWPOSCHANGING/CHANGED for raising handle to the top of the z-order, in guest memory.
+    // inPositionChange: the activation runs inside a SetWindowPos that shows the window (Stage
+    // 442), which reports the move itself, so only WM_WINDOWPOSCHANGING is sent here.
+    // Stage 449: owned top-level windows. ownerOf is 0 for a child or an unowned window.
+    const ownerOf = handle => {
+        const window = windows.get(handle);
+        return window && (window.style & childStyle) === 0 ? window.attributes.owner >>> 0 : 0;
+    };
+    const ownedBy = handle => zOrder.filter(window => windows.has(window) && ownerOf(window) === handle);
+    function ownershipRoot(handle) {
+        for (let remaining = windows.size; remaining > 0; remaining--) {
+            const owner = ownerOf(handle);
+            if (owner === 0 || !windows.has(owner)) return handle;
+            handle = owner;
+        }
+        return handle;
+    }
+    // A window's ownership tree top-down: its owned windows (each with its own tree) in z-order,
+    // then the window. The Stage 449 oracle shows activation restacking exactly this way.
+    function ownershipOrder(handle, excluded) {
+        const order = [];
+        for (const owned of ownedBy(handle)) if (owned !== excluded) order.push(...ownershipOrder(owned, excluded));
+        order.push(handle);
+        return order;
+    }
+
+    // Stage 449: raising a window of an ownership tree restacks the whole tree at the top: the
+    // window with its owned windows first, then the rest of the tree from its root. Every window
+    // of the tree gets WM_WINDOWPOSCHANGING in that order (others with SWP_NOACTIVATE); the ones
+    // that must move get WM_WINDOWPOSCHANGED. A window moves when a window outside the tree is
+    // above it, or when it falls outside the longest run of the tree that keeps its order.
+    // hwndInsertAfter (also in WM_WINDOWPOSCHANGED) is the window's predecessor in the list, or the
+    // top (0 here; on Windows the last topmost window, another application's) for: the first
+    // window; the activated window when it is the tree's root; and the first window after the
+    // activated window's subtree when the rest of the tree does not move. This rule reproduces all
+    // five activations the Stage 449 oracle records; other tree shapes are not recorded.
+    function raiseGroup(handle, inPositionChange, frame, write) {
+        const root = ownershipRoot(handle);
+        const list = ownershipOrder(handle, 0);
+        const subtreeLength = list.length;
+        if (root !== handle) list.push(...ownershipOrder(root, handle));
+        const inList = new Set(list);
+        const old = zOrder.filter(window => windows.has(window));
+        const firstOutsider = old.findIndex(window => !inList.has(window));
+        const moved = new Set(old.filter((window, index) => inList.has(window) && firstOutsider >= 0 && index > firstOutsider));
+        // The longest subsequence of the new order that keeps the old order stays put.
+        const kept = list.filter(window => !moved.has(window));
+        const position = new Map(old.map((window, index) => [window, index]));
+        const lengths = kept.map(() => 1), previous = kept.map(() => -1);
+        for (let i = 0; i < kept.length; i++)
+            for (let j = 0; j < i; j++)
+                if (position.get(kept[j]) < position.get(kept[i]) && lengths[j] + 1 > lengths[i]) { lengths[i] = lengths[j] + 1; previous[i] = j; }
+        const still = new Set();
+        for (let i = lengths.length ? lengths.indexOf(Math.max(...lengths)) : -1; i >= 0; i = previous[i]) still.add(kept[i]);
+        for (const window of kept) if (!still.has(window)) moved.add(window);
+        const restMoves = list.slice(subtreeLength).some(window => moved.has(window));
+        const insertAfter = list.map((window, index) =>
+            index === 0 || (window === handle && handle === root) || (index === subtreeLength && !restMoves) ? 0 : list[index - 1]);
+        list.forEach((window, index) => {
+            const request = [window, insertAfter[index], 0, 0, 0, 0,
+                window === handle ? activationPositionFlags : activationPositionFlags | noActivateFlag];
+            write(request);
+            send(window, windowPosChangingMessage, 0, frame);
+            const view = new DataView(memory.buffer);
+            if (request.some((value, i) => view.getInt32(frame + 4 * i, true) !== value))
+                throw Error("StandardWasm: WM_WINDOWPOSCHANGING that changes an activation's z-order move is not implemented by this host");
+        });
+        zOrder.splice(0, zOrder.length, ...list, ...zOrder.filter(window => !inList.has(window)));
+        reorderedWindows = true;
+        for (const window of list) if (moved.has(window)) notifyTopLevel(window, "zorder");
+        for (const [index, window] of list.entries()) {
+            if (!moved.has(window) || !windows.has(window) || (inPositionChange && window === handle)) continue;
+            const outer = windows.get(window).geometry?.outer ?? [0, 0, 0, 0];
+            write([window, insertAfter[index], outer[0], outer[1], outer[2] - outer[0], outer[3] - outer[1],
+                window === handle ? activatedPositionFlags : activatedPositionFlags | noActivateFlag]);
+            send(window, windowPosChangedMessage, 0, frame);
+        }
+    }
+
+    function raise(handle, inPositionChange = false) {
+        // A module without linear memory cannot dereference lParam, so the host's own page keeps
+        // the sequence complete for it (resource-host.mjs lends memory 0 whenever there is one).
+        if (!(memory instanceof WebAssembly.Memory)) memory = new WebAssembly.Memory({ initial: 0 });
+        const frame = frames[frameDepth] ??= memory.grow(1) * 65536;
+        frameDepth++;
+        try {
+            const write = values => {
+                const view = new DataView(memory.buffer);
+                values.forEach((value, index) => view.setInt32(frame + 4 * index, value, true));
+            };
+            if (ownershipRoot(handle) !== handle || ownedBy(handle).length !== 0)
+                return raiseGroup(handle, inPositionChange, frame, write);
+            const request = [handle, 0, 0, 0, 0, 0, activationPositionFlags];
+            write(request);
+            send(handle, windowPosChangingMessage, 0, frame);
+            const view = new DataView(memory.buffer);
+            if (request.some((value, index) => view.getInt32(frame + 4 * index, true) !== value))
+                throw Error("StandardWasm: WM_WINDOWPOSCHANGING that changes an activation's z-order move is not implemented by this host");
+            // The oracle: a window already on top gets WM_WINDOWPOSCHANGING only.
+            if (zOrder[0] === handle || !windows.has(handle)) return;
+            zOrder.splice(zOrder.indexOf(handle), 1);
+            zOrder.unshift(handle);
+            reorderedWindows = true;
+            notifyTopLevel(handle, "zorder");
+            if (inPositionChange) return;
+            // A window registered without geometry has the empty rectangle CreateWindowExW starts with.
+            const outer = windows.get(handle).geometry?.outer ?? [0, 0, 0, 0];
+            write([handle, 0, outer[0], outer[1], outer[2] - outer[0], outer[3] - outer[1], activatedPositionFlags]);
+            send(handle, windowPosChangedMessage, 0, frame);
+        } finally {
+            frameDepth--;
+        }
+    }
+
+    // SetActiveWindow's sequence, from the Stage 441 Windows x86 oracle:
+    //   old: WM_NCACTIVATE(FALSE), WM_ACTIVATE(WA_INACTIVE, new)
+    //   new: WM_WINDOWPOSCHANGING (+ WM_WINDOWPOSCHANGED when it rises in the z-order)
+    //        WM_ACTIVATEAPP(TRUE) to every top-level window in z-order, when nothing was active
+    //        WM_GETICON x3 on the first activation of a captioned window with a system menu
+    //        WM_NCACTIVATE(TRUE), WM_ACTIVATE(how, old)
+    //   focus: DefWindowProc(WM_ACTIVATE) focuses the window; if the procedure handled
+    //          WM_ACTIVATE itself and focus is still outside the window, Windows focuses it anyway.
+    function activate(handle, how = 1, { positionChanged = false } = {}) {
+        if (activeWindow === handle) return false;
+        const previous = activeWindow;
+        activeWindow = handle;
+        reorderedWindows = reorderedWindows || windows.size > 1;
+        if (previous !== 0 && windows.has(previous)) {
+            send(previous, ncActivateMessage, 0, ncActivateToken);
+            send(previous, activateMessage, 0, handle);
+        }
+        if (activeWindow !== handle || !windows.has(handle)) return true;
+        raise(handle, positionChanged);
+        if (previous === 0)
+            for (const window of zOrder.slice()) if (windows.has(window)) send(window, activateAppMessage, 1, foreignThreadId());
+        const window = windows.get(handle);
+        if (window && (window.style & captionStyle) === captionStyle && (window.style & systemMenuStyle) !== 0 &&
+            !window.attributes.iconsQueried) {
+            window.attributes.iconsQueried = true;
+            for (const kind of [2, 0, 1]) send(handle, getIconMessage, kind, 0);
+        }
+        send(handle, ncActivateMessage, 1, previous !== 0 ? ncActivateToken : 0);
+        send(handle, activateMessage, how, previous);
+        if (activeWindow === handle && windows.has(handle) && !within(focusedWindow, handle)) changeFocus(handle);
+        return true;
+    }
+
+    function releaseActivation(handle) {
+        if (activeWindow === 0 || !within(activeWindow, handle)) return;
+        if (zOrder.some(other => other !== activeWindow && windows.has(other) && !within(other, handle) &&
+            (windows.get(other).style & visibleStyle) !== 0))
+            throw Error("StandardWasm: destroying the active window while another visible window could take activation is not implemented by this host");
+        deactivateThread();
+    }
+
+    // Stage 633: destroying the active window while it is shown. Windows hides it first (window-geometry.mjs),
+    // then, with nothing else to activate, clears the activation and the focus without WM_NCACTIVATE,
+    // WM_ACTIVATE, WM_ACTIVATEAPP or WM_KILLFOCUS: the focus window only gets WM_IME_SETCONTEXT(FALSE), whose
+    // DefWindowProc closes the IME status window (WM_IME_NOTIFY). Recorded with ReferenceForm on a private desktop.
+    function releaseShownActivation(handle) {
+        if (activeWindow === 0 || !within(activeWindow, handle)) return;
+        if (zOrder.some(other => other !== activeWindow && windows.has(other) && !within(other, handle) &&
+            (windows.get(other).style & visibleStyle) !== 0))
+            throw Error("StandardWasm: destroying the active window while another visible window could take activation is not implemented by this host");
+        activeWindow = 0;
+        const previous = focusedWindow;
+        focusChange++;
+        focusedWindow = 0;
+        if (windows.has(previous)) send(previous, imeSetContextMessage, 0, imeShowAll);
+    }
+
+    // The active window is going away and nothing else can be activated: the thread deactivates
+    // (the Stage 441 oracle's DestroyWindow of the active window).
+    function deactivateThread() {
+        const handle = activeWindow;
+        send(handle, ncActivateMessage, 0, 0);
+        send(handle, activateMessage, 0, 0);
+        for (const window of zOrder.slice()) if (windows.has(window)) send(window, activateAppMessage, 0, foreignThreadId());
+        if (activeWindow === handle) activeWindow = 0;
+        changeFocus(0);
+    }
+
+    function topLevel(handle) {
+        // Valid HWNDs form an ancestor chain ending at a non-child window.
+        let enabled = true, visible = true;
+        for (let remaining = windows.size; remaining > 0; remaining--) {
+            const window = windows.get(handle);
+            if (!window) return null;
+            enabled = enabled && (window.style & disabledStyle) === 0;
+            visible = visible && (window.style & visibleStyle) !== 0;
+            if ((window.style & childStyle) === 0) return { handle, enabled, visible };
+            handle = window.attributes.parent >>> 0;
+        }
+        return null;
+    }
+
+    let nextOrder = 0;
+    function register(style, dispatch, attributes = {}) {
+        if (nextHandle > 0xffffffff) throw new Error("Win32 window handle space is exhausted.");
+        const handle = nextHandle++;
+        // order: the window's place among its siblings (Stage 494). A new child goes below the
+        // children its parent already has, as the oracle records.
+        const window = { style: style | 0, dispatch, title: "", attributes: { ...attributes },
+            extra: new DataView(new ArrayBuffer(attributes.extraBytes ?? 0)), order: nextOrder++ };
+        windows.set(handle, window);
+        if (isTopLevel(handle, window)) {
+            zOrder.unshift(handle);
+            notifyTopLevel(handle, "create");
+        }
+        return handle;
+    }
+
+    return {
+        register,
+        // Stage 441: guest memory 0, where activation writes its WINDOWPOS.
+        useMemory(guestMemory) {
+            memory = guestMemory;
+        },
+        // Stage 445: the move/size loop writes its RECT and MINMAXINFO there too.
+        guestMemory() {
+            return memory;
+        },
+        // The launch stops being the foreground application (window-activation.mjs).
+        deactivateThread() {
+            if (activeWindow !== 0) deactivateThread();
+        },
+        // Activates hwnd's top-level window; how is WA_ACTIVE (1) or WA_CLICKACTIVE (2).
+        activateTopLevel(handle, how = 1, options) {
+            const top = topLevel(handle >>> 0);
+            return top ? activate(top.handle, how, options) : false;
+        },
+        // Stage 443: lane D's GDI host, which draws the browser frame (resource-host.mjs lends it).
+        useGdi(gdiHost) {
+            gdi = gdiHost;
+        },
+        // Lane D2, decision 0170: the launch's window-class state (win32-host's), for the class
+        // queries (GetClassNameW, GetClassLongW).
+        useClassState(state) {
+            classState = state;
+        },
+        classState() {
+            return classState;
+        },
+        gdi() {
+            return gdi;
+        },
+        // Stage 448: the display capabilities the launch's GDI host reports (LOGPIXELSX and so on),
+        // or undefined when the page supplied none.
+        useDisplayCapabilities(capabilities) {
+            displayCapabilities = capabilities;
+        },
+        displayCapabilities() {
+            return displayCapabilities;
+        },
+        // Stage 442: ShowWindow flips WS_VISIBLE through this.
+        setWindowStyle(handle, style) {
+            const window = windows.get(handle >>> 0);
+            if (window) window.style = style | 0;
+        },
+        // Stage 442: window-paint.mjs invalidates a window that becomes visible on the screen.
+        setShownWindowInvalidator(invalidate) {
+            shownWindowInvalidator = invalidate;
+        },
+        invalidateShownWindow(handle) {
+            shownWindowInvalidator?.(handle >>> 0);
+        },
+        // Stage 520: window-paint.mjs repaints what a window that appears or disappears changes
+        // ({ shown(hwnd), hiding(hwnd) -> covered, hidden(hwnd, covered) }); window-show.mjs calls it.
+        setVisibilityPainter(painter) {
+            visibilityPainter = painter;
+        },
+        visibilityPainter() {
+            return visibilityPainter;
+        },
+        // Stage 522: window-paint.mjs's UpdateWindow.
+        setWindowUpdater(update) {
+            windowUpdater = update;
+        },
+        updateWindow(handle) {
+            if (!windowUpdater) throw Error("StandardWasm: user32!UpdateWindow needs the launch's window paint host");
+            windowUpdater(handle >>> 0);
+        },
+        // Stage 520: CreateWindowExW shows a WS_VISIBLE child of a shown window as ShowWindow does
+        // (window-show.mjs registers it).
+        setCreatedChildShower(show) {
+            createdChildShower = show;
+        },
+        showCreatedChild(handle, memory) {
+            if (!createdChildShower) throw Error("StandardWasm: showing a WS_VISIBLE child inside a shown window needs the user32 show host");
+            createdChildShower(handle >>> 0, memory);
+        },
+        // DestroyWindow calls this after WM_UAHDESTROYWINDOW, before WM_DESTROY. When the active
+        // window is in the destroyed tree, the thread deactivates. Activating another window
+        // would need Windows' choice of the next window, which only matters for a visible one.
+        releaseShownActivation(handle) {
+            releaseShownActivation(handle >>> 0);
+        },
+        releaseActivation(handle) {
+            releaseActivation(handle >>> 0);
+        },
+        unregister(handle) {
+            handle >>>= 0;
+            if (handle === messageRoot) return false;
+            const window = windows.get(handle);
+            if (!window) return false;
+            // A window removed without DestroyWindow (host tests) still deactivates the thread first.
+            releaseActivation(handle);
+            if (!windows.has(handle)) return true;
+            if (activeWindow === handle) {
+                activeWindow = 0;
+                focusedWindow = 0;
+                focusChange++;
+            } else if (focusedWindow === handle) {
+                const parent = window.attributes.parent >>> 0;
+                changeFocus(windows.has(parent) ? parent : 0);
+            }
+            const topLevel = isTopLevel(handle, window);
+            // DestroyWindow destroys owned windows first; a window removed directly leaves them unowned.
+            for (const other of windows.values()) if ((other.attributes.owner >>> 0) === handle) other.attributes.owner = 0;
+            if (zOrder.includes(handle)) zOrder.splice(zOrder.indexOf(handle), 1);
+            if (windows.delete(handle)) destroyedWindows++;
+            if (topLevel) notifyTopLevel(handle, "destroy");
+            return true;
+        },
+        // Top-level windows, top of the z-order first.
+        zOrder() {
+            return zOrder.filter(handle => windows.has(handle));
+        },
+        // listener(hwnd, kind) after a top-level window's create, destroy, move, size, show, hide
+        // or zorder change. Returns the unsubscribe function.
+        onTopLevelChange(listener) {
+            if (typeof listener !== "function") throw TypeError("onTopLevelChange needs a function");
+            topLevelListeners.add(listener);
+            return () => topLevelListeners.delete(listener);
+        },
+        // For the modules that change visibility or order (ShowWindow, activation).
+        notifyTopLevelChange(handle, kind) {
+            const window = windows.get(handle >>> 0);
+            if (window && isTopLevel(handle >>> 0, window)) notifyTopLevel(handle >>> 0, kind);
+        },
+        getActiveWindow() {
+            return activeWindow;
+        },
+        setActiveWindow(handle, setError) {
+            handle >>>= 0;
+            if (handle === 0) return 0;
+            const window = windows.get(handle);
+            if (!window) { setError(invalidWindow); return 0; }
+            const previous = activeWindow;
+            // The launch models one guest input queue. Only a top-level HWND
+            // becomes active, independently of the browser's DOM focus.
+            if ((window.style & childStyle) === 0) activate(handle);
+            return previous;
+        },
+        getFocus() {
+            return focusedWindow;
+        },
+        setFocus(handle, setError) {
+            handle >>>= 0;
+            if (handle === 0) return changeFocus(0);
+            const top = topLevel(handle);
+            if (!top) { setError(invalidWindow); return 0; }
+            if (!top.enabled) { setError(invalidParameter); return 0; }
+            const activated = activate(top.handle);
+            if (!windows.has(handle) || activeWindow !== top.handle) return 0;
+            // Windows establishes the new top-level focus during activation,
+            // then sends the caller's explicit focus change using that focus.
+            return changeFocus(handle, activated && handle === top.handle);
+        },
+        hasWindow(handle) {
+            return windows.has(handle >>> 0);
+        },
+        // Stage 440: top-level windows in creation order, without message-only windows and the
+        // HWND_MESSAGE root. They carry no z-order; mouse hit testing diagnoses overlaps.
+        topLevelWindows() {
+            const handles = [];
+            for (const [handle, window] of windows)
+                if (handle !== messageRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0) handles.push(handle);
+            return handles;
+        },
+        isWindowVisible(handle) {
+            // The query follows WS_CHILD ancestry and reads only WS_VISIBLE.
+            return topLevel(handle >>> 0)?.visible === true;
+        },
+        getDestroyedWindowCount() {
+            return destroyedWindows;
+        },
+        isWindowChild(parent, handle) {
+            for (let remaining = windows.size; remaining > 0; remaining--) {
+                const child = windows.get(handle);
+                if (!child || (child.style & childStyle) === 0) return false;
+                handle = child.attributes.parent >>> 0;
+                if (handle === parent) return true;
+            }
+            return false;
+        },
+        // WS_CHILD windows of parent, top of the sibling z-order first. That is creation order until
+        // SetWindowPos restacks them (Stage 494); DestroyWindow visits siblings in it (Stage 371).
+        childWindows(parent) {
+            parent >>>= 0;
+            const children = [];
+            for (const [handle, window] of windows)
+                if ((window.style & childStyle) !== 0 && (window.attributes.parent >>> 0) === parent) children.push(handle);
+            return children.sort((a, b) => windows.get(a).order - windows.get(b).order);
+        },
+        // Stage 494: SetWindowPos z-order for a child among its siblings. insertAfter is HWND_TOP (0),
+        // HWND_BOTTOM (1) or a sibling. Returns false when the window is already there.
+        restackChild(handle, insertAfter) {
+            const window = windows.get(handle >>> 0);
+            const siblings = this.childWindows(window.attributes.parent);
+            const rest = siblings.filter(sibling => sibling !== (handle >>> 0));
+            const at = insertAfter === 0 ? 0 : insertAfter === 1 ? rest.length : rest.indexOf(insertAfter >>> 0) + 1;
+            rest.splice(at, 0, handle >>> 0);
+            if (rest.every((sibling, index) => sibling === siblings[index])) return false;
+            rest.forEach((sibling, index) => { windows.get(sibling).order = index; });
+            return true;
+        },
+        getWindowAttributes(handle) {
+            return windows.get(handle >>> 0)?.attributes;
+        },
+        hasChildWindows(parent) {
+            parent >>>= 0;
+            for (const window of windows.values())
+                if ((window.style & childStyle) !== 0 && (window.attributes.parent >>> 0) === parent) return true;
+            return false;
+        },
+        getMessageRoot() {
+            // Windows resolves HWND_MESSAGE to a real hidden parent before
+            // dispatching CREATESTRUCT. Give each launch its own parent.
+            if (messageRoot === 0) messageRoot = register(0);
+            return messageRoot;
+        },
+        isMessageOnlyWindow(handle) {
+            return windows.get(handle >>> 0)?.attributes.messageOnly === true;
+        },
+        hasFramedWindow(handle) {
+            return windows.get(handle >>> 0)?.attributes.framed === true;
+        },
+        setWindowGeometry(handle, outer, client) {
+            const window = windows.get(handle >>> 0);
+            if (!window) return;
+            const previous = window.geometry?.outer, previousClient = window.geometry?.client;
+            window.geometry = { outer, client };
+            if (!isTopLevel(handle >>> 0, window) || !previous) return;
+            const moved = outer[0] !== previous[0] || outer[1] !== previous[1];
+            const sized = outer[2] - outer[0] !== previous[2] - previous[0] || outer[3] - outer[1] !== previous[3] - previous[1];
+            if (moved) notifyTopLevel(handle >>> 0, "move");
+            if (sized) notifyTopLevel(handle >>> 0, "size");
+            // A client-only change (CreateWindowExW's rectangle after WM_NCCALCSIZE, a frame change)
+            // is reported as "size": the presenter re-reads windowInfo either way.
+            if (!moved && !sized && previousClient && client.some((value, index) => value !== previousClient[index]))
+                notifyTopLevel(handle >>> 0, "size");
+        },
+        getWindowGeometry(handle) {
+            const geometry = windows.get(handle >>> 0)?.geometry;
+            return geometry && { outer: geometry.outer.slice(), client: geometry.client.slice() };
+        },
+        openThreadWindows(thread) {
+            const candidates = [];
+            let visibleCount = 0;
+            if ((thread >>> 0) === owner.threadId) {
+                for (const [handle, window] of windows) {
+                    if (handle === messageRoot || window.attributes.messageOnly || (window.style & childStyle) !== 0) continue;
+                    if ((window.style & visibleStyle) !== 0) visibleCount++;
+                    candidates.push(handle);
+                }
+                // Creation order describes the supported initial z-order for
+                // same-visibility siblings. Activation and mixed styles may reorder it.
+                if (candidates.length > 1 && (reorderedWindows || visibleCount !== 0 && visibleCount !== candidates.length))
+                    throw new Error("StandardWasm: EnumThreadWindows requires z-order tracking for mixed or activated windows.");
+            }
+            return () => {
+                while (candidates.length !== 0) {
+                    const handle = candidates.pop();
+                    if (windows.has(handle)) return handle | 0;
+                }
+                return 0;
+            };
+        },
+        getCurrentThreadId() {
+            return owner.threadId;
+        },
+        getCurrentProcessId() {
+            return owner.processId;
+        },
+        getWindowOwner(handle) {
+            return windows.has(handle >>> 0) ? owner : undefined;
+        },
+        getWindowClass(handle) {
+            return windows.get(handle >>> 0)?.attributes.classRecord;
+        },
+        getWindowTitle(handle) {
+            return windows.get(handle >>> 0)?.title;
+        },
+        setWindowTitle(handle, title) {
+            const window = windows.get(handle >>> 0);
+            if (window) window.title = title;
+        },
+        dispatchWindowMessage(handle, message, wparam, lparam) {
+            return windows.get(handle >>> 0)?.dispatch?.(message, wparam, lparam);
+        },
+        isWindowEnabled(handle) {
+            const window = windows.get(handle >>> 0);
+            return window && (window.style & disabledStyle) === 0 ? 1 : 0;
+        },
+        // Stage 449: the owner of a top-level window (0 for a child or an unowned window), and the
+        // windows a window owns, top of the z-order first.
+        getOwner(handle) {
+            return ownerOf(handle >>> 0);
+        },
+        ownedWindows(handle) {
+            return ownedBy(handle >>> 0);
+        },
+        // SetWindowLongPtrW(GWLP_HWNDPARENT) on a top-level window, as recorded: any live window
+        // other than itself becomes the owner as given (a child is not resolved to its top-level
+        // window) and the previous owner is returned; an invalid HWND or the window itself fails
+        // with ERROR_INVALID_PARAMETER and changes nothing; NULL clears the owner but reports
+        // ERROR_INVALID_WINDOW_HANDLE. Re-parenting a child this way is a host diagnostic.
+        setOwner(handle, owner, setError) {
+            const window = windows.get(handle >>> 0);
+            if (!window) { setError(invalidWindow); return 0; }
+            if ((window.style & childStyle) !== 0)
+                throw Error("StandardWasm: SetWindowLongW(GWLP_HWNDPARENT) on a child window (re-parenting) is not implemented by this host");
+            owner >>>= 0;
+            const previous = ownerOf(handle >>> 0);
+            if (owner !== 0 && (owner === (handle >>> 0) || !windows.has(owner))) { setError(invalidParameter); return 0; }
+            window.attributes.owner = owner;
+            if (owner === 0) setError(invalidWindow);
+            return previous;
+        },
+        getWindowLong(handle, index, setError) {
+            const window = windows.get(handle >>> 0);
+            if (!window) { setError(invalidWindow); return 0; }
+            index |= 0;
+            switch (index) {
+                case procedureIndex: return window.attributes.procedure | 0;
+                case -6: return window.attributes.instance | 0;
+                case -8:
+                    // GWLP_HWNDPARENT: a child's parent, else the owner (0 for an unowned window, with
+                    // no error, as the Stage 449 oracle records).
+                    if (window.attributes.parent) return window.attributes.parent | 0;
+                    return ownerOf(handle >>> 0) | 0;
+                case -12: return window.attributes.id | 0;
+                case -16: return window.style;
+                case -20: return window.attributes.extendedStyle | 0;
+                case -21: return window.attributes.userData | 0;
+                default:
+                    if (index >= 0 && index <= window.extra.byteLength - 4) return window.extra.getInt32(index, true);
+            }
+            setError(invalidIndex);
+            return 0;
+        },
+        setWindowProcedure(handle, index, procedure, bind, setError) {
+            const window = windows.get(handle >>> 0);
+            if (!window) { setError(invalidWindow); return 0; }
+            if ((index | 0) !== procedureIndex) { setError(invalidIndex); return 0; }
+            const dispatch = bind(procedure);
+            if (!dispatch) { setError(invalidParameter); return 0; }
+            const previous = window.attributes.procedure | 0;
+            window.attributes.procedure = procedure;
+            window.dispatch = dispatch;
+            return previous;
+        },
+        enableWindow(handle, enable) {
+            const key = handle >>> 0;
+            const window = windows.get(key);
+            if (!window) return 0;
+            const previouslyDisabled = (window.style & disabledStyle) !== 0 ? 1 : 0;
+            const enabled = enable !== 0;
+            // Windows cancels the current mode before every disable request.
+            if (!enabled) window.dispatch?.(cancelModeMessage, 0, 0);
+            if (windows.get(key) !== window) return previouslyDisabled;
+            const style = enabled ? window.style & ~disabledStyle : window.style | disabledStyle;
+            if (style !== window.style) {
+                window.style = style;
+                if (!enabled && focusedWindow === key) changeFocus(0);
+                if (windows.get(key) === window && window.style === style)
+                    window.dispatch?.(enableMessage, enabled ? 1 : 0, 0);
+            }
+            return previouslyDisabled;
+        }
+    };
+}
+
+const classBytes = 40; // WNDCLASSW, x86
+const nameOffset = 36, menuOffset = 32, moduleOffset = 16, procedureOffset = 4;
+const classProcedureIndex = -24; // GCL_WNDPROC
+const classAlreadyExists = 1410, classNotFound = 1411, noAccess = 998;
+const notSupported = 50, notEnoughMemory = 8, cannotFindWindowClass = 1407;
+const globalClass = 0x4000; // CS_GLOBALCLASS
+const atomLimit = 0xffff;
+const maximumNameUnits = 256;
+
+// The Win32 x86 oracle folds ASCII class names and preserves other UTF-16 code units.
+const classKey = name => name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+
+function readClassName(view, address, fail) {
+    if (address <= atomLimit) return fail(invalidParameter);
+    let name = "";
+    for (let count = 0; count <= maximumNameUnits; count++) {
+        const at = address + 2 * count;
+        if (at > view.byteLength - 2) return fail(noAccess);
+        const unit = view.getUint16(at, true);
+        if (unit === 0) return name || fail(invalidParameter);
+        if (count < maximumNameUnits) name += String.fromCharCode(unit);
+    }
+    return fail(invalidParameter);
+}
+
+export function createWindowClassState(memory, isProcedure, setError) {
+    const atomsByName = new Map();
+    const atomsByValue = new Map();
+    const classFields = new WeakMap();
+    let nextAtom = 0xc000; // string atoms use the upper quarter of the 16-bit atom space
+    const fail = error => { setError(error); return 0; };
+    function findClass(view, instance, identifier, missingError) {
+        let entry;
+        let name;
+        if (identifier <= atomLimit) {
+            entry = atomsByValue.get(identifier);
+        } else {
+            name = readClassName(view, identifier, fail);
+            if (!name) return null;
+            entry = atomsByName.get(classKey(name));
+        }
+        // Windows' lookup order: the instance's own (application local) class, then an application
+        // global class (CS_GLOBALCLASS, any hInstance), then a system class (decision 0170).
+        const record = entry?.modules.get(instance >>> 0) ?? entry?.global ?? entry?.system;
+        const fields = classFields.get(record);
+        if (!fields) { fail(missingError); return null; }
+        return { atom: entry.atom, name, fields, record };
+    }
+
+    const systemRecords = new WeakSet();
+    const recordNames = new WeakMap();
+    return {
+        // A class record's name as registered, and one of its GetClassLongW fields: GCL_STYLE (-26),
+        // GCL_WNDPROC (-24), GCL_CBCLSEXTRA (-20), GCL_CBWNDEXTRA (-18), GCL_HMODULE (-16), GCL_HICON
+        // (-14), GCL_HCURSOR (-12), GCL_HBRBACKGROUND (-10), GCL_MENUNAME (-8); undefined otherwise.
+        className: record => recordNames.get(record),
+        classLong(record, index) {
+            const fields = classFields.get(record);
+            const slot = { [-26]: 0, [-24]: 1, [-20]: 2, [-18]: 3, [-16]: 4, [-14]: 5, [-12]: 6, [-10]: 7, [-8]: 8 }[index | 0];
+            return fields && slot !== undefined ? fields[slot] : undefined;
+        },
+        style(record) {
+            return classFields.get(record)?.[0] ?? 0;
+        },
+        // A system class (BUTTON, STATIC, ...; lane D2, decision 0170): a global class every
+        // hInstance finds after its own classes, case-insensitively by name or by its atom. Its
+        // procedure is a host WNDPROC token (dynamicLibraries), so CreateWindowExW, GetClassInfoW,
+        // GetWindowLong(GWL_WNDPROC), subclassing and CallWindowProcW treat it like any other.
+        registerSystemClass(name, { procedure, style = 0, extraBytes = 0, cursor = 0, background = 0 }) {
+            if (!isProcedure(procedure)) throw TypeError("StandardWasm: a system class needs a registered window procedure");
+            const key = classKey(name);
+            let entry = atomsByName.get(key);
+            if (entry?.system) throw TypeError("StandardWasm: system class " + name + " is already registered");
+            if (!entry) {
+                if (nextAtom > atomLimit) throw RangeError("StandardWasm: no class atom is left for system class " + name);
+                entry = { atom: nextAtom++, modules: new Map() };
+                atomsByName.set(key, entry);
+                atomsByValue.set(entry.atom, entry);
+            }
+            // WNDCLASSW's fixed fields: style, lpfnWndProc, cbClsExtra, cbWndExtra, hInstance, hIcon,
+            // hCursor, hbrBackground, lpszMenuName.
+            const fields = Int32Array.of(style, procedure, 0, extraBytes, 0, 0, cursor, background, 0);
+            const record = {};
+            classFields.set(record, fields);
+            recordNames.set(record, name);
+            systemRecords.add(record);
+            entry.system = record;
+            return entry.atom;
+        },
+        findClass(instance, identifier) {
+            const found = findClass(new DataView(memory.buffer), instance, identifier >>> 0, cannotFindWindowClass);
+            if (!found) return null;
+            // style and cursor (WNDCLASSW style and hCursor) feed Stage 440's double clicks and
+            // WM_SETCURSOR. A window keeps the values its class had at creation; SetClassLong changes
+            // the style (Stage 522) for later windows, and the cursor is not settable in this host.
+            return { name: found.name, procedure: found.fields[procedureOffset / 4],
+                extraBytes: found.fields[3], record: found.record, style: found.fields[0], cursor: found.fields[6] };
+        },
+        setClassProcedure(record, index, procedure) {
+            const fields = classFields.get(record);
+            if (!fields) return fail(invalidWindow);
+            if (systemRecords.has(record))
+                throw Error("StandardWasm user32!SetClassLongW: replacing a system class's window procedure (superclassing BUTTON, STATIC, ...) is not implemented");
+            // Stage 522 (recorded): GCL_STYLE, GCL_CBWNDEXTRA and GCL_HBRBACKGROUND are stored as given and
+            // answer the previous value; they apply to windows created afterwards. An unknown index fails
+            // with ERROR_INVALID_INDEX. Other class fields are not recorded yet.
+            const plainSlots = { [-26]: 0, [-18]: 3, [-10]: 7 };
+            const plain = plainSlots[index | 0];
+            if (plain !== undefined) {
+                const previous = fields[plain];
+                fields[plain] = procedure | 0;
+                return previous;
+            }
+            if ((index | 0) === -20 || (index | 0) === -16 || (index | 0) === -14 || (index | 0) === -12 || (index | 0) === -8 || (index | 0) === -34)
+                throw Error("StandardWasm user32!SetClassLongW: class index " + (index | 0) + " is not implemented by this host");
+            if ((index | 0) !== classProcedureIndex) return fail(invalidIndex);
+            if (!isProcedure(procedure)) return fail(invalidParameter);
+            // Windows snapshots its starting WNDPROC at creation. Update the
+            // class record for future HWNDs and GetClassInfo, leaving live
+            // dispatch functions attached to their individual windows.
+            const slot = procedureOffset / 4;
+            const previous = fields[slot];
+            fields[slot] = procedure;
+            return previous;
+        },
+        registerClassW(pointer) {
+            const view = new DataView(memory.buffer);
+            const address = pointer >>> 0;
+            if (address === 0 || address > view.byteLength - classBytes) return fail(noAccess);
+            const name = readClassName(view, view.getUint32(address + nameOffset, true), fail);
+            if (!name) return 0;
+            const module = view.getUint32(address + moduleOffset, true);
+            const key = classKey(name);
+            let entry = atomsByName.get(key);
+            const style = view.getUint32(address, true);
+            const isGlobal = (style & globalClass) !== 0;
+            // An application global class (CS_GLOBALCLASS) is one per process, whichever module
+            // registers it; a local class is one per module. A local class may share a global class's
+            // name (it is found first for its own module). WinForms registers its control classes
+            // global: superclasses of BUTTON, STATIC... keep the system class's CS_GLOBALCLASS.
+            if (isGlobal ? entry?.global : entry?.modules.has(module)) return fail(classAlreadyExists);
+            const menu = view.getUint32(address + menuOffset, true);
+            if (menu > atomLimit) return fail(notSupported);
+            if (!isProcedure(view.getInt32(address + procedureOffset, true)) ||
+                view.getInt32(address + 8, true) < 0 || view.getInt32(address + 12, true) < 0)
+                return fail(invalidParameter);
+            if (!entry) {
+                if (nextAtom > atomLimit) return fail(notEnoughMemory);
+                entry = { atom: nextAtom++, modules: new Map() };
+                atomsByName.set(key, entry);
+                atomsByValue.set(entry.atom, entry);
+            }
+            // Copy the fixed fields so no registration retains caller memory.
+            const fields = new Int32Array(nameOffset / 4);
+            for (let index = 0; index < fields.length; index++)
+                fields[index] = view.getInt32(address + 4 * index, true);
+            const record = {};
+            classFields.set(record, fields);
+            recordNames.set(record, name);
+            if (isGlobal) entry.global = record;
+            else entry.modules.set(module, record);
+            return entry.atom;
+        },
+        getClassInfoW(instance, className, output) {
+            const view = new DataView(memory.buffer);
+            const address = output >>> 0;
+            if (address === 0 || address > view.byteLength - classBytes) return fail(noAccess);
+            const identifier = className >>> 0;
+            const found = findClass(view, instance, identifier, classNotFound);
+            if (!found) return 0;
+            const { fields } = found;
+            for (let index = 0; index < fields.length; index++)
+                view.setInt32(address + 4 * index, fields[index], true);
+            // Windows returns the caller's LPCTSTR, which may be an atom.
+            view.setUint32(address + nameOffset, identifier, true);
+            return found.atom;
+        }
+    };
+}
+
+const popupStyle = 0x80000000, clipSiblingsStyle = 0x04000000, captionStyle = 0x00c00000;
+const clipStyles = clipSiblingsStyle | 0x02000000; // WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+const windowEdgeStyle = 0x00000100;
+const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle;
+const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
+// Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
+const supportedChildStyles = (childStyle | 0x10000000 | 0x08000000 | 0x04000000 | 0x02000000 | 0x00800000 | 0x00020000 | 0x00010000 | 0xffff) >>> 0;
+// WS_EX_NOPARENTNOTIFY, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, WS_EX_CONTROLPARENT.
+const supportedChildExtendedStyles = 0x4 | 0x200 | 0x20000 | 0x10000;
+const noParentNotifyStyle = 0x4, topLevelWithChildStyle = 1406, parentNotifyMessage = 0x0210, showWindowMessage = 0x0018;
+const useDefault = -0x80000000;
+const messageParent = -3; // HWND_MESSAGE
+const createMessage = 0x0001, destroyMessage = 0x0002, moveMessage = 0x0003, sizeMessage = 0x0005;
+const getMinMaxInfoMessage = 0x0024, ncCreateMessage = 0x0081, ncDestroyMessage = 0x0082, ncCalcSizeMessage = 0x0083;
+const uahDestroyMessage = 0x0090; // Observed in the Windows x86 themed-window abort path.
+const pageBytes = 65536;
+const createStructBytes = 48, minMaxInfoBytes = 40, rectBytes = 16;
+const maximumCaptionUnits = 32767;
+const emptyWindowEdges = Object.freeze([0, 0, 0, 0]);
+
+const visibleOrChildStyle = 0x50000000; // WS_VISIBLE | WS_CHILD
+const hiddenRedrawFlags = 0x0001 | 0x0004 | 0x0008 | 0x0080 | 0x0100 | 0x0200 | 0x0400;
+
+export function createWindowRectQueries(memory, windows, setError) {
+    function query(hwnd, pointer, client) {
+        if (!windows.hasWindow(hwnd)) { setError(invalidWindow); return 0; }
+        const geometry = windows.getWindowGeometry(hwnd);
+        if (!geometry) { setError(notSupported); return 0; }
+        const address = pointer >>> 0;
+        if (address === 0 || address > memory.buffer.byteLength - rectBytes) { setError(noAccess); return 0; }
+        if (client) {
+            const [left, top, right, bottom] = geometry.client;
+            writeInts(memory, address, [0, 0, Math.max(0, right - left), Math.max(0, bottom - top)]);
+        } else writeInts(memory, address, geometry.outer);
+        return 1;
+    }
+
+    return {
+        getWindowRect: (hwnd, pointer) => query(hwnd, pointer, false),
+        getClientRect: (hwnd, pointer) => query(hwnd, pointer, true)
+    };
+}
+
+export function createRedrawWindow(memory, windows, setError) {
+    return function redrawWindow(hwnd, rectangle, region, flags) {
+        // A null HWND requests desktop-wide invalidation on Windows.
+        let error;
+        if (hwnd === 0) error = notSupported;
+        else if (!windows.hasWindow(hwnd)) error = invalidWindow;
+        else if (region !== 0 || (flags & ~hiddenRedrawFlags) !== 0 ||
+            (windows.getWindowLong(hwnd, -16, setError) & visibleOrChildStyle) !== 0)
+            error = notSupported;
+        else if (rectangle !== 0 && (rectangle >>> 0) > memory.buffer.byteLength - rectBytes)
+            error = noAccess;
+        else
+            // Windows leaves a hidden top-level window clean even for the
+            // synchronous timing flags. A successful raw call preserves last error.
+            return 1;
+        setError(error);
+        return 0;
+    };
+}
+
+export function createDefaultWindowProcedure(memory, windows) {
+    return function defWindowProcW(hwnd, message, wparam, lparam) {
+        if (message === 0) return 0; // WM_NULL
+        if (!windows.hasWindow(hwnd)) {
+            if (message === sizeMessage || message === moveMessage) return 0;
+            throw new Error("StandardWasm: default window procedure requires a live HWND.");
+        }
+        // WM_USER and above are class-private, WM_APP and registered-string messages. DefWindowProc
+        // processes none of them and returns 0 for any window (Stage 421 oracle).
+        if (message >= userMessage) return 0;
+        // Stage 520: WM_DWMNCRENDERINGCHANGED, posted on a framed window's first show, is only a
+        // notification; DefWindowProc answers 0.
+        if (message === 0x031f) return 0;
+        // Stage 441: activation and focus defaults apply to every window.
+        const activation = defaultActivationMessage(windows, hwnd, message, wparam, lparam);
+        if (activation !== undefined) return activation;
+        // Lane D2, decision 0170: the system classes' parent messages (control-colors.mjs) and UI state
+        // (ui-state.mjs), after the activation defaults as in user32-host's DefWindowProcW.
+        const color = defaultControlMessage(windows.gdi?.(), { memory, system: 0 }, message, wparam >>> 0, hwnd >>> 0,
+            handle => windows.classState?.()?.classLong(windows.getWindowClass(handle), -10));
+        if (color !== undefined) return color;
+        const uiState = defaultUiStateMessage(windows, hwnd, message, wparam >>> 0, lparam | 0,
+            (target, m, w, l) => windows.dispatchWindowMessage(target, m, w, l));
+        if (uiState !== undefined) return uiState;
+        // The activation's z-order move: DefWindowProc(WM_WINDOWPOSCHANGED) sends WM_MOVE/WM_SIZE
+        // only without SWP_NOCLIENTMOVE/SWP_NOCLIENTSIZE, which activation always sets.
+        if (message === windowPosChangingMessage) return 0;
+        if (message === windowPosChangedMessage) {
+            const at = lparam >>> 0;
+            if (at === 0 || at > memory.buffer.byteLength - 28)
+                throw new Error("StandardWasm: invalid guest WINDOWPOS for the default window procedure.");
+            if ((new DataView(memory.buffer).getUint32(at + 24, true) & 0x1800) === 0x1800) return 0;
+            throw new Error("StandardWasm: DefWindowProcW(WM_WINDOWPOSCHANGED) with a client move or size is not implemented on this path.");
+        }
+        const style = windows.getWindowLong(hwnd, -16, () => {});
+        const extendedStyle = windows.getWindowLong(hwnd, -20, () => {});
+        const framed = windows.isMessageOnlyWindow(hwnd) || windows.hasFramedWindow(hwnd);
+        // Stage 494: child windows. Their non-client area is WS_BORDER (1), WS_EX_CLIENTEDGE (2) and
+        // WS_EX_STATICEDGE (1) on each side, as the oracle records.
+        const childWindow = (style & childStyle) !== 0 && (style & ~supportedChildStyles) === 0 &&
+            (extendedStyle & ~supportedChildExtendedStyles) === 0;
+        if (childWindow) {
+            if (message === ncCreateMessage || message === createMessage) {
+                if (message === ncCreateMessage) windows.setWindowTitle(hwnd, creationTitle(memory, lparam));
+                return message === ncCreateMessage ? 1 : 0;
+            }
+            if (message === ncCalcSizeMessage && wparam === 0) {
+                const inset = ((style & 0x00800000) !== 0 ? 1 : 0) + ((extendedStyle & 0x200) !== 0 ? 2 : 0) +
+                    ((extendedStyle & 0x20000) !== 0 ? 1 : 0);
+                const address = lparam >>> 0;
+                if (address === 0 || address > memory.buffer.byteLength - rectBytes)
+                    throw new Error("StandardWasm: invalid guest RECT for the default window procedure.");
+                const view = new DataView(memory.buffer);
+                const [left, top, right, bottom] = [0, 4, 8, 12].map(offset => view.getInt32(address + offset, true));
+                writeInts(memory, address, [left + inset, top + inset, Math.max(left + inset, right - inset), Math.max(top + inset, bottom - inset)]);
+                return 0;
+            }
+            if (message === showWindowMessage) return 0;
+        }
+        if (!framed && !childWindow && (((style & ~clipStyles) >>> 0) !== popupStyle || extendedStyle !== 0))
+            throw new Error("StandardWasm: default window procedure currently supports hidden borderless popups and child windows.");
+        if (childWindow) throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + " for a child window.");
+
+        // The hidden-popup defaults leave their incoming structures unchanged.
+        // WM_NCCREATE copies the text before the creation lease is released.
+        if (message === sizeMessage || message === moveMessage) return 0;
+        if (framed && (message === getMinMaxInfoMessage || message === destroyMessage || message === ncDestroyMessage ||
+            message === setFocusMessage || message === killFocusMessage || message === enableMessage)) return 0;
+        let size;
+        if (message === ncCreateMessage || message === createMessage) size = createStructBytes;
+        else if (message === ncCalcSizeMessage && wparam === 0) size = rectBytes;
+        else throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + ".");
+        const address = lparam >>> 0;
+        if (address === 0 || address > memory.buffer.byteLength - size)
+            throw new Error("StandardWasm: invalid guest buffer for the default window procedure.");
+        const view = new DataView(memory.buffer);
+        if (framed && message === ncCalcSizeMessage) {
+            const { outer, top } = getNonClientInsets(style, extendedStyle, false, 96);
+            const left = view.getInt32(address, true) + outer;
+            const topEdge = view.getInt32(address + 4, true) + top;
+            writeInts(memory, address, [left, topEdge, Math.max(left, view.getInt32(address + 8, true) - outer),
+                Math.max(topEdge, view.getInt32(address + 12, true) - outer)]);
+        }
+        if (message !== ncCreateMessage) return 0;
+        const caption = view.getUint32(address + 36, true);
+        if (captionError(view, caption) !== 0)
+            throw new Error("StandardWasm: invalid creation caption for the default window procedure.");
+        let title = "";
+        if (caption) {
+            for (let offset = caption, unit; (unit = view.getUint16(offset, true)) !== 0; offset += 2)
+                title += String.fromCharCode(unit);
+        }
+        windows.setWindowTitle(hwnd, title);
+        return 1;
+    };
+}
+
+// The window text a CREATESTRUCT names (lpszName at +36), or "" for none.
+function creationTitle(memory, pointer) {
+    const view = new DataView(memory.buffer);
+    const caption = view.getUint32((pointer >>> 0) + 36, true);
+    if (captionError(view, caption) !== 0)
+        throw new Error("StandardWasm: invalid creation caption for the default window procedure.");
+    let title = "";
+    if (caption) for (let offset = caption, unit; (unit = view.getUint16(offset, true)) !== 0; offset += 2) title += String.fromCharCode(unit);
+    return title;
+}
+
+function captionError(view, address) {
+    if (address === 0) return 0;
+    if (address <= atomLimit) return noAccess;
+    for (let index = 0; index <= maximumCaptionUnits; index++) {
+        const at = address + 2 * index;
+        if (at > view.byteLength - 2) return noAccess;
+        if (view.getUint16(at, true) === 0) return 0;
+    }
+    return invalidParameter;
+}
+
+function writeInts(memory, address, values) {
+    const view = new DataView(memory.buffer);
+    for (let index = 0; index < values.length; index++)
+        view.setInt32(address + 4 * index, values[index], true);
+}
+
+const packPair = (low, high) => (low & 0xffff) | (high << 16);
+const clampTrackSize = (requested, min, max) => Math.max(min, Math.min(requested, max));
+
+function virtualWindowMetrics() {
+    const width = Math.max(136, globalThis.screen?.availWidth || 1024);
+    const height = Math.max(39, globalThis.screen?.availHeight || 768);
+    const { outer, top } = getNonClientInsets(captionStyle, windowEdgeStyle, false, 96);
+    return [0, 0, width + 2 * outer, height + outer + top, -outer, -outer,
+        136, outer + top, width + 2 * outer, height + 2 * outer];
+}
+
+export function createWindowCreation(memory, windows, classes, bindProcedure, setError, minMaxInfo) {
+    const trackDefaults = minMaxInfo === undefined ? null : Array.from(minMaxInfo);
+    if (trackDefaults && (trackDefaults.length !== 10 || !trackDefaults.every(value => (value | 0) === value) ||
+        trackDefaults[6] < 0 || trackDefaults[7] < 0 ||
+        trackDefaults[6] > trackDefaults[8] || trackDefaults[7] > trackDefaults[9]))
+        throw new TypeError("Invalid Win32 MINMAXINFO defaults.");
+
+    // Each active creation owns a page, reused only after that call returns.
+    // Appending pages keeps this native scratch disjoint from the guest allocator.
+    const frames = [];
+    let depth = 0;
+    let nextCascadeOffset = 0;
+    const fail = error => { setError(error); return 0; };
+
+    function defaultWindowOffset(width, height, metrics) {
+        // The host owns placement on its virtual display. Explicit positioning
+        // and message-only windows do not advance the overlapped cascade.
+        const step = Math.max(1, metrics[7] + metrics[4] + metrics[5]);
+        const limit = Math.max(0, Math.min(metrics[8] - width, metrics[9] - height));
+        if (nextCascadeOffset > limit) nextCascadeOffset = 0;
+        const offset = nextCascadeOffset;
+        nextCascadeOffset += step;
+        return offset;
+    }
+
+    return function createWindowExW(exStyle, className, caption, style, x, y, width, height, parent, menu, instance, param) {
+        const windowClass = classes.findClass(instance, className);
+        if (!windowClass) return 0;
+        const messageOnly = parent === messageParent;
+        // Stage 520: a borderless popup may clip its siblings and children (window-clipping.mjs).
+        const popup = ((style & ~clipStyles) >>> 0) === popupStyle;
+        // Stage 494: a WS_CHILD window needs a live parent: none fails with ERROR_TLW_WITH_WSCHILD,
+        // an invalid one with ERROR_INVALID_WINDOW_HANDLE. Its hMenu is its control ID.
+        const child = !messageOnly && (style & childStyle) !== 0;
+        if (child && parent === 0) return fail(topLevelWithChildStyle);
+        if (child && !windows.hasWindow(parent)) return fail(invalidWindow);
+        // Stage 449: a non-child window created with a parent is owned. The owner is the parent's
+        // top-level window (a child parent resolves to it), while CREATESTRUCT keeps the parent as
+        // given. An invalid parent fails with ERROR_INVALID_WINDOW_HANDLE.
+        const owned = parent !== 0 && !messageOnly && (style & childStyle) === 0;
+        if (owned && !windows.hasWindow(parent)) return fail(invalidWindow);
+        let owner = 0;
+        if (owned) {
+            owner = parent >>> 0;
+            while ((windows.getWindowLong(owner, -16, () => {}) & childStyle) !== 0) owner = windows.getWindowAttributes(owner).parent >>> 0;
+        }
+        const framed = (parent === 0 || owned) && (style & captionStyle) === captionStyle && (style & ~supportedFramedStyles) === 0;
+        const supportedStyle = messageOnly
+            ? (style & (visibleOrChildStyle | popupStyle)) === 0
+            : child ? (style & ~supportedChildStyles) === 0
+            : (parent === 0 || owned) && (framed || popup || style === 0 && trackDefaults !== null);
+        const extendedStyleMask = framed ? supportedFramedExtendedStyles : child ? supportedChildExtendedStyles : 0;
+        // A child's CW_USEDEFAULT position or size is zero (Stage 494 oracle).
+        if (child && x === useDefault) x = y = 0;
+        if (child && width === useDefault) width = height = 0;
+        const defaultPosition = x === useDefault;
+        if ((exStyle & ~extendedStyleMask) !== 0 || (menu !== 0 && !child) || !supportedStyle ||
+            (defaultPosition && !framed) || (!defaultPosition && y === useDefault) ||
+            width === useDefault || height === useDefault)
+            return fail(notSupported);
+        // Stage 520: Windows creates a WS_VISIBLE child of a shown window without WS_VISIBLE and
+        // shows it after WM_CREATE: WM_SHOWWINDOW, then WM_WINDOWPOSCHANGING, the paint and
+        // WM_WINDOWPOSCHANGED as ShowWindow does (oracle).
+        const showAfterCreate = child && (style & visibleStyle) !== 0 && windows.isWindowVisible(parent);
+        if (width < 0 || height < 0) return fail(invalidParameter);
+        const captionStatus = captionError(new DataView(memory.buffer), caption >>> 0);
+        if (captionStatus !== 0) return fail(captionStatus);
+        const dispatch = bindProcedure(windowClass.procedure);
+        if (!dispatch) return fail(invalidParameter);
+
+        let frame, handle = 0, committed = false;
+        try {
+            frame = frames[depth] ??= memory.grow(1) * pageBytes;
+        } catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+            return fail(notEnoughMemory);
+        }
+        depth++;
+        try {
+            const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | (popup ? 0 : captionStyle);
+            const liveExStyle = popup || child ? exStyle : exStyle | windowEdgeStyle;
+            let actualParent;
+            try {
+                actualParent = messageOnly ? windows.getMessageRoot() : child ? parent >>> 0 : 0;
+                handle = windows.register(liveStyle, (message, wparam, lparam) => dispatch(handle, message, wparam, lparam), {
+                    procedure: windowClass.procedure, instance, extendedStyle: liveExStyle, parent: actualParent, owner, messageOnly, framed,
+                    ...(child ? { id: menu | 0 } : {}),
+                    extraBytes: windowClass.extraBytes, classRecord: windowClass.record,
+                    classStyle: windowClass.style, classCursor: windowClass.cursor,
+                    // Stage 442: an overlapped window gets WM_SIZE and WM_MOVE on its first show.
+                    sizeMoveSent: popup || messageOnly || child
+                });
+            } catch (error) {
+                if (!(error instanceof RangeError)) throw error;
+                return fail(notEnoughMemory);
+            }
+            const send = (message, lparam = 0) => windows.dispatchWindowMessage(handle, message, 0, lparam | 0);
+            const track = frame + createStructBytes;
+            const rect = track + minMaxInfoBytes;
+            const classCopy = rect + rectBytes;
+            const classPointer = windowClass.name === undefined ? className : classCopy;
+            if (windowClass.name !== undefined) {
+                const view = new DataView(memory.buffer);
+                for (let index = 0; index < windowClass.name.length; index++)
+                    view.setUint16(classCopy + 2 * index, windowClass.name.charCodeAt(index), true);
+                view.setUint16(classCopy + 2 * windowClass.name.length, 0, true);
+            }
+            let outerWidth = width, outerHeight = height;
+            // Win32 publishes each side of the geometry before its next callback.
+            // Both are empty in WM_GETMINMAXINFO. The client is empty until WM_NCCALCSIZE returns.
+            windows.setWindowGeometry(handle, emptyWindowEdges, emptyWindowEdges);
+            // A child's rectangle is relative to its parent's client area; it gets no WM_GETMINMAXINFO.
+            const origin = child ? (windows.getWindowGeometry(parent)?.client ?? emptyWindowEdges) : [0, 0];
+            if (child) { x += origin[0]; y += origin[1]; }
+            if (!popup && !child) {
+                const metrics = trackDefaults ?? virtualWindowMetrics();
+                if (defaultPosition) x = y = defaultWindowOffset(width, height, metrics);
+                writeInts(memory, track, metrics);
+                send(getMinMaxInfoMessage, track);
+                if (!windows.hasWindow(handle)) return 0;
+                // A callback can grow memory or re-enter CreateWindowExW.
+                const view = new DataView(memory.buffer);
+                outerWidth = clampTrackSize(width, view.getInt32(track + 24, true), view.getInt32(track + 32, true));
+                outerHeight = clampTrackSize(height, view.getInt32(track + 28, true), view.getInt32(track + 36, true));
+            }
+            const outer = [x, y, x + outerWidth, y + outerHeight];
+            windows.setWindowGeometry(handle, outer, emptyWindowEdges);
+            const parameters = [param, instance, menu, owned ? parent : actualParent, height, width, y - origin[1], x - origin[0], style, caption, classPointer,
+                framed ? liveExStyle : exStyle];
+            writeInts(memory, frame, parameters);
+            if (!send(ncCreateMessage, frame)) {
+                send(ncDestroyMessage);
+                return 0;
+            }
+            if (!windows.hasWindow(handle)) return 0;
+            writeInts(memory, rect, outer);
+            send(ncCalcSizeMessage, rect);
+            if (!windows.hasWindow(handle)) return 0;
+            const view = new DataView(memory.buffer);
+            const client = Array.from({ length: 4 }, (_, index) => view.getInt32(rect + index * 4, true));
+            windows.setWindowGeometry(handle, outer, client);
+            // Win32 rematerializes the original request at the same CREATESTRUCT address.
+            writeInts(memory, frame, parameters);
+            if (send(createMessage, frame) === -1) {
+                send(uahDestroyMessage);
+                send(destroyMessage);
+                send(ncDestroyMessage);
+                return 0;
+            }
+            if ((popup || child) && windows.hasWindow(handle)) {
+                const [left, top, right, bottom] = client;
+                send(sizeMessage, packPair(Math.max(0, right - left), Math.max(0, bottom - top)));
+                send(moveMessage, packPair(left - origin[0], top - origin[1]));
+            }
+            // Stage 494: the parent learns of the child unless WS_EX_NOPARENTNOTIFY, then a WS_VISIBLE
+            // child gets WM_SHOWWINDOW. Only the immediate parent is notified (oracle).
+            if (child && windows.hasWindow(handle) && (exStyle & noParentNotifyStyle) === 0 && windows.hasWindow(parent))
+                windows.dispatchWindowMessage(parent >>> 0, parentNotifyMessage, packPair(createMessage, menu), handle);
+            if (child && windows.hasWindow(handle) && (style & visibleStyle) !== 0) windows.dispatchWindowMessage(handle, showWindowMessage, 1, 0);
+            if (showAfterCreate && windows.hasWindow(handle)) windows.showCreatedChild(handle, memory);
+            committed = windows.hasWindow(handle);
+            return committed ? handle : 0;
+        } finally {
+            depth--;
+            if (handle !== 0 && !committed) windows.unregister(handle);
+        }
+    };
+}

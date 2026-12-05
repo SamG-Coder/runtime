@@ -4,7 +4,7 @@ const log = t => { out.textContent += t + '\n'; };
 const t0 = performance.now();
 
 // The generated Win32 stubs (native/win32) call globalThis.win32Host.call(module, entry, args). It
-// forwards to the StandardWasm Win32 hosts through win32-adapter.mjs (served under /sw/), created
+// forwards to WinWAM's Win32 hosts (winwam/win32-host, published as ./win32-host/) through win32-adapter.mjs, created
 // once the runtime has published its table and memory (native/win32runtime.c, a constructor).
 const calls = [];
 let bridge;
