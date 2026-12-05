@@ -1356,6 +1356,24 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
                 fillDevice(dc, "user32!FrameRect", edge, pixel, 0xf0, "rop3");
             return 1;
         },
+        // Win32Web (documented; TO RECORD the dot phase): the rectangle's one-pixel edges XOR-inverted on every
+        // other pixel, a 50% grey pattern aligned to the device origin, so a second call erases it.
+        DrawFocusRect(state, hdc, pointer) {
+            const dc = dcOf(hdc);
+            if (!dc) return 0;
+            const [left, top, right, bottom] = readInts(guest(state, "user32!DrawFocusRect", pointer, 16), 4);
+            if (right <= left || bottom <= top) return 1;
+            const [l, t, r, b] = deviceRect(dc, left, top, right, bottom);
+            const points = [];
+            const dot = (x, y) => { if (((x + y) & 1) === 0) points.push(x, y); };
+            for (let x = l; x < r; x++) { dot(x, t); if (b - 1 > t) dot(x, b - 1); }
+            for (let y = t + 1; y < b - 1; y++) { dot(l, y); if (r - 1 > l) dot(r - 1, y); }
+            const clip = effectiveClip(dc), [ox, oy] = dc.origin ?? [0, 0], kept = [];
+            for (let i = 0; i < points.length; i += 2)
+                if (Region.regionContains(clip, points[i], points[i + 1])) kept.push(points[i] + ox, points[i + 1] + oy);
+            if (kept.length) surfaceOf(dc, "user32!DrawFocusRect").plot(kept, 0x00ffffff, 7); // R2_XORPEN
+            return 1;
+        },
         DrawTextW(state, hdc, pointer, count, rect, format) {
             return drawText(state, "user32!DrawTextW", hdc, pointer, count, rect, format, 0);
         },
