@@ -173,3 +173,28 @@ Still failing, by cause:
   arrows): record and model the glyph layer.
 - **Single gaps:** multiline EDIT, GdipSetStringFormatMeasurableCharacterRanges (LinkLabel),
   GdipGetClipBounds (DataGridView), an icon format (PropertyGrid), STATUS part 0 (StatusStrip).
+
+## Native controls in the JS hosts (2026-12-05)
+
+The owner chose to write the native controls in the JS hosts. Done so far:
+- **Theme glyph layer:** image glyphs over a background, recorded (DPI-selected images included) and
+  verified against uxtheme by `tools/GdiThemes`, and drawn by the uxtheme host. SPIN, HEADER, TAB,
+  PROGRESS, COMBOBOX and TREEVIEW verify fully; flagged parts are refused.
+- **msctls_progress32** (`win32-host/src/progress-class.mjs`): ProgressBar.
+- **ListBox** (`win32-host/src/listbox-class.mjs`): strings and owner-drawn items, single, multiple and
+  extended selection, LB_* and LBN_*, mouse and keyboard. ListBox and CheckedListBox work. A list
+  taller than its client area (its scroll bar) is diagnosed.
+- **General fixes found on the way:**
+  - SetWindowLong(Ptr)W for GWL_ID, GWLP_USERDATA, extra bytes, GWL_STYLE and GWL_EXSTYLE, with
+    WM_STYLECHANGING and WM_STYLECHANGED. These failed silently before, so WinForms' control IDs and
+    style changes were lost.
+  - WS_VSCROLL and WS_HSCROLL are accepted at creation; a child's non-client calculation with one
+    still set is diagnosed.
+  - DefWindowProc defaults for WM_SETFONT, WM_GETFONT, WM_STYLECHANGING and WM_STYLECHANGED.
+  - GetThreadLocale (en-US, as the hosts model it).
+
+Gallery: 23 of 36. Remaining native controls: ComboBox (needs the list as a drop-down), scroll bars
+(also what lets long lists, multiline edits and scrolling panels work), TrackBar, TabControl,
+ListView, TreeView, DateTimePicker, MonthCalendar and RichTextBox (MsftEdit). Also: multiline EDIT,
+LinkLabel's measurable character ranges, GdipGetClipBounds, PropertyGrid's icon, StatusStrip's STATUS
+part 0.

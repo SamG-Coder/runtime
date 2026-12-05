@@ -149,6 +149,8 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     function setWindowLong(handle, index, token) {
         // Stage 449: GWLP_HWNDPARENT sets a top-level window's owner (Form.Owner).
         if ((index | 0) === -8) return windows.setOwner(handle, token, setError);
+        // WinWAM: every index but the window procedure is a plain field (window-state setWindowLongValue).
+        if ((index | 0) !== -4) return windows.setWindowLongValue(handle, index, token, setError);
         return windows.setWindowProcedure(handle, index, token, procedure => {
             const dispatch = bindProcedure(procedure);
             return dispatch && ((message, wparam, lparam) => dispatch(handle, message, wparam, lparam));

@@ -167,6 +167,10 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return registry["gdi32!CreateCompatibleDC"](state, 0);
     };
 
+    // GetThreadLocale: the thread's LCID. The hosts model an en-US machine (the US keyboard layout
+    // 0x04090409, UI language 0x409), so 0x0409, en-US.
+    registry["kernel32!GetThreadLocale"] = () => 0x0409;
+
     // IsChild(parent, window): whether window descends from parent through WS_CHILD windows only (an
     // owned top-level window is not a child). FALSE for an invalid handle.
     registry["user32!IsChild"] = (_state, parent, window) => {
@@ -205,6 +209,8 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         // WM_SETFONT and WM_GETFONT: DefWindowProc keeps no font (a control that has one handles them
         // itself), so it ignores WM_SETFONT and answers WM_GETFONT with NULL (the system font).
         if (msg === 0x30 || msg === 0x31) return 0;
+        // WM_STYLECHANGING / WM_STYLECHANGED: DefWindowProc does nothing with them and returns 0.
+        if (msg === 0x7c || msg === 0x7d) return 0;
         return defWindowProc(state, hwnd, message, wParam, lParam);
     };
 

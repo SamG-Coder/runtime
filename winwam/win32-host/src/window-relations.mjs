@@ -41,6 +41,7 @@ export function createWindowRelations(windows) {
     const readLong = (state, hwnd, index) => windows.getWindowLong(hwnd >>> 0, index | 0, error => { state.system = error; });
     function writeLong(state, hwnd, index, value) {
         if ((index | 0) === -8) return windows.setOwner(hwnd >>> 0, value, error => { state.system = error; });
+        if ((index | 0) !== -4) return windows.setWindowLongValue(hwnd >>> 0, index, value, error => { state.system = error; });
         throw Error(`StandardWasm: user32!SetWindowLongW index ${index | 0} through the typed import is not implemented by this host`);
     }
 

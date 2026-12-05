@@ -273,6 +273,8 @@ export function createWindowGeometry(windows) {
                     // (Stage 494) come off each side of rgrc[0].
                     if (wParam === 0) return undefined;
                     requireSupported("DefWindowProcW(WM_NCCALCSIZE)", hwnd, true); // a visible child sized in place (Stage 632)
+                    if (isChild(hwnd) && (style(hwnd) & 0x00300000) !== 0)
+                        throw diagnostic("DefWindowProcW(WM_NCCALCSIZE)", "for a child window with a scroll bar (WS_VSCROLL or WS_HSCROLL)");
                     const inset = isChild(hwnd) ? edgeInset(style(hwnd), extendedStyle(hwnd)) : 0;
                     if (inset !== 0) {
                         const [l, t, r, b] = readInts(state.memory, lParam >>> 0, 4);

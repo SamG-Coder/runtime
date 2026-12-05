@@ -7,7 +7,7 @@
  {
   "name": "LinkLabel",
   "status": "FAIL",
-  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 12931968) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
+  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 12932320) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
  },
  {
   "name": "Button",
@@ -32,7 +32,7 @@
  {
   "name": "TextBoxMultiline",
   "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (50): Error creating window handle. |    at System.Windows.Forms.NativeWindow.CreateHandle(CreateParams cp)"
+  "detail": "== threw: Error: StandardWasm EDIT: multiline edits (ES_MULTILINE) are not implemented |     at fail (http://127.0.0.1:50440/win32-host/system-classes.mjs:102:37)"
  },
  {
   "name": "MaskedTextBox",
@@ -56,13 +56,13 @@
  },
  {
   "name": "ListBox",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "CheckedListBox",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "GroupBox",
@@ -96,8 +96,8 @@
  },
  {
   "name": "ProgressBar",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "TrackBar",
@@ -106,13 +106,13 @@
  },
  {
   "name": "NumericUpDown",
-  "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: SPIN part 1 state 1: drawing it is not modelled yet (SPIN part 1 state 1 (sizing 1) at 75x23: pixel (37,9) is ffb4b4b4, the model gives fffafafa.) |     at drawBackground (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:134:41)"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "DomainUpDown",
-  "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: SPIN part 1 state 1: drawing it is not modelled yet (SPIN part 1 state 1 (sizing 1) at 75x23: pixel (37,9) is ffb4b4b4, the model gives fffafafa.) |     at drawBackground (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:134:41)"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "HScrollBar",
@@ -157,7 +157,7 @@
  {
   "name": "PropertyGrid",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:57806/win32-host/icon-host.mjs:116:65)"
+  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:50440/win32-host/icon-host.mjs:116:65)"
  },
  {
   "name": "MenuStrip",
@@ -172,7 +172,7 @@
  {
   "name": "StatusStrip",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:103:28)"
+  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:50440/win32-host/uxtheme-host.mjs:103:28)"
  },
  {
   "name": "ToolStripContainer",

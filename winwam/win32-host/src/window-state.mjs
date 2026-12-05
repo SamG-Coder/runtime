@@ -63,6 +63,7 @@ export function createWindowState() {
     }
     // Guest memory 0 for the WINDOWPOS of activation (useMemory); a page per nested activation.
     let memory = null;
+    let styleScratch = 0, styleDepth = 0; // SetWindowLongW(GWL_STYLE)'s STYLESTRUCT page
     let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
     let gdi, classState;
     let displayCapabilities;
@@ -654,6 +655,51 @@ export function createWindowState() {
             setError(invalidIndex);
             return 0;
         },
+        // WinWAM: SetWindowLong(Ptr)W for the plain fields: GWL_ID (-12), GWLP_USERDATA (-21), the window's
+        // extra bytes (0 and up), GWL_STYLE (-16) and GWL_EXSTYLE (-20). Each returns the previous value
+        // (0 with ERROR_INVALID_INDEX for any other index or extra bytes out of range). A style change
+        // sends WM_STYLECHANGING then WM_STYLECHANGED (wParam the index, lParam a STYLESTRUCT { old, new }),
+        // as Windows documents; the frame is not recalculated until SetWindowPos(SWP_FRAMECHANGED), as on
+        // Windows. Changing WS_CHILD (re-parenting through the style) is not implemented.
+        setWindowLongValue(handle, index, value, setError) {
+            const window = windows.get(handle >>> 0);
+            if (!window) { setError(invalidWindow); return 0; }
+            index |= 0; value |= 0;
+            switch (index) {
+                case -12: { const previous = window.attributes.id | 0; window.attributes.id = value; return previous; }
+                case -21: { const previous = window.attributes.userData | 0; window.attributes.userData = value; return previous; }
+                case -16: case -20: {
+                    const isStyle = index === -16;
+                    const previous = isStyle ? window.style | 0 : window.attributes.extendedStyle | 0;
+                    if (isStyle && ((previous ^ value) & childStyle) !== 0)
+                        throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) changing WS_CHILD is not implemented by this host");
+                    if (!memory) throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) needs the guest memory");
+                    // One scratch page for the STYLESTRUCT, kept; a nested style change inside the messages
+                    // gets its own slot further into the page.
+                    styleScratch ||= memory.grow(1) * pageBytes;
+                    const at = styleScratch + 8 * (styleDepth++);
+                    try {
+                    const view = new DataView(memory.buffer);
+                    view.setInt32(at, previous, true);
+                    view.setInt32(at + 4, value, true);
+                    window.dispatch?.(0x007c, index >>> 0, at); // WM_STYLECHANGING; the procedure may adjust styleNew
+                    if (!windows.has(handle >>> 0)) return previous;
+                    const final = new DataView(memory.buffer).getInt32(at + 4, true);
+                    if (isStyle) window.style = final; else window.attributes.extendedStyle = final;
+                    new DataView(memory.buffer).setInt32(at + 4, final, true);
+                    window.dispatch?.(0x007d, index >>> 0, at); // WM_STYLECHANGED
+                    return previous;
+                    } finally { styleDepth--; }
+                }
+            }
+            if (index >= 0 && index <= window.extra.byteLength - 4) {
+                const previous = window.extra.getInt32(index, true);
+                window.extra.setInt32(index, value, true);
+                return previous;
+            }
+            setError(invalidIndex);
+            return 0;
+        },
         setWindowProcedure(handle, index, procedure, bind, setError) {
             const window = windows.get(handle >>> 0);
             if (!window) { setError(invalidWindow); return 0; }
@@ -872,7 +918,10 @@ const windowEdgeStyle = 0x00000100;
 const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle;
 const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
 // Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
-const supportedChildStyles = (childStyle | 0x10000000 | 0x08000000 | 0x04000000 | 0x02000000 | 0x00800000 | 0x00020000 | 0x00010000 | 0xffff) >>> 0;
+// WinWAM: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
+// scroll bar clears the style in WM_NCCREATE (ListBox), and any child non-client calculation with one still
+// set is diagnosed (window-geometry.mjs), since scroll bars are not implemented.
+const supportedChildStyles = (childStyle | 0x10000000 | 0x08000000 | 0x04000000 | 0x02000000 | 0x00800000 | 0x00300000 | 0x00020000 | 0x00010000 | 0xffff) >>> 0;
 // WS_EX_NOPARENTNOTIFY, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, WS_EX_CONTROLPARENT.
 const supportedChildExtendedStyles = 0x4 | 0x200 | 0x20000 | 0x10000;
 const noParentNotifyStyle = 0x4, topLevelWithChildStyle = 1406, parentNotifyMessage = 0x0210, showWindowMessage = 0x0018;
