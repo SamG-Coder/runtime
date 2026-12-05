@@ -102,6 +102,23 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
                 .filter(([x0, y0, x1, y1]) => x0 < x1 && y0 < y1);
             return { surface, origin: [0, 0], visible };
         },
+        // Win32Web: GetWindowDC, a DC over a whole window (non-client and client area) in window coordinates
+        // (documented); the client part is clipped as a client DC is (window-clipping.mjs: siblings, and children
+        // under WS_CLIPCHILDREN). Empty for a window that is not visible.
+        wholeWindowDC(hwnd) {
+            hwnd >>>= 0;
+            const top = topLevel(hwnd);
+            const topGeometry = windows.getWindowGeometry(top), geometry = windows.getWindowGeometry(hwnd);
+            if (!topGeometry || !geometry) throw Error("StandardWasm: a window DC for a window without geometry is not implemented");
+            const [outerLeft, outerTop, outerRight, outerBottom] = topGeometry.outer;
+            const surface = surfaceOf(top, outerRight - outerLeft, outerBottom - outerTop);
+            const [left, topEdge] = geometry.outer;
+            const origin = [left - outerLeft, topEdge - outerTop];
+            if (!windows.isWindowVisible(hwnd)) return { surface, origin, visible: [] };
+            const frame = subtractRegions(clipping.windowRegion(hwnd), [geometry.client]);
+            const whole = [...frame, ...clipping.clientRegion(hwnd)];
+            return { surface, origin, visible: offsetRegion(whole, -left, -topEdge) };
+        },
         // Stage 521: a DC over a child window's non-client area (its window rectangle less its client
         // area, clipped as window-clipping.mjs clips the window) in window coordinates, for WM_NCPAINT
         // (EDIT's themed border). Empty for a window that is not visible.

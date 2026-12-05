@@ -249,6 +249,8 @@ export function createWindowState() {
         send(handle, ncActivateMessage, 1, previous !== 0 ? ncActivateToken : 0);
         send(handle, activateMessage, how, previous);
         if (activeWindow === handle && windows.has(handle) && !within(focusedWindow, handle)) changeFocus(handle);
+        // Win32Web: listeners (WH_SHELL hooks, window-hooks.mjs) learn of the activation once it is done.
+        if (activeWindow === handle && windows.has(handle)) notifyTopLevel(handle, "activate");
         return true;
     }
 
@@ -419,6 +421,9 @@ export function createWindowState() {
             if (handle === messageRoot) return false;
             const window = windows.get(handle);
             if (!window) return false;
+            // Win32Web: listeners learn of a top-level window's destruction while it still exists ("destroying"),
+            // as WH_SHELL's HSHELL_WINDOWDESTROYED is called, and again once it is gone ("destroy").
+            if (isTopLevel(handle, window)) notifyTopLevel(handle, "destroying");
             // A window removed without DestroyWindow (host tests) still deactivates the thread first.
             releaseActivation(handle);
             if (!windows.has(handle)) return true;
@@ -948,7 +953,7 @@ const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000 
 // plain borderless window); window-frame.mjs paints no caption for it and leaves hit testing to the client.
 const supportedBorderlessStyles = (popupStyle | clipStyles | disabledStyle | 0x000f0000 | 0x00800000) >>> 0;
 // and WS_EX_TOOLWINDOW, and WS_EX_LAYERED (window-layered.mjs: shown once its attributes are set).
-const supportedBorderlessExtendedStyles = supportedFramedExtendedStyles | 0x00000080 | 0x00080000;
+const supportedBorderlessExtendedStyles = supportedFramedExtendedStyles | 0x00000080 | 0x00080000 | 0x00000004; // + WS_EX_NOPARENTNOTIFY (no parent to notify)
 // Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
 // Win32Web: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
 // scroll bar clears the style in WM_NCCREATE (ListBox), and any child non-client calculation with one still
@@ -1246,7 +1251,9 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         }
         depth++;
         try {
-            const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | (popup ? 0 : captionStyle);
+            // Windows gives an overlapped top-level window (neither WS_POPUP nor WS_CHILD) WS_CAPTION; Win32Web: any popup
+            // keeps its styles, not only a bare one (a borderless popup with WS_DISABLED or the box styles).
+            const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | ((style & popupStyle) !== 0 ? 0 : captionStyle);
             // Windows adds WS_EX_WINDOWEDGE to a top-level window with a caption, dialog frame or sizing
             // border, so not to a borderless one without WS_THICKFRAME.
             const liveExStyle = popup || child || borderless && (style & 0x00040000) === 0 ? exStyle : exStyle | windowEdgeStyle;

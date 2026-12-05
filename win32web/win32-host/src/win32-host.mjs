@@ -269,6 +269,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         ...createActivationContexts(memory, findManifest, value => { errors.system = value; }, win32FileSystem, () => runtimeFiles),
         ...createDpiAwareness(value => { errors.system = value; }, windows),
         getDC: hwnd => displayContexts.getDC(hwnd),
+        getWindowDC: hwnd => displayContexts.getWholeWindowDC(hwnd),
         releaseDC: displayContexts.releaseDC,
         getDeviceCaps: displayContexts.getDeviceCaps,
         isWindow: handle => windows.hasWindow(handle) ? 1 : 0,

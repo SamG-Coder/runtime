@@ -69,6 +69,10 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         !Array.from(units).some(unit => unit === CR || unit === LF))
         flags = (flags | DT.SINGLELINE) & ~(DT.EDITCONTROL | DT.VCENTER | DT.BOTTOM);
     const ellipsis = flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
+    // Win32Web: without DT_SINGLELINE, text with no line break and no DT_WORDBREAK is one line at the top
+    // (DT_VCENTER and DT_BOTTOM apply only to single-line text), so it is laid out as single-line text without them.
+    if (ellipsis && !(flags & (DT.SINGLELINE | DT.WORDBREAK)) && !units.includes(CR) && !units.includes(LF))
+        flags = (flags | DT.SINGLELINE) & ~(DT.VCENTER | DT.BOTTOM);
     if (ellipsis && !(flags & DT.SINGLELINE))
         throw Error("StandardWasm " + entry + ": ellipses on multi-line text are not implemented");
     const edit = (flags & DT.EDITCONTROL) !== 0;

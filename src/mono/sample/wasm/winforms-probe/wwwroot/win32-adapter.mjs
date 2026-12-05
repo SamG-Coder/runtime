@@ -28,6 +28,7 @@ const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
 const { createLayeredWindows } = await import(base + 'window-layered.mjs');
 const { createDwmHost } = await import(base + 'dwm-host.mjs');
+const { createWindowHooks } = await import(base + 'window-hooks.mjs');
 const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs');
 const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { attachMouseInput } = await import(base + 'mouse-input.mjs');
@@ -204,6 +205,9 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC, callbacks,
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // Layered windows (WS_EX_LAYERED): SetLayeredWindowAttributes' alpha and colour key, applied by the presenter.
+    // Window hooks (WH_SHELL for this thread): the hook procedures are the app's functions in the runtime's table.
+    Object.assign(registry, createWindowHooks(windows, {
+        invoke: (proc, code, wParam, lParam) => libraries.invoke(proc, 'stdcall:i32(i32,u32,i32)', code, wParam, lParam) }));
     // dwmapi: composition, cloaking and the frame attributes at their defaults (dwm-host.mjs).
     Object.assign(registry, createDwmHost(windows, memory));
     Object.assign(registry, createLayeredWindows(windows, memory, { gdi, registry, onContent: content => layeredHooks.onContent(content) }));
