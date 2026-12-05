@@ -83,15 +83,33 @@ static class Program
         Step("new Form()", () => { form = new Form { Text = "Hello from WinWAM", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
         {
-            form.Controls.Add(new Label { Text = "A real WinForms Label", Location = new Point(12, 12), AutoSize = true });
-            form.Controls.Add(new Button { Text = "OK", Location = new Point(12, 48) });
+            var label = new Label { Text = "A real WinForms Label", Location = new Point(12, 12), AutoSize = true };
+            var button = new Button { Text = "OK", Location = new Point(12, 48) };
+            // Input check: each click counts in the label (and in the probe's log).
+            int clicks = 0;
+            button.Click += (_, _) =>
+            {
+                clicks++;
+                label.Text = $"Clicked {clicks} time{(clicks == 1 ? "" : "s")}";
+                Console.WriteLine("Button.Click " + clicks);
+            };
+            form.Controls.Add(label);
+            form.Controls.Add(button);
             return form.Controls.Count;
         });
         Step("form.Handle (CreateWindowEx + WNDPROC)", () => $"0x{form.Handle:x}");
         Step("form.Show()", () => { form.Show(); return form.Visible; });
-        // One pass of the message loop: WM_PAINT for the form and its controls (Application.Run's loop
-        // would block the page's thread; this probe runs on it).
-        Step("Application.DoEvents (paint)", () => { Application.DoEvents(); return "done"; });
+        // The app's message loop, as every WinForms app runs it. GetMessageW suspends the app (JSPI)
+        // while the queue is empty, so the page stays responsive; closing the form ends the loop.
+        // ?run=0 instead pumps once (Application.DoEvents) and returns.
+        if (Environment.GetEnvironmentVariable("WINWAM_RUN") == "0")
+        {
+            Step("Application.DoEvents (paint)", () => { Application.DoEvents(); return "done"; });
+            return 0;
+        }
+        Console.WriteLine("Application.Run: running the message loop");
+        Application.Run(form);
+        Console.WriteLine("Application.Run returned");
         return 0;
     }
 }

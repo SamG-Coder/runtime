@@ -83,7 +83,13 @@ export async function runMain(mainAssemblyName?: string, args?: string[]): Promi
                 ptrs.push(ptr);
                 _ems_.HEAPU32[(argsvPtr >>> 2) + i] = ptr;
             }
-            _ems_.EXITSTATUS = _ems_._BrowserHost_ExecuteAssembly(mainAssemblyNamePtr, args.length, argsvPtr);
+            // With JSPI (WasmEnableJSPI) the export is promising: Main may suspend in a suspending
+            // import (a WinForms message loop waiting for input) and the exit code arrives later.
+            let status: any = _ems_._BrowserHost_ExecuteAssembly(mainAssemblyNamePtr, args.length, argsvPtr);
+            if (status && typeof status.then === "function") {
+                status = await status;
+            }
+            _ems_.EXITSTATUS = status;
             for (const ptr of ptrs) {
                 _ems_._free(ptr);
             }

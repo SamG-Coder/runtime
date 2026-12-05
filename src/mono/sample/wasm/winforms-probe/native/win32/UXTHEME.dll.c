@@ -51,15 +51,17 @@ EM_JS(int32_t, h_UXTHEME_dll_23, (int32_t a0, int32_t a1, int32_t a2, int32_t a3
 int32_t WinWAM_UXTHEME_DLL_GetThemeTextExtent(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, int32_t a7, int32_t a8) { return h_UXTHEME_dll_23(a0, a1, a2, a3, a4, a5, a6, a7, a8); }
 EM_JS(int32_t, h_UXTHEME_dll_24, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("UXTHEME.dll", "GetThemeTextMetrics", [a0, a1, a2, a3, a4]); });
 int32_t WinWAM_UXTHEME_DLL_GetThemeTextMetrics(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4) { return h_UXTHEME_dll_24(a0, a1, a2, a3, a4); }
-EM_JS(int32_t, h_UXTHEME_dll_25, (void), { return globalThis.win32Host.call("UXTHEME.dll", "IsAppThemed", []); });
-int32_t WinWAM_UXTHEME_DLL_IsAppThemed(void) { return h_UXTHEME_dll_25(); }
-EM_JS(int32_t, h_UXTHEME_dll_26, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "IsThemeBackgroundPartiallyTransparent", [a0, a1, a2]); });
-int32_t WinWAM_UXTHEME_DLL_IsThemeBackgroundPartiallyTransparent(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_26(a0, a1, a2); }
-EM_JS(int32_t, h_UXTHEME_dll_27, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "IsThemePartDefined", [a0, a1, a2]); });
-int32_t WinWAM_UXTHEME_DLL_IsThemePartDefined(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_27(a0, a1, a2); }
-EM_JS(int32_t, h_UXTHEME_dll_28, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("UXTHEME.dll", "OpenThemeData", [a0, a1]); });
-int32_t WinWAM_UXTHEME_DLL_OpenThemeData(int32_t a0, int32_t a1) { return h_UXTHEME_dll_28(a0, a1); }
-EM_JS(void, h_UXTHEME_dll_29, (int32_t a0), { globalThis.win32Host.call("UXTHEME.dll", "SetThemeAppProperties", [a0]); });
-void WinWAM_UXTHEME_DLL_SetThemeAppProperties(int32_t a0) { h_UXTHEME_dll_29(a0); }
-EM_JS(int32_t, h_UXTHEME_dll_30, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "SetWindowTheme", [a0, a1, a2]); });
-int32_t WinWAM_UXTHEME_DLL_SetWindowTheme(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_30(a0, a1, a2); }
+EM_JS(int32_t, h_UXTHEME_dll_25, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const int32_t* a7, int32_t a8), { return globalThis.win32Host.call("UXTHEME.dll", "HitTestThemeBackground", [a0, a1, a2, a3, a4, a5, a6, ...HEAP32.subarray(a7 >>> 2, (a7 >>> 2) + 2), a8]); });
+int32_t WinWAM_UXTHEME_DLL_HitTestThemeBackground(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, const int32_t* a7, int32_t a8) { return h_UXTHEME_dll_25(a0, a1, a2, a3, a4, a5, a6, a7, a8); }
+EM_JS(int32_t, h_UXTHEME_dll_26, (void), { return globalThis.win32Host.call("UXTHEME.dll", "IsAppThemed", []); });
+int32_t WinWAM_UXTHEME_DLL_IsAppThemed(void) { return h_UXTHEME_dll_26(); }
+EM_JS(int32_t, h_UXTHEME_dll_27, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "IsThemeBackgroundPartiallyTransparent", [a0, a1, a2]); });
+int32_t WinWAM_UXTHEME_DLL_IsThemeBackgroundPartiallyTransparent(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_27(a0, a1, a2); }
+EM_JS(int32_t, h_UXTHEME_dll_28, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "IsThemePartDefined", [a0, a1, a2]); });
+int32_t WinWAM_UXTHEME_DLL_IsThemePartDefined(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_28(a0, a1, a2); }
+EM_JS(int32_t, h_UXTHEME_dll_29, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("UXTHEME.dll", "OpenThemeData", [a0, a1]); });
+int32_t WinWAM_UXTHEME_DLL_OpenThemeData(int32_t a0, int32_t a1) { return h_UXTHEME_dll_29(a0, a1); }
+EM_JS(void, h_UXTHEME_dll_30, (int32_t a0), { globalThis.win32Host.call("UXTHEME.dll", "SetThemeAppProperties", [a0]); });
+void WinWAM_UXTHEME_DLL_SetThemeAppProperties(int32_t a0) { h_UXTHEME_dll_30(a0); }
+EM_JS(int32_t, h_UXTHEME_dll_31, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("UXTHEME.dll", "SetWindowTheme", [a0, a1, a2]); });
+int32_t WinWAM_UXTHEME_DLL_SetWindowTheme(int32_t a0, int32_t a1, int32_t a2) { return h_UXTHEME_dll_31(a0, a1, a2); }

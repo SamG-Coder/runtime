@@ -8,12 +8,23 @@ const t0 = performance.now();
 // forwards to WinWAM's Win32 hosts (winwam/win32-host, published as ./win32-host/) through win32-adapter.mjs, created
 // once the runtime has published its table and memory (native/win32runtime.c, a constructor).
 const calls = [];
+// ?trace=<regex>: host calls whose name matches are logged as they complete (Application.Run never
+// returns, so the end-of-run listing below is not reached while the app runs).
+const traceText = new URLSearchParams(location.search).get('trace');
+const tracePattern = traceText ? new RegExp(traceText, 'i') : null;
+const traced = record => { if (tracePattern?.test(record.name)) log(`  live ${record.name}(${record.args.join(', ')}) -> ${record.result === undefined ? '(threw)' : (record.result >>> 0).toString(16)}`); };
 let bridge;
 globalThis.win32Host = {
     call(module, entry, args) {
         const record = { name: `${module}!${entry}`, args: args.map(a => typeof a === 'bigint' ? a + 'n' : (a >>> 0).toString(16)) };
         calls.push(record);
-        record.result = bridge.call(module, entry, args);
+        try { record.result = bridge.call(module, entry, args); } finally { traced(record); }
+        return record.result;
+    },
+    async callSuspending(module, entry, args) {
+        const record = { name: `${module}!${entry}`, args: args.map(a => (a >>> 0).toString(16)) };
+        calls.push(record);
+        try { record.result = await bridge.callSuspending(module, entry, args); } finally { traced(record); }
         return record.result;
     },
 };
@@ -21,7 +32,9 @@ globalThis.win32Host = {
 try {
     // ?highdpi=SystemAware (or PerMonitorV2...): the probe app calls Application.SetHighDpiMode first.
     const highDpi = new URLSearchParams(location.search).get('highdpi') ?? '';
-    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
+    // ?run=0: the probe pumps once (DoEvents) instead of running Application.Run.
+    const runLoop = new URLSearchParams(location.search).get('run') ?? '1';
+    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withEnvironmentVariable('WINWAM_RUN', runLoop).withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
     log(`[startup] runtime ready after ${Math.round(performance.now() - t0)} ms`);
     const { createWin32Bridge } = await import('./win32-adapter.mjs');
     // The virtual display comes from the page URL: ?width=1280&height=720&dpi=120&style=classic.

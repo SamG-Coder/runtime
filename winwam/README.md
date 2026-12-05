@@ -75,3 +75,30 @@ frame's own close box.
 
 See it: publish the probe, then `node winwam/serve.mjs <publish>/wwwroot 5280` and open
 `http://localhost:5280/index.html?width=1280&height=720&style=windows11`.
+
+## The message loop (2026-12-05)
+
+The probe runs `Application.Run(form)`, as every WinForms app does, and the form answers mouse and
+keyboard input (a click on its button counts in its label). How:
+- **JSPI** (JavaScript Promise Integration, a standard WebAssembly feature; Edge/Chrome 137+). An app
+  sets `<WasmEnableJSPI>true</WasmEnableJSPI>`: the link adds `-sJSPI` with `BrowserHost_ExecuteAssembly`
+  as a promising export (`src/mono/browser/build/BrowserWasmApp.CoreCLR.targets`), and `runMain`
+  awaits it (`src/native/libs/Common/JavaScript/host/host.ts`).
+- **Suspending stubs.** `GetMessageW`, `WaitMessage` and `MsgWaitForMultipleObjectsEx` are generated as
+  `EM_ASYNC_JS` imports (`tools/StubGen --suspending=...`) calling `win32Host.callSuspending`. When the
+  queue is empty the hosts return a Promise (StandardWasm's design, decision 0147), the app's wasm stack
+  suspends, and the page keeps running until input, a timer or a paint arrives.
+- **Input.** The desktop element's pointer, wheel and keyboard events become raw input
+  (`win32-host/src/mouse-input.mjs` with a DPI `scale`, `keyboard-input.mjs`).
+- **By-value structs.** StubGen now generates the six entries taking a struct by value (POINT, GUID,
+  VARIANT): CoreCLR-wasm passes such a struct by reference (S<size>), and the stub forwards its words.
+  WinForms' click needs one: `WindowFromPoint(POINT)` decides whether the mouse-up was on the button.
+
+Regenerate the stubs (run StubGen outside the repo; the repo's build props interfere):
+`dotnet run -c Release -- <out> --suspending=USER32!GetMessageW,USER32!WaitMessage,USER32!MsgWaitForMultipleObjectsEx "--types=<NETCore.App>/System.Drawing.Primitives.dll;<NETCore.App>/System.Private.CoreLib.dll" <WindowsDesktop.App>/{System.Windows.Forms,System.Windows.Forms.Primitives,System.Drawing.Common,System.Private.Windows.Core,System.Private.Windows.GdiPlus,Microsoft.Win32.SystemEvents,Accessibility}.dll`
+then copy its `*.c` and `*.txt` over `native/win32/`.
+
+Known limit: JSPI cannot suspend through JavaScript frames. A nested message loop started from inside a
+window procedure (ShowDialog or MessageBox in a click handler, a modal menu) is reached through the
+host's DispatchMessageW (JS), so its wait fails with a SuspendError. Next step: dispatch window
+procedures from wasm so nested loops suspend too.

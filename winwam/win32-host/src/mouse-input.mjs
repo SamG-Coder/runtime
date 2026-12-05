@@ -742,17 +742,18 @@ export function createMouseInput(windows) {
 }
 
 // Feeds a DOM element's pointer and wheel events to the guest and shows the guest's cursor on it.
-// The element's top-left corner is the screen point origin (default 0, 0); one CSS pixel is one
-// guest pixel. Browser defaults (the context menu, page scrolling) are suppressed. While the guest
+// The element's top-left corner is the screen point origin (default 0, 0); one CSS pixel is
+// scale() guest pixels (default 1; WinWAM: dpi / 96 for a DPI-aware app on a high-DPI display). Browser defaults (the context menu, page scrolling) are suppressed. While the guest
 // holds capture, the element holds the browser's pointer capture, so a drag that leaves the page
 // keeps reporting to the capture window, as on Windows.
-export function attachMouseInput(element, windows, { origin = [0, 0], onUnsupported = error => { throw error; } } = {}) {
+export function attachMouseInput(element, windows, { origin = [0, 0], scale = () => 1, onUnsupported = error => { throw error; } } = {}) {
     const deliver = createMouseInput(windows);
     const mouse = mouseState(windows);
     const listener = event => {
         try {
             const box = element.getBoundingClientRect();
-            deliver({ type: event.type, x: event.clientX - box.left + origin[0], y: event.clientY - box.top + origin[1],
+            const factor = scale();
+            deliver({ type: event.type, x: (event.clientX - box.left) * factor + origin[0], y: (event.clientY - box.top) * factor + origin[1],
                 button: event.button, buttons: event.buttons, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey,
                 timeStamp: event.timeStamp, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode });
             if (event.type === "wheel") event.preventDefault();

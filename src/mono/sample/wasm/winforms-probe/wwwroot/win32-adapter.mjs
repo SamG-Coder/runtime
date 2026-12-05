@@ -26,6 +26,8 @@ const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
 const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs');
 const { createPresenterView } = await import(base + 'presenter-page.mjs');
+const { attachMouseInput } = await import(base + 'mouse-input.mjs');
+const { attachKeyboardInput } = await import(base + 'keyboard-input.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
 const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'native-imports.mjs');
@@ -137,6 +139,14 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         const view = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
         const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
         gdi.onWindowDCReleased(surface => { presenter.surfaceReleased(surface); presenter.flush(); });
+        // Input: the desktop's pointer, wheel and keyboard events become the app's raw input (StandardWasm's
+        // mouse-input.mjs / keyboard-input.mjs), in the same coordinates the presenter draws in. The desktop
+        // takes keyboard focus when clicked. Input the hosts cannot express yet is reported, not dropped.
+        const reportInput = error => log?.('INPUT ' + (error?.message ?? error));
+        desktop.tabIndex = 0;
+        desktop.addEventListener('pointerdown', () => desktop.focus());
+        attachMouseInput(desktop, windows, { scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1, onUnsupported: reportInput });
+        attachKeyboardInput(desktop, windows, reportInput);
     }
     // Icons (LoadIconW, CreateIconFromResourceEx...) and memory streams. No module images yet: an
     // hInstance-relative icon lookup fails with the host's named error.
@@ -204,9 +214,24 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         }
         errors.system = 0;
         const value = f(...args);
-        if (value && typeof value.then === 'function') throw Error(`win32Host: ${module}!${entry} wants to suspend (needs the threaded loop)`);
+        // Only a suspending stub (callSuspending) can wait for a Promise; anywhere else it is a bug.
+        if (value && typeof value.then === 'function')
+            throw Error(`win32Host: ${module}!${entry} returned a Promise to a stub that cannot suspend`);
+        return finish(value);
+    }
+    const finish = value => {
         rt.setLastError(errors.system);
         return typeof value === 'boolean' ? (value ? 1 : 0) : value ?? 0;
+    };
+    // The JSPI suspending stubs (GetMessageW, WaitMessage, MsgWaitForMultipleObjectsEx; see StubGen
+    // --suspending): the host returns a Promise when it must wait for the page (an empty queue), and
+    // the app's wasm stack stays suspended until it settles, while the browser keeps running.
+    async function callSuspending(module, entry, args) {
+        const f = resolve(module, entry);
+        if (!f) return call(module, entry, args); // the same named error
+        errors.system = 0;
+        const value = await f(...args);
+        return finish(value);
     }
-    return { call, missing, windows, gdi };
+    return { call, callSuspending, missing, windows, gdi };
 }

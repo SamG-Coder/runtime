@@ -1,6 +1,0 @@
-System.Windows.Forms.Primitives.dll UIAutomationCore.dll!UiaRaiseAutomationPropertyChangedEvent: struct by value (i32,i32,struct:VARIANT,struct:VARIANT -> i32)
-System.Windows.Forms.Primitives.dll USER32.dll!ChildWindowFromPointEx: struct by value (i32,struct:System.Drawing.Point,i32 -> i32)
-System.Windows.Forms.Primitives.dll USER32.dll!WindowFromPoint: struct by value (struct:System.Drawing.Point -> i32)
-System.Windows.Forms.Primitives.dll UxTheme.dll!HitTestThemeBackground: struct by value (i32,i32,i32,i32,i32,i32,i32,struct:System.Drawing.Point,i32 -> i32)
-System.Private.Windows.Core.dll USER32.dll!MonitorFromPoint: struct by value (struct:System.Drawing.Point,i32 -> i32)
-System.Private.Windows.GdiPlus.dll gdiplus.dll!GdipCreateEffect: struct by value (struct:System.Guid,i32 -> i32)

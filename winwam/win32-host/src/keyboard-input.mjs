@@ -1,0 +1,106 @@
+import { keyboardState, mapVirtualKey } from "./keyboard-layout.mjs";
+import { threadMessageQueue } from "./window-messages.mjs";
+
+// Stage 374 (#329 lane C): browser keyboard events become the guest's keyboard input. Each
+// keydown or keyup updates the thread key state and posts WM_KEYDOWN/WM_KEYUP (or the WM_SYS*
+// forms while Alt is down, or for F10) to the focused window, or the active window when nothing
+// has focus, through the queue's input list. TranslateMessage later turns them into characters from that state. The host never
+// calls into the module here (decision 0026). A GetMessageW waiting on the queue simply resumes.
+//
+// lParam follows the Windows layout: repeat count 1 (bits 0-15), the scan code (16-23), the
+// extended-key flag (24), the context code for Alt (29), the previous key state (30) and the
+// transition state (31).
+
+const keyDown = 0x0100, keyUp = 0x0101, systemKeyDown = 0x0104, systemKeyUp = 0x0105;
+const shift = 0x10, control = 0x11, alt = 0x12, caps = 0x14, numLock = 0x90, f10 = 0x79;
+
+// KeyboardEvent.code to [virtual key, extended]. The generic modifier is posted, and the left and
+// right keys are tracked in the key state as on Windows.
+const codes = new Map([
+    ...Array.from({ length: 26 }, (_, i) => ["Key" + String.fromCharCode(65 + i), [65 + i]]),
+    ...Array.from({ length: 10 }, (_, i) => ["Digit" + i, [0x30 + i]]),
+    ...Array.from({ length: 12 }, (_, i) => ["F" + (i + 1), [0x70 + i]]),
+    ["Enter", [0x0d]], ["NumpadEnter", [0x0d, true]], ["Escape", [0x1b]], ["Backspace", [0x08]], ["Tab", [0x09]],
+    ["Space", [0x20]], ["CapsLock", [caps]], ["NumLock", [numLock, true]], ["ScrollLock", [0x91]],
+    ["ShiftLeft", [shift, false, 0xa0]], ["ShiftRight", [shift, false, 0xa1]],
+    ["ControlLeft", [control, false, 0xa2]], ["ControlRight", [control, true, 0xa3]],
+    ["AltLeft", [alt, false, 0xa4]], ["AltRight", [alt, true, 0xa5]],
+    ["ArrowLeft", [0x25, true]], ["ArrowUp", [0x26, true]], ["ArrowRight", [0x27, true]], ["ArrowDown", [0x28, true]],
+    ["Insert", [0x2d, true]], ["Delete", [0x2e, true]], ["Home", [0x24, true]], ["End", [0x23, true]],
+    ["PageUp", [0x21, true]], ["PageDown", [0x22, true]],
+    ["Semicolon", [0xba]], ["Equal", [0xbb]], ["Comma", [0xbc]], ["Minus", [0xbd]], ["Period", [0xbe]], ["Slash", [0xbf]],
+    ["Backquote", [0xc0]], ["BracketLeft", [0xdb]], ["Backslash", [0xdc]], ["BracketRight", [0xdd]], ["Quote", [0xde]],
+    ["IntlBackslash", [0xe2]],
+    ["NumpadMultiply", [0x6a]], ["NumpadAdd", [0x6b]], ["NumpadSubtract", [0x6d]], ["NumpadDecimal", [0x6e]],
+    ["NumpadDivide", [0x6f, true]],
+    ...Array.from({ length: 10 }, (_, i) => ["Numpad" + i, [0x60 + i]])
+]);
+// With Num Lock off, the keypad keys produce the navigation keys with the same scan codes,
+// not extended.
+const keypadNavigation = new Map([[0x60, 0x2d], [0x61, 0x23], [0x62, 0x28], [0x63, 0x22], [0x64, 0x25],
+    [0x65, 0x0c], [0x66, 0x27], [0x67, 0x24], [0x68, 0x26], [0x69, 0x21], [0x6e, 0x2e]]);
+
+// Translates one browser keyboard event. Returns the posted message, or null when no window can
+// take keyboard input. An unmapped code throws a host diagnostic.
+export function createKeyboardInput(windows) {
+    const queue = threadMessageQueue(windows);
+    // The thread state (GetKeyState, TranslateMessage) changes as each key message is retrieved.
+    // The physical state changes as the browser reports keys and decides the message form.
+    const thread = keyboardState(windows);
+    const state = new Uint8Array(256);
+    function apply(target, down, key, side, toggles) {
+        if (down) {
+            if (toggles) target[key] ^= 1;
+            target[key] |= 0x80;
+            if (side) target[side] |= 0x80;
+        } else {
+            target[key] &= ~0x80;
+            if (side) target[side] &= ~0x80;
+        }
+    }
+    return function deliver({ type, code, repeat = false, numLock: numLockOn }) {
+        const entry = codes.get(code);
+        if (!entry) throw Error(`StandardWasm: keyboard input has no virtual key for the browser key code "${code}"`);
+        let [key, extended = false, side] = entry;
+        // The scan code comes from the key's own virtual key (a keypad key keeps its scan code).
+        const scan = mapVirtualKey(key, 0);
+        if (key >= 0x60 && key <= 0x6e && keypadNavigation.has(key) &&
+            !(numLockOn ?? (state[numLock] & 1) !== 0)) key = keypadNavigation.get(key);
+        const down = type === "keydown";
+        const wasDown = (state[key] & 0x80) !== 0;
+        // A toggle key flips on its press, not on auto-repeat.
+        const toggles = down && !wasDown && (key === caps || key === numLock || key === 0x91);
+        apply(state, down, key, side, toggles);
+        const altDown = (state[alt] & 0x80) !== 0, controlDown = (state[control] & 0x80) !== 0;
+        // Alt without Ctrl, and F10, use the system key messages. Releasing Alt itself is a
+        // WM_SYSKEYUP too.
+        const system = (altDown && !controlDown) || key === f10 || (!down && key === alt && !controlDown);
+        const message = down ? (system ? systemKeyDown : keyDown) : (system ? systemKeyUp : keyUp);
+        const lParam = 1 | (scan << 16) | (extended ? 1 << 24 : 0) | (altDown && !controlDown ? 1 << 29 : 0) |
+            (down ? (repeat || wasDown ? 1 << 30 : 0) : (1 << 30) | (1 << 31));
+        const target = windows.getFocus() || windows.getActiveWindow();
+        if (!target) return null;
+        queue.postInput(target, message, key, lParam | 0, () => apply(thread, down, key, side, toggles));
+        return { hwnd: target, message, wParam: key, lParam: lParam | 0 };
+    };
+}
+
+// Feeds a DOM element's keyboard events to the guest. Browser defaults such as Tab focus moves and
+// shortcuts are suppressed for mapped keys, because the guest window owns the keyboard.
+export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }) {
+    const deliver = createKeyboardInput(windows);
+    const listener = event => {
+        try {
+            if (deliver({ type: event.type, code: event.code, repeat: event.repeat,
+                numLock: event.getModifierState?.("NumLock") }) !== null) event.preventDefault();
+        } catch (error) {
+            onUnsupported(error);
+        }
+    };
+    element.addEventListener("keydown", listener);
+    element.addEventListener("keyup", listener);
+    return () => {
+        element.removeEventListener("keydown", listener);
+        element.removeEventListener("keyup", listener);
+    };
+}

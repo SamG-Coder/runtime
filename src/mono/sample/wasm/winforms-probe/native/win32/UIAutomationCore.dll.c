@@ -11,9 +11,11 @@ EM_JS(int32_t, h_UIAutomationCore_dll_3, (int32_t a0, int32_t a1), { return glob
 int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaHostProviderFromHwnd(int32_t a0, int32_t a1) { return h_UIAutomationCore_dll_3(a0, a1); }
 EM_JS(int32_t, h_UIAutomationCore_dll_4, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseAutomationEvent", [a0, a1]); });
 int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseAutomationEvent(int32_t a0, int32_t a1) { return h_UIAutomationCore_dll_4(a0, a1); }
-EM_JS(int32_t, h_UIAutomationCore_dll_5, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseNotificationEvent", [a0, a1, a2, a3, a4]); });
-int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseNotificationEvent(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4) { return h_UIAutomationCore_dll_5(a0, a1, a2, a3, a4); }
-EM_JS(int32_t, h_UIAutomationCore_dll_6, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseStructureChangedEvent", [a0, a1, a2, a3]); });
-int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseStructureChangedEvent(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_UIAutomationCore_dll_6(a0, a1, a2, a3); }
-EM_JS(int32_t, h_UIAutomationCore_dll_7, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaReturnRawElementProvider", [a0, a1, a2, a3]); });
-int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaReturnRawElementProvider(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_UIAutomationCore_dll_7(a0, a1, a2, a3); }
+EM_JS(int32_t, h_UIAutomationCore_dll_5, (int32_t a0, int32_t a1, const int32_t* a2, const int32_t* a3), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseAutomationPropertyChangedEvent", [a0, a1, ...HEAP32.subarray(a2 >>> 2, (a2 >>> 2) + 4), ...HEAP32.subarray(a3 >>> 2, (a3 >>> 2) + 4)]); });
+int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseAutomationPropertyChangedEvent(int32_t a0, int32_t a1, const int32_t* a2, const int32_t* a3) { return h_UIAutomationCore_dll_5(a0, a1, a2, a3); }
+EM_JS(int32_t, h_UIAutomationCore_dll_6, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseNotificationEvent", [a0, a1, a2, a3, a4]); });
+int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseNotificationEvent(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4) { return h_UIAutomationCore_dll_6(a0, a1, a2, a3, a4); }
+EM_JS(int32_t, h_UIAutomationCore_dll_7, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaRaiseStructureChangedEvent", [a0, a1, a2, a3]); });
+int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaRaiseStructureChangedEvent(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_UIAutomationCore_dll_7(a0, a1, a2, a3); }
+EM_JS(int32_t, h_UIAutomationCore_dll_8, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("UIAutomationCore.dll", "UiaReturnRawElementProvider", [a0, a1, a2, a3]); });
+int32_t WinWAM_UIAUTOMATIONCORE_DLL_UiaReturnRawElementProvider(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_UIAutomationCore_dll_8(a0, a1, a2, a3); }
