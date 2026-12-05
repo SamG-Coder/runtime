@@ -39,6 +39,13 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
     ("COMBOBOX", new[] { (1, 4), (2, 0), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4) }),
     ("TREEVIEW", new[] { (1, 6), (2, 2), (3, 0), (4, 2) }),
 };
+// WinWAM: parts whose drawing the model cannot reproduce, recorded as rendered at the sizes the controls draw
+// them at: the scroll-bar arrows and size box at SM_CXVSCROLL x SM_CYVSCROLL (17 x 17 at 96 DPI).
+var RenderedSizes = new Dictionary<(string, int), (int, int)[]>
+{
+    [("SCROLLBAR", 1)] = new[] { (17, 17) },
+    [("SCROLLBAR", 10)] = new[] { (17, 17) },
+};
 // WinWAM: classes added below each need their documented parts and states (vsstyle.h): automatic
 // discovery is unreliable (IsThemePartDefined answers FALSE for states that inherit from their part,
 // and TRUE for every part number of some classes).
@@ -107,7 +114,26 @@ foreach (var (name, parts) in classes)
                 record["imageProperty"] = imageProperty;
             }
             // WinWAM: an image glyph (GLYPHTYPE 1) drawn over the background: TMT_GLYPHDIBDATA (8).
-            if (imageGlyph && Native.GetThemeBitmap(theme, part, state, dpiSelected ? 3 : 8, 1, out IntPtr glyphBitmap) == 0 && glyphBitmap != IntPtr.Zero)
+            // A size-selected glyph (IMAGESELECTTYPE 1) keeps its candidates under 3, 4, 5...: all are recorded
+            // ("glyphs", smallest first) and the model picks one per rectangle.
+            bool sizeSelected = Native.GetThemeEnumValue(theme, part, state, 4013, out int selectBySize) == 0 && selectBySize == 1;
+            if (imageGlyph && sizeSelected)
+            {
+                var candidates = new List<int>();
+                for (int property = 3; property <= 9; property++)
+                {
+                    if (Native.GetThemeBitmap(theme, part, state, property, 1, out IntPtr candidate) != 0 || candidate == IntPtr.Zero) break;
+                    if (!images.TryGetValue(candidate, out var found))
+                    {
+                        var (width, height, pixels) = target.ReadBitmap(candidate);
+                        found = (images.Count, width, height, pixels);
+                        images[candidate] = found;
+                    }
+                    candidates.Add(found.Index);
+                }
+                if (candidates.Count > 0) record["glyphs"] = candidates.ToArray();
+            }
+            else if (imageGlyph && Native.GetThemeBitmap(theme, part, state, dpiSelected ? 3 : 8, 1, out IntPtr glyphBitmap) == 0 && glyphBitmap != IntPtr.Zero)
             {
                 if (!images.TryGetValue(glyphBitmap, out var glyph))
                 {
@@ -125,7 +151,28 @@ foreach (var (name, parts) in classes)
             {
                 if (!Model.Relaxed.Contains(name)) Model.Check(target, theme, name, part, state, properties, images, record);
                 else try { Model.Check(target, theme, name, part, state, properties, images, record); }
-                     catch (Exception e) { record["modelMismatch"] = e.Message; }
+                     catch (Exception e)
+                     {
+                         record["modelMismatch"] = e.Message;
+                         // WinWAM: a part the model cannot reproduce is recorded as drawn at the sizes it is used at
+                         // ("rendered": "<w>x<h>" -> image), over a fully transparent bitmap, which leaves uxtheme's
+                         // premultiplied result exactly; the host draws it only at those sizes.
+                         if (RenderedSizes.TryGetValue((name, part), out var renderSizes))
+                         {
+                             var rendered = new Dictionary<string, int>();
+                             foreach (var (rw, rh) in renderSizes)
+                             {
+                                 target.Fill(0);
+                                 int[] drawn = target.DrawBackground(theme, part, state, 0, 0, rw, rh);
+                                 int[] pixels = new int[rw * rh];
+                                 for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) pixels[y * rw + x] = drawn[y * target.Width + x];
+                                 var image = (images.Count, rw, rh, pixels);
+                                 images[new IntPtr(-100000 - images.Count)] = image;
+                                 rendered[rw + "x" + rh] = image.Item1;
+                             }
+                             record["rendered"] = rendered;
+                         }
+                     }
             }
         }
         partRecords[part.ToString()] = stateRecords;
@@ -234,7 +281,12 @@ static class Model
         int sizingType = Get(properties, 4004);
         int[] sizing = properties.TryGetValue("3601", out object? m) ? (int[])m : new[] { 0, 0, 0, 0 };
         bool borderOnly = Get(properties, 2203) == 1;
-        foreach (var (width, height) in new[] { (75, 23), (40, 30), (image.Width, subHeight), (120, 60), (17, 13), (14, 16), (10, 10), (8, 5), (11, 9), (5, 4), (3, 2) })
+        // WinWAM: a size-selected glyph part is checked at the sizes it is drawn at, recorded in "checkedSizes"
+        // (scroll-bar arrows: SM_CXVSCROLL x SM_CYVSCROLL, 17 x 17 at 96 DPI); the host draws it only there.
+        var sizes = record.ContainsKey("glyphs") ? new[] { (17, 17) }
+            : new[] { (75, 23), (40, 30), (image.Width, subHeight), (120, 60), (17, 13), (14, 16), (10, 10), (8, 5), (11, 9), (5, 4), (3, 2) };
+        if (record.ContainsKey("glyphs")) record["checkedSizes"] = sizes.Select(size => new[] { size.Item1, size.Item2 }).ToArray();
+        foreach (var (width, height) in sizes)
             foreach (uint background in new uint[] { 0xffffffff, 0xff336699, 0xff000000, 0x80c0a020 })
             {
                 // A tiled part smaller than its margins is not modelled (the host raises an error).
@@ -250,7 +302,19 @@ static class Model
                 // WinWAM: the glyph, at its own size, centred (HALIGN/VALIGN centre, the default) in the part's
                 // rectangle less its CONTENTMARGINS (3602), one sub-image per state like the background.
                 ((int Index, int Width, int Height, int[] Pixels), int, int, int, int)? glyph = null;
-                if (record.TryGetValue("glyph", out object? glyphRecord))
+                object? glyphRecord = null;
+                if (record.TryGetValue("glyphs", out object? candidateRecord))
+                {
+                    // Size selection (hypothesis under test): the largest candidate whose sub-image fits inside
+                    // the rectangle less CONTENTMARGINS, else the smallest.
+                    int[] content0 = properties.TryGetValue("3602", out object? cm0) ? (int[])cm0 : new[] { 0, 0, 0, 0 };
+                    int count0 = Math.Max(1, Get(properties, 2401));
+                    var ordered = ((int[])candidateRecord).Select(i => images.Values.First(c => c.Index == i)).OrderBy(c => c.Width).ToList();
+                    var fits = ordered.Where(c => c.Width <= width - content0[0] - content0[1] && c.Height / count0 <= height - content0[2] - content0[3]).ToList();
+                    glyphRecord = (fits.Count > 0 ? fits[^1] : ordered[0]).Index;
+                }
+                else if (record.TryGetValue("glyph", out object? singleGlyph)) glyphRecord = singleGlyph;
+                if (glyphRecord != null)
                 {
                     if (Get(properties, 4005) > 0 && Get(properties, 4005) != 1 || Get(properties, 4006) > 0 && Get(properties, 4006) != 1)
                         throw new InvalidOperationException($"{name} part {part} state {state}: a glyph that is not centred is not modelled");

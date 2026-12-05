@@ -131,7 +131,15 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         const where = "uxtheme!" + entry + ": " + theme.name + " part " + part + " state " + stateId;
         // WinWAM: the recorder could not reproduce this part's drawing with the host's model (most are an
         // image background with a glyph drawn over it, which is not modelled yet), so it is not drawn.
-        if (record.modelMismatch) throw Error("StandardWasm " + where + ": drawing it is not modelled yet (" + record.modelMismatch.slice(0, 120) + ")");
+        if (record.modelMismatch) {
+            // Recorded as uxtheme rendered it at the sizes the controls use (premultiplied, over transparency).
+            const [l, t, r, b] = rect;
+            const rendered = record.rendered?.[(r - l) + "x" + (b - t)];
+            if (rendered === undefined || theme.dpi !== 96)
+                throw Error("StandardWasm " + where + ": drawing it at " + (r - l) + "x" + (b - t) + " is not modelled or recorded (" + record.modelMismatch.slice(0, 100) + ")");
+            const image = images[rendered];
+            return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, (x, y) => image.pixels[y * image.width + x] >>> 0) ? S_OK : E_HANDLE;
+        }
         if (p[BGTYPE] === 1) return drawBorderFill(entry, where, p, hdc, rect, clip);
         if (p[BGTYPE] !== 0 || record.image === undefined) throw Error("StandardWasm " + where + ": only image backgrounds are implemented");
         if ((p[IMAGELAYOUT] ?? 0) !== 0) throw Error("StandardWasm " + where + ": horizontal image layouts are not implemented");
