@@ -7,7 +7,7 @@
  {
   "name": "LinkLabel",
   "status": "FAIL",
-  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 12932320) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
+  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 13909192) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
  },
  {
   "name": "Button",
@@ -32,7 +32,7 @@
  {
   "name": "TextBoxMultiline",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm EDIT: multiline edits (ES_MULTILINE) are not implemented |     at fail (http://127.0.0.1:50440/win32-host/system-classes.mjs:102:37)"
+  "detail": "== threw: Error: StandardWasm EDIT: multiline edits (ES_MULTILINE) are not implemented |     at fail (http://127.0.0.1:56729/win32-host/system-classes.mjs:105:37)"
  },
  {
   "name": "MaskedTextBox",
@@ -46,13 +46,13 @@
  },
  {
   "name": "ComboBox",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "ComboBoxDropDownList",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "ListBox",
@@ -116,13 +116,13 @@
  },
  {
   "name": "HScrollBar",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "VScrollBar",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "DateTimePicker",
@@ -157,7 +157,7 @@
  {
   "name": "PropertyGrid",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:50440/win32-host/icon-host.mjs:116:65)"
+  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:56729/win32-host/icon-host.mjs:116:65)"
  },
  {
   "name": "MenuStrip",
@@ -172,10 +172,15 @@
  {
   "name": "StatusStrip",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:50440/win32-host/uxtheme-host.mjs:103:28)"
+  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:56729/win32-host/uxtheme-host.mjs:103:28)"
  },
  {
   "name": "ToolStripContainer",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "ListBoxLong",
   "status": "OK",
   "detail": ""
  }
