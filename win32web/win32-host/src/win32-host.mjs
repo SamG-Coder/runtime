@@ -133,7 +133,9 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
             defWindowProc: createDefaultWindowProcedure(memory, windows), windowPaint: () => paint.imports,
             windowDC: () => displayContexts,
             // Win32Web: composite controls (ComboBox) create their parts with the host's own CreateWindowExW.
-            createWindow: (...args) => createWindowExW(...args) });
+            createWindow: (...args) => createWindowExW(...args),
+            // Win32Web: guest function pointers (a rich edit's EDITSTREAM callback), through the launch's calls.
+            callFunction: (pointer, signature, ...args) => dynamicLibraries.invoke(pointer >>> 0, signature, ...args) });
         dynamicLibraries.registerLibrary(libraryName, new Map(systemClasses.map(({ name, procedure }) =>
             [name + "WindowProcedure", { signature: windowProcedureSignature, invoke: procedure }])), true);
         const library = dynamicLibraries.getModuleHandle(libraryName);

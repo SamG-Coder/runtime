@@ -31,6 +31,12 @@ EM_JS(void, publish_runtime, (void), {
         memory: wasmMemory,
         setLastError: value => _Win32SetErrno(value | 0),
         allocPages: pages => _Win32AllocPages(pages | 0) >>> 0,
+        // Creates (or replaces) a file in the runtime's filesystem, with its directories.
+        writeFile: (path, bytes) => {
+            const directory = path.slice(0, path.lastIndexOf('/'));
+            if (directory) FS.mkdirTree(directory);
+            FS.writeFile(path, bytes);
+        },
         // A file's bytes, or the Win32 error for a missing one. Any other failure is reported as is.
         readFile: path => {
             try { return { bytes: FS.readFile(path) }; }

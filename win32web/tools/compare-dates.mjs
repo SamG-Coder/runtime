@@ -10,8 +10,11 @@ import { extname, join, normalize } from 'node:path';
 import { createRequire } from 'node:module';
 import { inflateRawSync } from 'node:zlib';
 const [root, modules, outMap, which = 'MonthCalendar'] = process.argv.slice(2);
-// What to compare: the calendar (225 x 160, its #979797 frame) or the picker (200 x 23, its #8D8D8D border).
-const target = which === 'DateTimePicker'
+// What to compare: the calendar (225 x 160, its #979797 frame), the picker (200 x 23, found by its chevron) or the
+// rich edit (200 x 64 with its sunken frame).
+const target = which === 'RichTextBox'
+    ? { width: 200, height: 64, probe: [[0, 0], [100, 0], [0, 30]], color: 0xa0a0a0, inner: [1, 1, 0x696969], reference: r => r.richEdit.windowPixels }
+    : which === 'DateTimePicker'
     ? { width: 200, height: 23, probe: [[189, 12], [192, 12]], color: 0x6f6f6f, inner: [100, 3, 0xffffff], reference: r => r.pickers[0].pixels }
     : { width: 225, height: 160, probe: [[0, 0], [224, 0], [0, 159], [112, 0]], color: 0x979797, inner: [1, 1, 0xffffff], reference: r => r.monthCalendars[0].pixels };
 const { chromium } = createRequire(join(modules, 'x.js'))('playwright-core');

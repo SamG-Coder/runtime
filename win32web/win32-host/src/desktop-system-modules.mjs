@@ -13,8 +13,10 @@
 // WinForms makes here, Application.InitializeComCtlSupportsVisualStyles' "ImageList_WriteEx" probe, runs only with
 // visual styles off (with them on it returns true first), and there NULL is what Windows answers too: without
 // the visual-styles activation context System32 comctl32 is version 5, which lacks ImageList_WriteEx.
-// Both modules are loaded on demand (not resident), so GetModuleHandleW fails until a LoadLibraryExW loads them.
-export const desktopSystemModules = Object.freeze(["comctl32.dll", "uxtheme.dll"]);
+// - msftedit.dll: RichTextBox loads it (LoadLibraryExW) before creating a RICHEDIT50W window; the class itself is
+//   always registered here (richedit-class.mjs), so the module needs no exports.
+// The modules are loaded on demand (not resident), so GetModuleHandleW fails until a LoadLibraryExW loads them.
+export const desktopSystemModules = Object.freeze(["comctl32.dll", "uxtheme.dll", "msftedit.dll"]);
 
 export function registerDesktopSystemModules({ registerLibrary }) {
     for (const name of desktopSystemModules) registerLibrary(name, new Map());

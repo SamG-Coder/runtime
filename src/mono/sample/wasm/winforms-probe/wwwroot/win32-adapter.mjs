@@ -22,6 +22,7 @@ const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
 const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
 const { createImageListHost } = await import(base + 'imagelist-host.mjs');
+const { createVersionHost } = await import(base + 'version-host.mjs');
 const { useIconImages } = await import(base + 'window-cursor.mjs');
 const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
@@ -39,7 +40,7 @@ const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.m
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
 const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'native-imports.mjs');
 const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
-const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
+const { registerDesktopSystemModules, desktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
 const { resolveDisplay, processView, taskbarHeightFor } = await import('./win32-display.mjs');
 const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
@@ -175,6 +176,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     Object.assign(registry, icons.registry);
     // comctl32's image lists (ImageList, and controls drawing from one), over the GDI and icon hosts.
     Object.assign(registry, createImageListHost({ gdi, iconImage: icons.iconImage }).registry);
+    // version.dll's version resources (FileVersionInfo), recorded from the System32 modules the hosts load by name.
+    Object.assign(registry, createVersionHost({ memory: () => memory }));
     Object.assign(registry, createMemoryStreams().registry);
     // GDI+ on the same GDI host, with stage 74's extensions. No guest-callback bridge yet: calling a
     // managed COM object's vtable from GDI+ (Image.FromStream's IStream) fails with the host's named error.
@@ -264,6 +267,28 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         } else [0, 0, width, height].forEach((v, i) => view.setInt32(monitorRect + 4 * i, v, true));
         rt.table.get(procedure)(monitor, 0, monitorRect, lParam);
         return 1;
+    };
+
+    // The launch's System32: the browser runtime's paths are Unix-style, so the System32 modules the hosts provide
+    // (desktop-system-modules.mjs) are placeholder files in /Windows/System32 of the runtime's filesystem, where
+    // .NET can find them (FileVersionInfo checks File.Exists first); their version resources come from
+    // version-host.mjs. Windows reports C:\Windows\SYSTEM32\<name>, which no browser path can name.
+    const systemDirectory = '/Windows/System32';
+    for (const name of desktopSystemModules) rt.writeFile(systemDirectory + '/' + name, new Uint8Array(0));
+    // GetModuleFileNameW for the modules LoadLibraryExW loaded: a System32 module's path in the launch's System32 (RichTextBox
+    // reads msftedit.dll's version from it). Truncation follows Windows: nSize characters, NUL-terminated,
+    // ERROR_INSUFFICIENT_BUFFER. NULL (the executable's path) is not implemented.
+    registry['kernel32!GetModuleFileNameW'] = (state, module, buffer, size) => {
+        if (!(module >>> 0)) throw Error("StandardWasm kernel32!GetModuleFileNameW: the executable's path (NULL module) is not implemented");
+        const name = libraries.moduleName(module);
+        if (!name) { state.system = 126; return 0; } // ERROR_MOD_NOT_FOUND
+        const path = systemDirectory + '/' + name, capacity = size >>> 0;
+        if (!capacity) { state.system = 122; return 0; }
+        const count = Math.min(path.length, capacity - 1), view = new DataView(memory.buffer);
+        for (let i = 0; i < count; i++) view.setUint16((buffer >>> 0) + 2 * i, path.charCodeAt(i), true);
+        view.setUint16((buffer >>> 0) + 2 * count, 0, true);
+        if (count < path.length) { state.system = 122; return capacity; }
+        return count;
     };
 
     // GetProcAddress: a host token becomes a table slot with the export's own signature.

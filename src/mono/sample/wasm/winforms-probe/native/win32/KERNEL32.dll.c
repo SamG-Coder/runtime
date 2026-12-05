@@ -79,7 +79,9 @@ EM_JS(int32_t, h_KERNEL32_dll_37, (int32_t a0, int32_t a1), { return globalThis.
 int32_t Win32Web_KERNEL32_DLL_SetConsoleCtrlHandler(int32_t a0, int32_t a1) { return h_KERNEL32_dll_37(a0, a1); }
 EM_JS(int32_t, h_KERNEL32_dll_38, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5), { return globalThis.win32Host.call("KERNEL32.dll", "SetWaitableTimer", [a0, a1, a2, a3, a4, a5]); });
 int32_t Win32Web_KERNEL32_DLL_SetWaitableTimer(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5) { return h_KERNEL32_dll_38(a0, a1, a2, a3, a4, a5); }
-EM_JS(int32_t, h_KERNEL32_dll_39, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("KERNEL32.dll", "WaitForSingleObject", [a0, a1]); });
-int32_t Win32Web_KERNEL32_DLL_WaitForSingleObject(int32_t a0, int32_t a1) { return h_KERNEL32_dll_39(a0, a1); }
-EM_JS(int32_t, h_KERNEL32_dll_40, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, int32_t a7), { return globalThis.win32Host.call("KERNEL32.dll", "WideCharToMultiByte", [a0, a1, a2, a3, a4, a5, a6, a7]); });
-int32_t Win32Web_KERNEL32_DLL_WideCharToMultiByte(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, int32_t a7) { return h_KERNEL32_dll_40(a0, a1, a2, a3, a4, a5, a6, a7); }
+EM_JS(int32_t, h_KERNEL32_dll_39, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("KERNEL32.dll", "VerLanguageNameW", [a0, a1, a2]); });
+int32_t Win32Web_KERNEL32_DLL_VerLanguageNameW(int32_t a0, int32_t a1, int32_t a2) { return h_KERNEL32_dll_39(a0, a1, a2); }
+EM_JS(int32_t, h_KERNEL32_dll_40, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("KERNEL32.dll", "WaitForSingleObject", [a0, a1]); });
+int32_t Win32Web_KERNEL32_DLL_WaitForSingleObject(int32_t a0, int32_t a1) { return h_KERNEL32_dll_40(a0, a1); }
+EM_JS(int32_t, h_KERNEL32_dll_41, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, int32_t a7), { return globalThis.win32Host.call("KERNEL32.dll", "WideCharToMultiByte", [a0, a1, a2, a3, a4, a5, a6, a7]); });
+int32_t Win32Web_KERNEL32_DLL_WideCharToMultiByte(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6, int32_t a7) { return h_KERNEL32_dll_41(a0, a1, a2, a3, a4, a5, a6, a7); }

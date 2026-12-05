@@ -43,6 +43,7 @@ import { createHeaderClass } from "./header-class.mjs";
 import { createListViewClass } from "./listview-class.mjs";
 import { createMonthCalendarClass } from "./monthcal-class.mjs";
 import { createDateTimePickerClass } from "./datetimepicker-class.mjs";
+import { createRichEditClass } from "./richedit-class.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -93,7 +94,7 @@ const typeNames = ["BS_PUSHBUTTON", "BS_DEFPUSHBUTTON", "BS_CHECKBOX", "BS_AUTOC
 // beginPaint and endPaint, for WM_PAINT; Stage 520), windowDC() (display-context.mjs's DCs, for EDIT's
 // redraw and border; Stage 521) }.
 // Returns [{ name, style, extraBytes, cursor, procedure(hwnd, message, wparam, lparam) }].
-export function createSystemClasses({ memory, windows, defWindowProc: basicDefault, mouse, windowPaint, windowDC, createWindow }) {
+export function createSystemClasses({ memory, windows, defWindowProc: basicDefault, mouse, windowPaint, windowDC, createWindow, callFunction }) {
     // The launch's native registry (gdi32, user32 DrawTextW, uxtheme), connected by resource-host
     // once it exists; painting uses it.
     let native = null;
@@ -680,6 +681,9 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         // Lane C3, decision 0167 (Stage 521).
         createEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, windowDC, drawBuffered, cursor: systemCursorHandle(32513) }),
+        // Win32Web: msftedit's rich edit (richedit-class.mjs), on the EDIT engine.
+        createRichEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, idOf, style, clientSize, windowDC, drawBuffered, callFunction, cursor: systemCursorHandle(32513) }),
         // Win32Web: comctl32's progress bar (progress-class.mjs).
         createProgressClass({ windows, call, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             style, clientSize, cursor: arrow }),

@@ -98,6 +98,11 @@ export function createEditClass(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
         parentOf, idOf, style, clientSize } = context;
     const edits = new Map();
+    // A control built on this engine (richedit-class.mjs) changes what EDIT records: { formatRect(width, height,
+    // lineHeight), noFontMargins, colors(hwnd) -> { background, text } COLORREFs drawn without WM_CTLCOLOR*,
+    // classicBorder (DefWindowProc paints WS_EX_CLIENTEDGE), plainRedraw (changes and focus draw straight onto
+    // the window). Absent, EDIT's recorded behaviour applies.
+    const variant = context.variant ?? {};
     const exStyle = hwnd => windows.getWindowLong(hwnd, GWL_EXSTYLE, () => {}) >>> 0;
     const textOf = hwnd => windows.getWindowTitle(hwnd) ?? "";
     const pack = (low, high) => ((low & 0xffff) | ((high & 0xffff) << 16)) | 0;
@@ -180,6 +185,7 @@ export function createEditClass(context) {
     // The format rectangle: [left, top, right, bottom] in client coordinates, before the margins.
     function formatRect(hwnd, lineHeight) {
         const [width, height] = clientSize(hwnd);
+        if (variant.formatRect) return variant.formatRect(width, height, lineHeight);
         if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) {
             // Win32Web, TO RECORD: Wine's EDIT_SetRectNP, which agrees with the client-edge case Stage 521
             // records below. With WS_BORDER (drawn by the edit) the rectangle comes in SM_CXBORDER + 1
@@ -233,7 +239,7 @@ export function createEditClass(context) {
         const lines = [];
         if (!multiline) lines.push({ start: 0, end: shown.length, next: shown.length, offsets: runPositions(hwnd, shown) });
         else {
-            const wraps = (editStyle & (ES_AUTOHSCROLL | WS_HSCROLL)) === 0;
+            const wraps = variant.wraps ? variant.wraps(hwnd) : (editStyle & (ES_AUTOHSCROLL | WS_HSCROLL)) === 0;
             for (let at = 0; ;) {
                 const eol = lineBreak(shown, at), paragraph = shown.slice(at, eol.index);
                 const positions = runPositions(hwnd, paragraph);
@@ -347,7 +353,8 @@ export function createEditClass(context) {
         const state = stateOf(hwnd), lay = layout(hwnd);
         withFrame(frame => {
             const set = (bar, max, page, pos) => {
-                [28, 0x1 | 0x2 | 0x4 | 0x8, 0, max, page, pos, 0].forEach((v, i) => view().setInt32(frame + 4 * i, v, true));
+                // SIF_DISABLENOSCROLL keeps EDIT's bars shown; a variant's may hide while nothing scrolls.
+                [28, 0x1 | 0x2 | 0x4 | (variant.autoScrollBars?.(hwnd) ? 0 : 0x8), 0, max, page, pos, 0].forEach((v, i) => view().setInt32(frame + 4 * i, v, true));
                 call("user32!SetScrollInfo", hwnd, bar, frame, 1);
             };
             if (editStyle & WS_VSCROLL) set(1, lay.lines.length - 1, lay.visible, state.firstLine);
@@ -415,6 +422,11 @@ export function createEditClass(context) {
             // A focused edit redraws a change as its focus redraw does (Stage 632: typing into ReferenceForm's
             // focused TextBox leaves its line at alpha 0); an unfocused one draws straight on the window.
             // The caret is hidden while a focused edit draws, so moving it afterwards restores the new pixels.
+            if (variant.plainRedraw) {
+                if (stateOf(hwnd).focused) call("user32!HideCaret", hwnd);
+                try { draw(hwnd, hdc); } finally { if (stateOf(hwnd).focused) call("user32!ShowCaret", hwnd); }
+                return;
+            }
             const focused = stateOf(hwnd).focused;
             if (focused) call("user32!HideCaret", hwnd);
             try {
@@ -553,11 +565,19 @@ export function createEditClass(context) {
         const readOnly = (style(hwnd) & ES_READONLY) !== 0;
         const [width, height] = clientSize(hwnd);
         withFrame(frame => {
-            const colorMessage = readOnly || !enabled ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
-            const brush = parent ? send(parent, colorMessage, hdc, hwnd) : 0;
-            if (themed && colorMessage === WM_CTLCOLOREDIT && brush !== 0 && brush === call("user32!GetSysColorBrush", COLOR_WINDOW))
-                themedFill(hwnd, hdc, width, height, frame);
-            else if (brush) call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), brush);
+            if (variant.colors) {
+                const { background, text } = variant.colors(hwnd);
+                const brush = call("gdi32!CreateSolidBrush", background);
+                call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), brush);
+                call("gdi32!DeleteObject", brush);
+                call("gdi32!SetTextColor", hdc, text);
+            } else {
+                const colorMessage = readOnly || !enabled ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
+                const brush = parent ? send(parent, colorMessage, hdc, hwnd) : 0;
+                if (themed && colorMessage === WM_CTLCOLOREDIT && brush !== 0 && brush === call("user32!GetSysColorBrush", COLOR_WINDOW))
+                    themedFill(hwnd, hdc, width, height, frame);
+                else if (brush) call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), brush);
+            }
             const shown = displayed(hwnd);
             if (!shown) return;
             const lay = layout(hwnd), { format, lineHeight } = lay;
@@ -731,7 +751,7 @@ export function createEditClass(context) {
                 const state = stateOf(hwnd);
                 state.font = wparam >>> 0;
                 state.metrics = null;
-                state.margins = fontMarginsOf(hwnd);
+                state.margins = variant.noFontMargins ? [0, 0] : fontMarginsOf(hwnd);
                 if (state.font) updateScrollBars(hwnd);
                 return 1; // recorded
             }
@@ -773,10 +793,10 @@ export function createEditClass(context) {
                 return 1;
             }
             case WM_ERASEBKGND: return 1;
-            case WM_NCPAINT: return paintBorder(hwnd);
+            case WM_NCPAINT: return variant.classicBorder ? defWindowProc(hwnd, message, wparam, lparam) : paintBorder(hwnd);
             // A focused edit's WM_PAINT ends with the focus redraw's line pass, so its line keeps alpha 0
             // over the plain fill (Stage 631: ReferenceForm's TextBox is focused before its first paint).
-            case WM_PAINT: paintWindow(hwnd, hdc => draw(hwnd, hdc), stateOf(hwnd).focused ? hdc => drawFocusedLine(hwnd, hdc) : undefined); return 1; // recorded
+            case WM_PAINT: paintWindow(hwnd, hdc => draw(hwnd, hdc), stateOf(hwnd).focused && !variant.plainRedraw ? hdc => drawFocusedLine(hwnd, hdc) : undefined); return 1; // recorded
             case WM_PRINTCLIENT: draw(hwnd, wparam >>> 0); return 1; // recorded
             case WM_CHAR: return character(hwnd, wparam & 0xffff);
             case WM_KEYDOWN: return keyDown(hwnd, wparam & 0xffff);
@@ -976,5 +996,5 @@ export function createEditClass(context) {
         return defWindowProc(hwnd, message, wparam, lparam);
     }
 
-    return { name: "Edit", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: context.cursor, procedure: editProcedure };
+    return { name: context.className ?? "Edit", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: context.cursor, procedure: editProcedure };
 }

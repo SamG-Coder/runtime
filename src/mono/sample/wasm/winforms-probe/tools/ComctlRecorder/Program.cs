@@ -45,6 +45,48 @@ static unsafe class Program
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetLocaleInfoEx(string locale, uint type, char* data, int length);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetDateFormatEx(string locale, uint flags, ushort* date, string format, char* data, int length, string calendar);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetUserDefaultLocaleName(char* name, int length);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryW(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetModuleFileNameW(IntPtr module, char* name, int length);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int VerLanguageNameW(int language, char* name, int length);
+    [DllImport("version.dll", CharSet = CharSet.Unicode)] static extern int GetFileVersionInfoSizeExW(int flags, string file, out int handle);
+    [DllImport("version.dll", CharSet = CharSet.Unicode)] static extern int GetFileVersionInfoExW(int flags, string file, int handle, int length, byte* data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr hwnd, int msg, IntPtr w, string l);
+
+    // msftedit.dll: its version resource as GetFileVersionInfoExW(FILE_VER_GET_NEUTRAL) gives it (RichTextBox reads
+    // the product version through FileVersionInfo), the names of its languages, and a RICHEDIT50W as WinForms creates
+    // it (ES_MULTILINE | ES_WANTRETURN | ES_NOHIDESEL | ES_AUTOVSCROLL, WS_EX_CLIENTEDGE, both scroll bars when
+    // needed, Segoe UI 9): its rectangles, character positions and pixels.
+    static object RecordRichEdit(IntPtr parent, IntPtr font)
+    {
+        IntPtr module = LoadLibraryW("msftedit.dll");
+        char* path = stackalloc char[260];
+        GetModuleFileNameW(module, path, 260);
+        string file = new string(path);
+        int size = GetFileVersionInfoSizeExW(2, file, out int _);
+        byte[] block = new byte[size];
+        fixed (byte* b = block) GetFileVersionInfoExW(2, file, 0, size, b);
+        var languages = new Dictionary<string, string>();
+        char* name = stackalloc char[128];
+        foreach (int language in new[] { 0x0409, 0x0000, 0x0c09, 0x0809 }) { VerLanguageNameW(language, name, 128); languages["0x" + language.ToString("x4")] = new string(name); }
+        const int ES_MULTILINE = 0x4, ES_AUTOVSCROLL = 0x40, ES_NOHIDESEL = 0x100, ES_WANTRETURN = 0x1000;
+        IntPtr hwnd = CreateWindowExW(0x200, "RICHEDIT50W", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL | ES_WANTRETURN | 0x00300000,
+            0, 0, 200, 64, parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (hwnd == IntPtr.Zero) throw new Exception("RICHEDIT50W " + Marshal.GetLastWin32Error());
+        SendMessageW(hwnd, WM_SETFONT, font, (IntPtr)1);
+        SendMessageW(hwnd, 0x000C, IntPtr.Zero, "Rich text"); // WM_SETTEXT
+        int* client = stackalloc int[4], window = stackalloc int[4], format = stackalloc int[4];
+        GetClientRect(hwnd, client); GetWindowRect(hwnd, window);
+        SendMessageW(hwnd, 0x00B2, IntPtr.Zero, (IntPtr)format); // EM_GETRECT
+        var positions = new List<int[]>();
+        int* point = stackalloc int[2];
+        for (int i = 0; i <= 9; i++) { SendMessageW(hwnd, 0x00D6, (IntPtr)point, (IntPtr)i); positions.Add(new[] { point[0], point[1] }); } // EM_POSFROMCHAR (POINTL*, index)
+        var record = new { file, versionBlock = Convert.ToBase64String(block), languages, style = 0, window = new[] { window[2] - window[0], window[3] - window[1] },
+            client = new[] { client[2], client[3] }, formatRect = new[] { format[0], format[1], format[2], format[3] }, positions,
+            pixels = Print(hwnd, window[2] - window[0], window[3] - window[1], true),
+            windowPixels = Print(hwnd, window[2] - window[0], window[3] - window[1], true, 0x0317) }; // WM_PRINT, the frame included
+        DestroyWindow(hwnd);
+        return record;
+    }
 
     // The calendar strings the date controls use, per locale: day names (LOCALE_SDAYNAME1.., Monday first),
     // abbreviated and shortest day names, month names, first day of week, date formats; and GetDateFormatEx
@@ -87,11 +129,14 @@ static unsafe class Program
             if (face == "Segoe UI" && height == -12) pickers.Add(RecordPicker(parent, font, face, height, 0x200));
             DeleteObject(font);
         }
+        IntPtr segoe = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "Segoe UI");
+        object richEdit = RecordRichEdit(parent, segoe);
+        DeleteObject(segoe);
         DestroyWindow(parent);
         char* user = stackalloc char[85];
         GetUserDefaultLocaleName(user, 85);
         var locales = new[] { Locale("en-US"), Locale(new string(user)) };
-        File.WriteAllText(args[0], JsonSerializer.Serialize(new { os = Environment.OSVersion.VersionString, userLocale = new string(user), locales, monthCalendars, pickers },
+        File.WriteAllText(args[0], JsonSerializer.Serialize(new { os = Environment.OSVersion.VersionString, userLocale = new string(user), locales, monthCalendars, pickers, richEdit },
             new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine("Wrote " + args[0]);
         return 0;
@@ -207,7 +252,7 @@ static unsafe class Program
         return record;
     }
 
-    static object Print(IntPtr hwnd, int width, int height, bool nonClient = false)
+    static object Print(IntPtr hwnd, int width, int height, bool nonClient = false, int message = WM_PRINTCLIENT)
     {
         IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
         int* bmi = stackalloc int[10];
@@ -215,7 +260,7 @@ static unsafe class Program
         IntPtr bitmap = CreateDIBSection(dc, bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
         IntPtr old = SelectObject(dc, bitmap);
         new Span<uint>((void*)bits, width * height).Fill(0xff00ff00); // a green that no control draws, to see untouched pixels
-        SendMessageW(hwnd, WM_PRINTCLIENT, dc, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN | (nonClient ? PRF_NONCLIENT : 0)));
+        SendMessageW(hwnd, message, dc, (IntPtr)(PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN | (nonClient ? PRF_NONCLIENT : 0)));
         byte[] raw = new Span<byte>((void*)bits, width * height * 4).ToArray();
         SelectObject(dc, old); DeleteObject(bitmap); DeleteDC(dc);
         using var stream = new MemoryStream();

@@ -103,7 +103,7 @@ export function createDynamicLibraryHost(errors) {
             exports.set(entry, { signature, invoke, scopedUtf16, shape, library: key, entry });
         }
         const handle = resident ? id() : 0;
-        const library = { exports, handle, resident, references: 0, tokens: new Map() };
+        const library = { name: key, exports, handle, resident, references: 0, tokens: new Map() };
         libraries.set(key, library);
         if (resident) handles.set(handle, library);
     }
@@ -238,6 +238,9 @@ export function createDynamicLibraryHost(errors) {
         return target?.retained ? retainedShape(target.retained, signature) !== undefined : target?.signature === signature;
     };
     const hasLibrary = name => libraries.has(libraryKey(name));
+    // The registered (lower-case) name of a loaded module's handle, or undefined (GetModuleFileNameW).
+    const moduleName = handle => handles.get(handle >>> 0)?.name;
+
     return { registerLibrary, loadLibrary, getModuleHandle, getProcAddress, freeLibrary, invoke, invokeScoped, hasTarget, hasLibrary,
-        retainCallback, invokeWords };
+        retainCallback, invokeWords, moduleName };
 }

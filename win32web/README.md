@@ -318,9 +318,17 @@ where no Windows recording exists; anything not implemented is a named error):
 - **EDIT, multiline** (`edit-class.mjs`): line breaks, word wrap, vertical and horizontal scrolling,
   window scroll bars, mouse selection and the navigation keys (TextBox with Multiline).
 
+- **RICHEDIT50W** (`richedit-class.mjs`): RichTextBox as plain text with one default character format, on
+  the EDIT engine (a variant hook for what the recording shows differs: the classic sunken frame, the
+  format rectangle, no font margins, no WM_CTLCOLOR). Text streams in and out through the caller's
+  EDITSTREAM callback. RTF, per-selection formatting, zoom, URL detection and OLE are named errors.
+- **Image lists** (`imagelist-host.mjs`), and **version resources** (`version-host.mjs`) recorded from
+  msftedit.dll for FileVersionInfo.
+
 General fixes found on the way:
-- Microsoft.Win32.Registry builds its Windows implementation for browser, so registry reads reach the
-  advapi32 host instead of a not-supported stub (LinkLabel).
+- Microsoft.Win32.Registry and System.Diagnostics.FileVersionInfo build their Windows implementations for
+  browser, so their advapi32 / version.dll calls reach the hosts instead of not-supported stubs
+  (LinkLabel, RichTextBox).
 - uxtheme: a part without SIZINGTYPE stretches, as uxtheme does (it was drawn at its true size).
 - EDIT borders around window scroll bars use the recorded EP_EDITBORDER_HSCROLL/VSCROLL/HVSCROLL parts.
 - DefWindowProc: WM_SETREDRAW, and WM_KEYDOWN/WM_KEYUP/WM_CHAR defaults.

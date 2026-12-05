@@ -19,5 +19,6 @@ SHLWAPI.dll
 UIAutomationCore.dll
 user32.dll
 UXTHEME.dll
+version.dll
 winspool.drv
 wtsapi32.dll
