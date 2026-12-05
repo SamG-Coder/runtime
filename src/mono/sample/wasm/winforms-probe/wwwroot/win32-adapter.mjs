@@ -21,6 +21,7 @@ const { createGdiplusCodecs } = await import(base + 'gdiplus-codecs.mjs');
 const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
 const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
+const { createImageListHost } = await import(base + 'imagelist-host.mjs');
 const { useIconImages } = await import(base + 'window-cursor.mjs');
 const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
@@ -172,6 +173,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     const icons = createIconHost({ gdi, moduleImage: () => undefined });
     useIconImages(windows, icons.iconImage);
     Object.assign(registry, icons.registry);
+    // comctl32's image lists (ImageList, and controls drawing from one), over the GDI and icon hosts.
+    Object.assign(registry, createImageListHost({ gdi, iconImage: icons.iconImage }).registry);
     Object.assign(registry, createMemoryStreams().registry);
     // GDI+ on the same GDI host, with stage 74's extensions. No guest-callback bridge yet: calling a
     // managed COM object's vtable from GDI+ (Image.FromStream's IStream) fails with the host's named error.

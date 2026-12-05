@@ -50,7 +50,13 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         tabStop = params ? params.tabLength : (flags >>> 8) & 0xff;
         flags &= ~0xff00;
     } else if (params && params.tabLength) tabStop = params.tabLength;
-    const unsupported = DT.RTLREADING | DT.INTERNAL | DT.NOFULLWIDTHCHARBREAK;
+    // Win32Web: DT_NOFULLWIDTHCHARBREAK keeps full-width (DBCS) runs together like words. This breaker never
+    // breaks between full-width characters, so the flag changes nothing for text without them; text with them
+    // (whose breaking without the flag is not modelled either) is a named error.
+    if ((flags & DT.NOFULLWIDTHCHARBREAK) && Array.from(units).some(unit => unit >= 0x1100 && (unit <= 0x115f || (unit >= 0x2e80 && unit <= 0xa4cf) ||
+        (unit >= 0xac00 && unit <= 0xd7a3) || (unit >= 0xf900 && unit <= 0xfaff) || (unit >= 0xfe30 && unit <= 0xfe4f) || (unit >= 0xff00 && unit <= 0xff60) || (unit >= 0xffe0 && unit <= 0xffe6))))
+        throw Error("StandardWasm " + entry + ": DT_NOFULLWIDTHCHARBREAK with full-width characters is not implemented");
+    const unsupported = DT.RTLREADING | DT.INTERNAL;
     if (flags & unsupported)
         throw Error("StandardWasm " + entry + ": format 0x" + (flags & unsupported).toString(16) + " is not implemented");
     if ((flags & DT.WORD_ELLIPSIS) && (flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS)))
