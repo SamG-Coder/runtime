@@ -32,11 +32,14 @@ export function createWindowManagerAdapter(windows) {
             const layered = layeredAttributes(windows, hwnd);
             const visible = windows.isWindowVisible(hwnd) && (!layered || layered.applied) && !isCloaked(windows, hwnd);
             // The frame's undrawn margin, for a shown window only (a hidden window's frame is never drawn), and
-            // none for an UpdateLayeredWindow window, which shows only its content.
-            const frameMargin = !visible || layered?.content ? 0
+            // none for an UpdateLayeredWindow window, which shows only its content, or for a window with a window
+            // region, which shows what its region covers (measured: a KryptonForm with WS_THICKFRAME and a region
+            // shows its whole window, and DWMWA_EXTENDED_FRAME_BOUNDS is the whole window rectangle).
+            const region = windowRegion(windows, hwnd);
+            const frameMargin = !visible || layered?.content || region ? 0
                 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
             return { visible, outer: geometry?.outer ?? empty, client: geometry?.client ?? empty, frameMargin,
-                alpha: layered?.alpha ?? null, colorKey: layered?.key ?? null, region: windowRegion(windows, hwnd) };
+                alpha: layered?.alpha ?? null, colorKey: layered?.key ?? null, region };
         },
         // Win32Web: an UpdateLayeredWindow window shows its layered content (window-layered.mjs), not its surface.
         windowSurface: hwnd => !windows.hasWindow(hwnd >>> 0) ? undefined

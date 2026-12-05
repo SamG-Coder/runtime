@@ -150,7 +150,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     // gdi: lane D's gdi-host, which owns window DCs (decision 0116).
     const displayContexts = createDisplayContexts(windows, hwnd => classes.style(windows.getWindowClass(hwnd)),
         displayCapabilities, gdi);
-    const paint = createWindowPaint(memory, windows, displayContexts, setError);
+    const paint = createWindowPaint(memory, windows, displayContexts, setError, gdi);
     createWindowExW = createWindowCreation(memory, windows, classes, bindProcedure, setError, windowCreationMetrics);
     const getWindowLong = (handle, index) => windows.getWindowLong(handle, index, setError);
     function setWindowLong(handle, index, token) {

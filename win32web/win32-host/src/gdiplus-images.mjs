@@ -662,6 +662,14 @@ export function createGdiplusImages(context) {
             writeUint(state, "GdipCreateBitmapFromScan0", out, mint(newBitmap(state, "GdipCreateBitmapFromScan0", width, height, format >>> 0, stride, scan0 >>> 0)));
             return Ok;
         }),
+        // Win32Web: a bitmap for a Graphics (Bitmap(int, int, Graphics)): always 32bppPARGB, zero (transparent) pixels and
+        // the Graphics' resolution (measured over a DC and over 24bppRGB, ARGB and RGB565 images). This host's Graphics
+        // are all 96 dpi, as memory bitmaps report.
+        GdipCreateBitmapFromGraphics: entry("GdipCreateBitmapFromGraphics", (state, width, height, graphicsHandle, out) => {
+            if ((out >>> 0) === 0 || width <= 0 || height <= 0 || !objectOf(graphicsHandle, "graphics")) return InvalidParameter;
+            writeUint(state, "GdipCreateBitmapFromGraphics", out, mint(newBitmap(state, "GdipCreateBitmapFromGraphics", width, height, PixelFormat32bppPARGB)));
+            return Ok;
+        }),
         GdipDisposeImage: entry("GdipDisposeImage", (state, handle) => {
             const image = imageOf(handle);
             if (!image) return InvalidParameter;

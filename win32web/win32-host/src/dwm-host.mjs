@@ -15,9 +15,10 @@
 //     DWMSBT_NONE (1). Any other value would change the window's look and is a named error, as is any other
 //     attribute.
 //   - DWMWA_EXTENDED_FRAME_BOUNDS (9): the window rectangle without the invisible resize margin
-//     (window-frame.mjs's undrawnFrameMargin), in screen coordinates.
+//     (window-frame.mjs's undrawnFrameMargin; none for a window with a window region), in screen coordinates.
 
 import { undrawnFrameMargin } from "./window-frame.mjs";
+import { windowRegion } from "./window-region.mjs";
 
 const S_OK = 0, E_HANDLE = 0x80070006 | 0, E_INVALIDARG = 0x80070057 | 0;
 const named = (entry, what) => Error("Win32Web: dwmapi!" + entry + " " + what + " is not implemented");
@@ -103,7 +104,8 @@ export function createDwmHost(windows, memory) {
             if (attribute === 9) {
                 if (size !== 16 || !fits(out, 16)) return E_INVALIDARG;
                 const outer = windows.getWindowGeometry(hwnd)?.outer ?? [0, 0, 0, 0];
-                const margin = undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
+                // A window with a window region has no invisible margin (measured: the whole window rectangle).
+                const margin = windowRegion(windows, hwnd) ? 0 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
                 const v = view();
                 [outer[0] + margin, outer[1], outer[2] - margin, outer[3] - margin].forEach((value, i) => v.setInt32((out >>> 0) + 4 * i, value, true));
                 return S_OK;
