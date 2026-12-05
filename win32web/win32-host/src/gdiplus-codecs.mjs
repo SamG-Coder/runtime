@@ -14,6 +14,9 @@
 // ISequentialStream::Read, picks the codec from the bytes at the remembered position and decodes from 0, so a
 // stream positioned past a prefix fails with InvalidParameter as on Windows. GDI+'s Stat call and the position it
 // leaves the stream at are not reproduced. GIF, JPEG, TIFF, ICO and metafiles are named errors.
+//
+// Win32Web: Seek's LARGE_INTEGER is one i64 argument on wasm32 (CoreCLR's [UnmanagedCallersOnly] IStream::Seek
+// takes (this, i64, i32, i32)); a callbacks object with int64Arguments passes it that way.
 
 import { decodeImage } from "./image-codecs.mjs";
 import { memoryStream } from "./memory-streams.mjs";
@@ -34,10 +37,11 @@ function readGuestStream(callbacks, memory, stream, name) {
     const check = (hr, what) => {
         if (hr < 0) throw Error("StandardWasm gdiplus!" + name + ": the guest IStream's " + what + " failed with HRESULT 0x" + (hr >>> 0).toString(16));
     };
+    const zeroMove = callbacks.int64Arguments ? [0n] : [0, 0];
     new DataView(memory.buffer).setBigUint64(position, 0n, true);
-    check(callbacks.callVtable(memory, stream, seekSlot, [0, 0, seekCurrent, position]), "Seek");
+    check(callbacks.callVtable(memory, stream, seekSlot, [...zeroMove, seekCurrent, position]), "Seek");
     const start = Number(new DataView(memory.buffer).getBigUint64(position, true));
-    check(callbacks.callVtable(memory, stream, seekSlot, [0, 0, seekSet, 0]), "Seek");
+    check(callbacks.callVtable(memory, stream, seekSlot, [...zeroMove, seekSet, 0]), "Seek");
     const parts = [];
     let total = 0;
     for (;;) {

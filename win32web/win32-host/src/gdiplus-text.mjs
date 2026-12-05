@@ -29,13 +29,13 @@
 // clipping that would cut ink, and lines the model declines are named errors.
 
 import advances from "./gdiplus-advances.json" with { type: "json" };
-import { blendClearType, fitLine, glyphRecord, lineClearType, lineMask } from "./gdiplus-glyphs.mjs";
+import { blendClearType, blendGray, grayAlpha, fitLine, glyphRecordAt, lineClearType, lineGray, lineMask } from "./gdiplus-glyphs.mjs";
 
 const F = Math.fround;
 const UnitDisplay = 1, UnitPixel = 2;
 const FlagsDirectionRightToLeft = 0x1, FlagsDirectionVertical = 0x2, FlagsMeasureTrailingSpaces = 0x800, FlagsNoClip = 0x4000;
 const TrimmingCharacter = 1;
-const HintSystemDefault = 0, HintSingleBitPerPixelGridFit = 1, HintClearTypeGridFit = 5;
+const HintSystemDefault = 0, HintSingleBitPerPixelGridFit = 1, HintAntiAliasGridFit = 3, HintClearTypeGridFit = 5;
 const sixth = F(1 / 6);
 
 // code point -> index into a face's advance table.
@@ -250,6 +250,7 @@ export function createGdiplusText(context) {
             let mode;
             if (graphics.textHint === HintSingleBitPerPixelGridFit) mode = "mono";
             else if (graphics.textHint === HintClearTypeGridFit) mode = "clearType";
+            else if (graphics.textHint === HintAntiAliasGridFit) mode = "gray";
             else if (graphics.textHint === HintSystemDefault) {
                 if (firstHint !== HintSystemDefault)
                     throw fail(name, "SystemDefault text after a drawing with hint " + firstHint + " is not implemented (GDI+ then draws it mono, decision 0230)");
@@ -257,7 +258,12 @@ export function createGdiplusText(context) {
             } else throw fail(name, "text rendering hint " + graphics.textHint + " is not implemented (decision 0230)");
             if (mode === "clearType" && !graphics.hdc)
                 throw fail(name, "ClearType text on a Graphics that is not over a DC is not implemented (decision 0230)");
-            if (brush.color >>> 24 !== 255) throw fail(name, "text with a translucent brush is not implemented");
+            // AntiAliasGridFit on a bitmap's Graphics draws exactly as over a DC where the destination is opaque (measured
+            // in 32bppARGB, PARGB, RGB and 24bppRGB); drawGray refuses a translucent destination pixel.
+            if (mode === "gray" && !graphics.hdc && !graphics.image)
+                throw fail(name, "AntiAliasGridFit text on a Graphics that is neither over a DC nor over a bitmap is not implemented");
+            // AntiAliasGridFit takes a translucent brush (its alpha scales each level's coverage, measured).
+            if (brush.color >>> 24 !== 255 && mode !== "gray") throw fail(name, "text with a translucent brush (0x" + (brush.color >>> 0).toString(16).padStart(8, "0") + ") is not implemented");
             const [x, y, layoutWidth, layoutHeight] = readFloats(state, name, layout, 4);
             // A layout rectangle aligns the line (decision 0230); an extent of 0 is unbounded, and
             // aligning against it is not modelled.
@@ -266,12 +272,15 @@ export function createGdiplusText(context) {
             if (/^\s|\s$/.test(string)) throw fail(name, "leading or trailing spaces are not implemented");
             const measured = measureLine(name, graphics, font, string, format);   // the same named errors as MeasureString
             if (layoutWidth > 0 && measured.width > layoutWidth) throw fail(name, "wrapping text to the layout rectangle is not implemented");
-            if (layoutHeight > 0 && measured.height > layoutHeight) throw fail(name, "text taller than the layout rectangle is not implemented");
+            // Win32Web (documented): a line taller than the layout rectangle is still laid out and drawn, clipped to the
+            // rectangle, unless StringFormatFlagsLineLimit (0x2000) asks for whole lines only, when nothing is drawn.
+            // The ink check below keeps any ink the clip would cut a named error.
+            if (layoutHeight > 0 && measured.height > layoutHeight && (format.flags & 0x2000) !== 0) return Ok;
             // Glyphs are hinted at whole pixels per em: a point size such as 9 pt reaches 12 px only
             // within float32 error (12.000001). The ideal widths keep GDI+'s float em.
             const style = font.style & 3, em = context.fontEmPixels(font, graphics), ppem = Math.round(em);
-            const record = Math.abs(em - ppem) < 1e-4 ? glyphRecord(font.face, style, ppem, mode) : undefined;
-            if (!record) throw fail(name, font.face + " style " + style + " at " + em + " px (" + mode + ") is not in gdiplus-glyphs.json");
+            const record = glyphRecordAt(font.face, style, em, mode);
+            if (!record) throw fail(name, font.face + " style " + style + " at " + em + " px (" + mode + ", drawing " + JSON.stringify(string.length > 40 ? string.slice(0, 40) + "..." : string) + ") is not in gdiplus-glyphs" + (mode === "gray" ? "-gray" : "") + ".json");
             const codes = [...string].map(character => character.codePointAt(0));
             for (const code of codes)
                 if (!record.glyphs.has(code)) throw fail(name, "U+" + code.toString(16).toUpperCase().padStart(4, "0") + " is not in gdiplus-glyphs.json");
@@ -288,19 +297,22 @@ export function createGdiplusText(context) {
             const alignOffset = (alignment, extent, size) => alignment === 0 ? 0 : alignment === 1 ? (extent - size) / 2 : extent - size;
             const boxX = x + alignOffset(format.align, layoutWidth, measured.width) + pen.shortfall * format.align / 2;
             const left = format.typographic ? boxX : boxX + F(em * sixth);
-            const originX = Math.floor(left + 0.5), originY = Math.floor(y + alignOffset(format.lineAlign, layoutHeight, measured.height) + 0.5);
+            const lineY = y + alignOffset(format.lineAlign, layoutHeight, measured.height);
+            const originX = Math.floor(left + 0.5), originY = Math.floor(lineY + 0.5);
             // GDI+ clips to the layout rectangle unless NoClip; the host only draws lines whose ink
             // stays inside the rectangle's whole pixels, where that clip changes nothing.
             const clipsToLayout = (layoutWidth > 0 || layoutHeight > 0) && !(format.flags & FlagsNoClip);
             const inside = box => box.width === 0 || ((layoutWidth <= 0 || (box.left >= Math.ceil(x) && box.left + box.width <= Math.floor(x + layoutWidth))) &&
                 (layoutHeight <= 0 || (box.top >= Math.ceil(y) && box.top + box.height <= Math.floor(y + layoutHeight))));
-            const line = mode === "mono" ? lineMask(codes, record, pen, originX, originY) : lineClearType(codes, record, pen, originX, originY);
+            const line = mode === "mono" ? lineMask(codes, record, pen, originX, originY)
+                : mode === "gray" ? lineGray(codes, record, pen, originX, lineY) : lineClearType(codes, record, pen, originX, originY);
             if (clipsToLayout && !inside(line)) throw fail(name, "text clipped by its layout rectangle is not implemented");
             if (mode === "mono") {
                 context.compositeMask(graphics, line, context.shaderOf(graphics, brush, name));
                 return Ok;
             }
-            drawClearType(graphics, line, brush.color);
+            if (mode === "gray") drawGray(graphics, line, brush.color, name);
+            else drawClearType(graphics, line, brush.color);
             return Ok;
         })
     };
@@ -327,6 +339,43 @@ export function createGdiplusText(context) {
                 if (levels[0] === 6 && levels[1] === 6 && levels[2] === 6) { pixels[to] = (0xff000000 | (color & 0xffffff)) >>> 0; continue; }
                 const channel = (i, shift) => blendClearType(levels[i], text[i], d >>> shift & 0xff) << shift;
                 pixels[to] = (0xff000000 | channel(0, 16) | channel(1, 8) | channel(2, 0)) >>> 0;
+            }
+        surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
+    }
+
+    // Win32Web: AntiAliasGridFit grey levels onto the Graphics' target, through its clip. A touched pixel is GDI+'s
+    // premultiplied source-over with alpha e = round(brush alpha x the level's coverage) (gdiplus-glyphs.mjs), alpha
+    // included; on a bitmap GDI+ converts every pixel of the line's ink box to premultiplied and back, touched or not
+    // (measured: 32bppARGB and PARGB destinations, translucent ones included, match GDI+ fills with alpha e), as the
+    // surface's read and write do here. A translucent pixel of that box outside the clip is not measured: a named error.
+    function drawGray(graphics, line, color, name) {
+        // A bitmap's alpha matters except in 32bppRGB (0x00022009) and 24bppRGB, whose pixels are opaque.
+        const alphaMatters = !graphics.hdc && !!graphics.image && graphics.image.format !== 0x00022009;
+        if (!line.width) return;
+        const { surface, origin: [ox, oy], offset: [dx, dy] } = graphics.target;
+        const inClip = context.clipTest(graphics);
+        const left = Math.max(line.left, -dx - ox), top = Math.max(line.top, -dy - oy);
+        const right = Math.min(line.left + line.width, surface.width - dx - ox), bottom = Math.min(line.top + line.height, surface.height - dy - oy);
+        if (right <= left || bottom <= top) return;
+        const width = right - left, height = bottom - top;
+        const pixels = surface.read(left + dx + ox, top + dy + oy, width, height);
+        const round255 = value => Math.floor((value + 127) / 255);
+        for (let y = top; y < bottom; y++)
+            for (let x = left; x < right; x++) {
+                const to = (y - top) * width + x - left, d = pixels[to];
+                const translucent = alphaMatters && d >>> 24 !== 0xff;
+                if (!inClip(x, y)) {
+                    if (translucent)
+                        throw fail(name, "AntiAliasGridFit text whose ink box holds a translucent bitmap pixel outside the clip is not implemented");
+                    continue;
+                }
+                const level = line.levels[(y - line.top) * line.width + x - line.left];
+                if (!level) continue;
+                const alpha = grayAlpha(level, color >>> 24);
+                if (alpha === 0) continue;
+                const channel = shift => blendGray(alpha, color >>> shift & 0xff, d >>> shift & 0xff) << shift;
+                const outAlpha = translucent ? alpha + round255((d >>> 24) * (255 - alpha)) : 0xff;
+                pixels[to] = ((outAlpha << 24) | channel(16) | channel(8) | channel(0)) >>> 0;
             }
         surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
     }

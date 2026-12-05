@@ -45,7 +45,9 @@ addSystemMetrics(frameMetrics);
 const captionStyle = 0x00c00000, systemMenuStyle = 0x00080000, thickFrameStyle = 0x00040000;
 const minimizeBox = 0x00020000, maximizeBox = 0x00010000, childStyle = 0x40000000;
 const toolWindow = 0x00000080, modalFrame = 0x00000001, windowEdge = 0x00000100;
-const supportedExtended = toolWindow | modalFrame | windowEdge | 0x00010000 | 0x00040000; // + CONTROLPARENT, APPWINDOW
+// + CONTROLPARENT, APPWINDOW; Win32Web: + LAYERED, TRANSPARENT and NOACTIVATE, which change how the window is composed,
+// hit and activated, not its frame.
+const supportedExtended = toolWindow | modalFrame | windowEdge | 0x00010000 | 0x00040000 | 0x00080000 | 0x00000020 | 0x08000000;
 const HT = { nowhere: 0, client: 1, caption: 2, systemMenu: 3, minimize: 8, maximize: 9, left: 10, right: 11, top: 12,
     topLeft: 13, topRight: 14, bottom: 15, bottomLeft: 16, bottomRight: 17, border: 18, close: 20 };
 const getIcon = 0x007f, close = 0x0010, sysCommand = 0x0112, ncCalcSize = 0x0083, scClose = 0xf060;

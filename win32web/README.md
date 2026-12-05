@@ -193,6 +193,14 @@ keyboard input (a click on its button counts in its label). How:
 Regenerate the stubs (run StubGen outside the repo; the repo's build props interfere):
 `dotnet run -c Release -- <out> --suspending=USER32!GetMessageW,USER32!WaitMessage,USER32!MsgWaitForMultipleObjectsEx "--types=<NETCore.App>/System.Drawing.Primitives.dll;<NETCore.App>/System.Private.CoreLib.dll" <WindowsDesktop.App>/{System.Windows.Forms,System.Windows.Forms.Primitives,System.Drawing.Common,System.Private.Windows.Core,System.Private.Windows.GdiPlus,Microsoft.Win32.SystemEvents,Accessibility}.dll`
 then copy its `*.c` and `*.txt` over `native/win32/`.
+The current stubs also take `--native=USER32!DispatchMessageW,USER32!SendMessageW,USER32!CallWindowProcW`, the Windows
+builds of Microsoft.Win32.Registry and System.Security.AccessControl (System.Security.Principal.Windows in `--types`)
+and NETCore.App's System.Diagnostics.FileVersionInfo (version.dll). An app that declares its own Win32 imports (a UI
+suite such as Krypton or ReaLTaiizor) adds its assemblies to the inputs, so its entries are linked too. StubGen:
+- passes the host the names .NET on Windows binds a DllImport without ExactSpelling to, in its probing order
+  (CharSet Unicode/Auto: `EntryW`, `Entry`; Ansi or none: `Entry`, `EntryA`), as `win32Host.call`'s fourth argument;
+- treats a `HandleRef` parameter as the handle the marshaller passes; resolves structs nested in a class
+  (`PI+POINT`); compares by-value structs by shape; gives entries imported by ordinal (`#100`) valid C symbols.
 
 Known limit: JSPI cannot suspend through JavaScript frames. A nested message loop started from inside a
 window procedure (ShowDialog or MessageBox in a click handler, a modal menu) is reached through the
@@ -334,3 +342,51 @@ General fixes found on the way:
 - DefWindowProc: WM_SETREDRAW, and WM_KEYDOWN/WM_KEYUP/WM_CHAR defaults.
 - user32 DrawFocusRect; GDI+ GdipGetRegionScansCount and GdipGetRegionScans(I); 32-bpp icons
   without an AND mask.
+
+## Third-party UI suites round (2026-12-05)
+
+Krypton Toolkit and ReaLTaiizor (free suites, run locally from their NuGet packages) need these general pieces,
+now in the runtime and the hosts:
+- **P/Invoke table, one native function declared differently.** The wasm call-helper generator declared a statically
+  linked function once per signature and dropped it (WASM0001) when two assemblies disagreed, so Krypton's
+  `void AdjustWindowRectEx` broke WinForms' `BOOL` one and every Control constructor. Now it declares the function
+  once with the signature most declarations use (a value return over void on a tie); a declaration that differs only
+  by returning void calls it through an adapter that drops the result, and any other declaration gets a stub that
+  names the conflict when called. The runtime resolves an entry per module name, so each module spelling's table
+  entry points at what its declarations need (`PInvokeTableGenerator.cs`).
+- **Layered windows** (`window-layered.mjs`): WS_EX_LAYERED with SetLayeredWindowAttributes (constant alpha, colour
+  key: Form.Opacity, Form.TransparencyKey) and UpdateLayeredWindow (per-pixel alpha content, drop-shadow windows);
+  shown once their attributes are set; the presenter composes the alpha, key and content; the mouse passes through
+  WS_EX_TRANSPARENT and fully transparent pixels. WS_EX_NOACTIVATE windows are not activated by a click.
+- **Borderless top-level windows** (FormBorderStyle.None, custom chrome): a captionless top-level window with
+  extended styles; its non-client area is what getNonClientInsets gives (none for a plain one).
+- **dwmapi** (`dwm-host.mjs`): DwmIsCompositionEnabled, DWMWA_CLOAK and the attributes at the defaults this host
+  shows, DwmExtendFrameIntoClientArea with zero margins, user32 SetWindowCompositionAttribute with accents off;
+  anything that would change the look is a named error.
+- **GDI+ guest IStream callbacks**: Bitmap(Stream) and every resx image (ComWrappers' IStream) are read through the
+  managed object's vtable; Seek's LARGE_INTEGER is one i64 on wasm32.
+- **PNG colour chunks**: GDI+ ignores sRGB, cHRM and (without ICM) gAMA, measured on Windows 11 by
+  `tools/PngChunkRecorder` (`recorded.json`); iCCP and ICM gamma stay named errors.
+- **Fonts**: Segoe UI Light in gdiplus-font-families.json and gdiplus-advances.json (the StandardWasm tools,
+  x86 GDI+, Windows 11 10.0.26300; the existing faces regenerate unchanged).
+- **System.Diagnostics.Process for browser**: GetCurrentProcess() with the current process's id and name (its entry
+  assembly's); other processes and starting one stay not supported.
+- **HttpClientHandler.CheckCertificateRevocationList on browser**: true is what the browser does (PictureBox's static
+  constructor sets it); false is not supported.
+- Smaller: the probe references System.Resources.Extensions (preserialized resx resources), GdipFlush, GdipCloneBrush,
+  uxtheme IsThemeActive, user32 GetMonitorInfoA and DisableProcessWindowsGhosting, a hidden fixed tool window (its
+  frame is a named error only once shown), presenter frame margins only for shown windows.
+- Also: thread WH_SHELL hooks (`window-hooks.mjs`: created, destroyed, activated), user32 GetWindowDC (a DC over the
+  whole window), gdi32 GetLayout/SetLayout (left to right only), GetDpiForWindow, DrawText ellipses on one-line text
+  drawn without DT_SINGLELINE, and Windows' caption rule (only an overlapped window gets WS_CAPTION; any popup keeps
+  its styles). System.Native for browser defines TryConvertSignalCodeToPosixSignal, which pal_process.c needs once an
+  app links System.Diagnostics.Process.
+- Later in the round: window regions (`window-region.mjs`: SetWindowRgn/GetWindowRgn, the presenter clips to the
+  region and the mouse passes outside it); GDI+ regions from paths (polygon regions, their bounds and HRGNs; their
+  scan conversion is TO RECORD); GdipSetPenWidth; CompositingQuality (HighQuality/GammaCorrected blend gamma-
+  corrected: translucent pixels under them are a named error, measured by `tools/GdiPlusCompositingQuality`); an
+  unscaled DrawImage under PixelOffsetMode.Half is a plain copy (measured, `tools/GdiPlusHalfOffset`); the tab
+  control measures with the stock SYSTEM_FONT before WM_SETFONT (recorded) and GetTextExtentPoint32W measures that
+  font from `system-font-widths.json` (`tools/SystemFontWidths`); GDI glyphs and metrics for Segoe UI Light and
+  Webdings, Segoe UI at 14, 15, 20 and 24 px (the StandardWasm tools; existing records regenerate identically);
+  DefWindowProc answers WM_FONTCHANGE and WM_TIMECHANGE with 0.

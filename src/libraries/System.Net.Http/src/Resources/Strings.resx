@@ -381,6 +381,9 @@
   <data name="net_http_request_invalid_host_punycode" xml:space="preserve">
     <value>Request Uri's host could not be Punycode encoded.</value>
   </data>
+  <data name="net_http_browser_certificate_revocation" xml:space="preserve">
+    <value>The browser validates server certificates, including revocation, itself; skipping the revocation check is not supported.</value>
+  </data>
   <data name="net_http_ssl_connection_failed" xml:space="preserve">
     <value>The SSL connection could not be established, see inner exception.</value>
   </data>

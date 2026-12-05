@@ -19,10 +19,11 @@ const tracePattern = traceText ? new RegExp(traceText, 'i') : null;
 const traced = record => { if (tracePattern?.test(record.name)) log(`  live ${record.name}(${record.args.join(', ')}) -> ${record.result === undefined ? '(threw)' : (record.result >>> 0).toString(16)}`); };
 let bridge;
 globalThis.win32Host = {
-    call(module, entry, args) {
+    // probe: the export names a DllImport without ExactSpelling binds to, in Windows' probing order (StubGen), or undefined.
+    call(module, entry, args, probe) {
         const record = { name: `${module}!${entry}`, args: args.map(a => typeof a === 'bigint' ? a + 'n' : (a >>> 0).toString(16)) };
         calls.push(record);
-        try { record.result = bridge.call(module, entry, args); } finally { traced(record); }
+        try { record.result = bridge.call(module, entry, args, probe); } finally { traced(record); }
         return record.result;
     },
     // The window-procedure entries (native/win32-direct-calls.c): a procedure to call from wasm, or a result.

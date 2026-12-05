@@ -32,7 +32,8 @@ export function createPresenterSource({ adapter, post }) {
         for (const hwnd of adapter.topLevelWindows()) {
             const info = adapter.windowInfo(hwnd);
             if (!info) continue;
-            windows.push({ hwnd: hwnd >>> 0, visible: !!info.visible, outer: [...info.outer], client: [...info.client], frameMargin: info.frameMargin ?? 0 });
+            windows.push({ hwnd: hwnd >>> 0, visible: !!info.visible, outer: [...info.outer], client: [...info.client], frameMargin: info.frameMargin ?? 0,
+                alpha: info.alpha ?? null, colorKey: info.colorKey ?? null, region: info.region ?? null });
         }
         return windows;
     }
@@ -41,7 +42,7 @@ export function createPresenterSource({ adapter, post }) {
         const surface = adapter.windowSurface(hwnd);
         if (!surface) return;
         const pixels = surface.read(0, 0, surface.width, surface.height);
-        post({ presenter: { frame: { hwnd: hwnd >>> 0, width: surface.width, height: surface.height, pixels: pixels.buffer } } },
+        post({ presenter: { frame: { hwnd: hwnd >>> 0, width: surface.width, height: surface.height, pixels: pixels.buffer, alpha: !!surface.alpha } } },
             [pixels.buffer]);
     }
 

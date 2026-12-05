@@ -194,7 +194,21 @@ export function createUser32Registry(windows, { onIdle } = {}) {
         // Stage 443: AdjustWindowRectEx at 96 DPI.
         ...frame.entries,
         "user32!SetWindowPos"(state, hwnd, after, x, y, width, height, flags) {
-            if (show.handlesSetWindowPos(flags)) return show.setWindowPosVisibility(state, hwnd, flags);
+            if (show.handlesSetWindowPos(flags)) {
+                // Win32Web: SWP_SHOWWINDOW / SWP_HIDEWINDOW together with a move, size or restack: the geometry part
+                // first (window-geometry.mjs), then the visibility part, then activation when showing without
+                // SWP_NOACTIVATE. Windows does it in one call (one WM_WINDOWPOSCHANGING); the separate messages
+                // here are TO RECORD.
+                const showHide = flags & 0xc0, place = 0x1 | 0x2 | 0x4; // SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER
+                if ((flags & place) !== place) {
+                    if (!geometry.entries["user32!SetWindowPos"](state, hwnd, after, x, y, width, height, (flags & ~0xc0) | 0x10)) return 0;
+                }
+                if (!show.setWindowPosVisibility(state, hwnd, showHide | place | 0x10 | (flags & 0x8))) return 0;
+                if ((showHide & 0x40) !== 0 && (flags & 0x10) === 0 && windows.hasWindow(hwnd >>> 0) &&
+                    (windows.getWindowLong(hwnd >>> 0, -16, () => {}) & 0x40000000) === 0)
+                    windows.activateTopLevel(hwnd >>> 0);
+                return 1;
+            }
             return geometry.entries["user32!SetWindowPos"](state, hwnd, after, x, y, width, height, flags);
         },
 
