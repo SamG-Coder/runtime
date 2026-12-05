@@ -197,6 +197,28 @@ export function createIconHost({ gdi, systemMetric = () => defaultIconSize, modu
                     " image to " + wantedWidth + "x" + wantedHeight + " is not implemented");
             return mint(icon);
         },
+        // Win32Web: CreateIcon(hInstance, width, height, planes, bitsPixel, andBits, xorBits). hInstance is not used.
+        // Both bitmaps are top-down device bitmaps: the AND mask has word-aligned rows of 1 bit per pixel, the colors
+        // (32 bpp, one plane) 0xAARRGGBB per pixel. Measured on Windows 11 (DrawIconEx DI_NORMAL over white): when
+        // any pixel has alpha the icon blends straight alpha and ignores the mask, otherwise AND then XOR, as for a
+        // 32-bpp icon resource (decodeImage). Other color formats are a named error.
+        CreateIcon(state, instance, width, height, planes, bitsPixel, andBits, xorBits) {
+            planes &= 0xff; bitsPixel &= 0xff;
+            if (planes !== 1 || bitsPixel !== 32)
+                throw Error("StandardWasm user32!CreateIcon: " + planes + " plane(s) of " + bitsPixel + " bpp are not implemented");
+            if (width <= 0 || height <= 0 || (andBits >>> 0) === 0 || (xorBits >>> 0) === 0)
+                throw Error("StandardWasm user32!CreateIcon: an empty size or a NULL bitmap is not implemented");
+            const andStride = ((width + 15) >> 4) * 2;
+            const andView = view(state, "CreateIcon", andBits, andStride * height), xorView = view(state, "CreateIcon", xorBits, 4 * width * height);
+            const pixels = new Uint32Array(width * height), mask = new Uint8Array(width * height);
+            for (let y = 0; y < height; y++)
+                for (let x = 0; x < width; x++) {
+                    pixels[y * width + x] = xorView.getUint32(4 * (y * width + x), true);
+                    mask[y * width + x] = (andView.getUint8(y * andStride + (x >> 3)) >> (7 - (x & 7))) & 1;
+                }
+            return mint({ width, height, pixels, mask, alpha: pixels.some(p => p >>> 24 !== 0), monochrome: false,
+                isIcon: true, hotspot: [width >> 1, height >> 1] });
+        },
         GetIconInfo(state, handle, info) {
             const icon = icons.get(handle >>> 0);
             if (!icon) { state.system = invalidCursorHandle; return 0; }
