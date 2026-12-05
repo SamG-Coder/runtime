@@ -20,7 +20,7 @@
 
 import snapshot from "./uxtheme-aero.json" with { type: "json" };
 
-const S_OK = 0, E_HANDLE = 0x80070006 | 0, E_INVALIDARG = 0x80070057 | 0, E_PROP_ID_UNSUPPORTED = 0x80070490 | 0;
+const S_OK = 0, E_FAIL = 0x80004005 | 0, E_HANDLE = 0x80070006 | 0, E_INVALIDARG = 0x80070057 | 0, E_PROP_ID_UNSUPPORTED = 0x80070490 | 0;
 const BGTYPE = "4001", SIZINGTYPE = "4004", IMAGELAYOUT = "4011", IMAGECOUNT = "2401", BORDERONLY = "2203",
     UNIFORMSIZING = "2210", SIZINGMARGINS = "3601", CONTENTMARGINS = "3602";
 
@@ -105,10 +105,34 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         return record;
     }
 
+    // WinWAM: BGTYPE borderfill (1), as tools/GdiThemes measures and verifies it against DrawThemeBackground:
+    // a one-pixel BORDERCOLOR edge inside the rectangle and FILLCOLOR inside (unless BORDERONLY); the left
+    // and right edges only when the rectangle is at least 2 wide, the top and bottom only when at least 2
+    // tall. A gradient or patterned fill (FILLTYPE), a non-rectangular border (BORDERTYPE), rounded corners
+    // or another border width is not recorded.
+    function drawBorderFill(entry, where, p, hdc, rect, clip) {
+        if ((p[4003] ?? 0) !== 0 || (p[4002] ?? 0) !== 0 || (p[2405] ?? 0) > 0 || (p[2406] ?? 0) > 0 || (p[2403] ?? 1) !== 1)
+            throw Error("StandardWasm " + where + ": this border-fill variant is not recorded");
+        const [left, top, right, bottom] = rect;
+        const width = right - left, height = bottom - top;
+        const opaque = colorRef => (0xff000000 | ((colorRef & 0xff) << 16) | (colorRef & 0xff00) | ((colorRef >>> 16) & 0xff)) >>> 0;
+        const borderPixel = opaque(p[3801] ?? 0), fillPixel = opaque(p[3802] ?? 0xffffff);
+        const borderOnly = p[2203] === 1;
+        const sample = (x, y) => {
+            const edge = (width >= 2 && (x < 1 || x >= width - 1)) || (height >= 2 && (y < 1 || y >= height - 1));
+            return edge ? borderPixel : borderOnly ? null : fillPixel;
+        };
+        return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, sample) ? S_OK : E_HANDLE;
+    }
+
     function drawBackground(entry, theme, hdc, part, stateId, rect, clip) {
         const record = recordOf(entry, theme, part, stateId);
         const p = record.properties;
         const where = "uxtheme!" + entry + ": " + theme.name + " part " + part + " state " + stateId;
+        // WinWAM: the recorder could not reproduce this part's drawing with the host's model (most are an
+        // image background with a glyph drawn over it, which is not modelled yet), so it is not drawn.
+        if (record.modelMismatch) throw Error("StandardWasm " + where + ": drawing it is not modelled yet (" + record.modelMismatch.slice(0, 120) + ")");
+        if (p[BGTYPE] === 1) return drawBorderFill(entry, where, p, hdc, rect, clip);
         if (p[BGTYPE] !== 0 || record.image === undefined) throw Error("StandardWasm " + where + ": only image backgrounds are implemented");
         if ((p[IMAGELAYOUT] ?? 0) !== 0) throw Error("StandardWasm " + where + ": horizontal image layouts are not implemented");
         let image = images[record.image];
@@ -208,6 +232,24 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             const rect = readRect(state, "uxtheme!DrawThemeBackground", rectPointer);
             const clip = (clipPointer >>> 0) !== 0 ? readRect(state, "uxtheme!DrawThemeBackground", clipPointer) : null;
             return drawBackground("DrawThemeBackground", theme, hdc, part, stateId, rect, clip);
+        },
+        // WinWAM: GetThemePartSize as recorded (tools/GdiThemes partSize: TS_MIN 0, TS_TRUE 1, TS_DRAW 2,
+        // each with no bounding rectangle, at 96 DPI). A bounding rectangle or another DPI is not recorded.
+        GetThemePartSize(state, handle, hdc, part, stateId, rectPointer, kind, sizePointer) {
+            const theme = themes.get(handle >>> 0);
+            if (!theme) return E_HANDLE;
+            const record = recordOf("GetThemePartSize", theme, part, stateId);
+            if ((rectPointer >>> 0) !== 0)
+                throw Error("StandardWasm uxtheme!GetThemePartSize with a bounding rectangle is not recorded");
+            if ((theme.dpi ?? 96) !== 96)
+                throw Error("StandardWasm uxtheme!GetThemePartSize at " + theme.dpi + " DPI is not recorded");
+            const size = record.partSize?.[kind | 0];
+            if (size === undefined) throw Error("StandardWasm uxtheme!GetThemePartSize: no recorded size of kind " + kind + " for " + theme.name + " part " + part + " state " + stateId);
+            if (size === null) return E_FAIL;
+            const out = view(state, "uxtheme!GetThemePartSize", sizePointer, 8);
+            out.setInt32(0, size[0], true);
+            out.setInt32(4, size[1], true);
+            return S_OK;
         },
         GetThemeBackgroundContentRect(state, handle, hdc, part, stateId, boundsPointer, contentPointer) {
             const theme = themeOf(handle);

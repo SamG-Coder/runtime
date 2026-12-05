@@ -137,8 +137,16 @@ export function createEditClass(context) {
 
     // The format rectangle: [left, top, right, bottom] in client coordinates, before the margins.
     function formatRect(hwnd, lineHeight) {
-        if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) throw failEdit("an edit without WS_EX_CLIENTEDGE is not implemented (Stage 521 records the TextBox's Fixed3D border)");
         const [width, height] = clientSize(hwnd);
+        if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) {
+            // WinWAM, TO RECORD: Wine's EDIT_SetRectNP, which agrees with the client-edge case Stage 521
+            // records below. With WS_BORDER (drawn by the edit) the rectangle comes in SM_CXBORDER + 1
+            // on each side, and vertically by SM_CYBORDER + 1 when a line still fits; with no border it is
+            // the whole client area (NumericUpDown's inner edit).
+            if ((style(hwnd) & 0x00800000) === 0) return [0, 0, width, height];
+            const inset = 2, vertical = height >= lineHeight + 2 * inset ? inset : 0;
+            return [inset, vertical, width - inset, height - vertical];
+        }
         const vertical = height >= lineHeight + 2 ? 1 : 0;
         return [1, vertical, width - 1, height - vertical];
     }
@@ -523,8 +531,10 @@ export function createEditClass(context) {
                     state.anchor = Math.min(start, end);
                     state.caret = Math.max(start, end);
                 }
+                // A shown selection is repainted: Windows invalidates the changed range and paints it with
+                // the next WM_PAINT; the host invalidates the whole edit, a superset (decision 0134).
                 if (windows.isWindowVisible(hwnd) && (state.focused || style(hwnd) & ES_NOHIDESEL))
-                    throw failEdit("EM_SETSEL on a shown edit that shows its selection (the repaint) is not recorded yet");
+                    windows.invalidateShownWindow(hwnd);
                 moveCaret(hwnd);
                 return 1;
             }

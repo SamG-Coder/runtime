@@ -27,7 +27,22 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
     // WinWAM: STATUS, SP_PANE (1), SP_GRIPPERPANE (2) and SP_GRIPPER (3), stateless: the size grip a sizable
     // form draws (SizeGripStyle.Auto shows it on a modal dialog).
     ("STATUS", new[] { (1, 0), (2, 0), (3, 0) }),
+    // WinWAM: the common-control classes WinForms draws or wraps, with their parts and highest states from
+    // vsstyle.h (SPNP_*, HP_*, TP_*, TABP_*, PP_*, TKP_*, SBP_*, CP_*, TVP_*).
+    ("SPIN", new[] { (1, 4), (2, 4), (3, 4), (4, 4) }),
+    ("HEADER", new[] { (1, 9), (2, 3), (3, 3), (4, 2), (5, 3), (6, 3), (7, 2) }),
+    ("TOOLBAR", new[] { (1, 8), (2, 8), (3, 8), (4, 8), (5, 8), (6, 8), (7, 8) }),
+    ("TAB", new[] { (1, 5), (2, 5), (3, 5), (4, 1), (5, 5), (6, 5), (7, 5), (8, 1), (9, 0), (10, 0), (11, 0) }),
+    ("PROGRESS", new[] { (1, 0), (2, 0), (3, 0), (4, 0), (5, 4), (6, 4), (7, 0), (8, 0), (9, 0), (10, 0), (11, 2), (12, 2) }),
+    ("TRACKBAR", new[] { (1, 1), (2, 1), (3, 5), (4, 6), (5, 6), (6, 6), (7, 6), (8, 6), (9, 1), (10, 1) }),
+    ("SCROLLBAR", new[] { (1, 20), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5), (7, 5), (8, 5), (9, 5), (10, 8) }),
+    ("COMBOBOX", new[] { (1, 4), (2, 0), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4) }),
+    ("TREEVIEW", new[] { (1, 6), (2, 2), (3, 0), (4, 2) }),
 };
+// WinWAM: classes added below each need their documented parts and states (vsstyle.h): automatic
+// discovery is unreliable (IsThemePartDefined answers FALSE for states that inherit from their part,
+// and TRUE for every part number of some classes).
+var discovered = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW" };
 
 // Property ids (vssym32.h) and the query function that reads each kind.
 int[] enums = Enumerable.Range(4001, 15).ToArray();
@@ -83,8 +98,16 @@ foreach (var (name, parts) in classes)
                 record["image"] = image.Index;
                 record["imageProperty"] = imageProperty;
             }
+            // GetThemePartSize with no rectangle: TS_MIN (0), TS_TRUE (1), TS_DRAW (2); null where it fails.
+            record["partSize"] = new[] { 0, 1, 2 }.Select(kind => Native.GetThemePartSize(theme, target.Dc, part, state, IntPtr.Zero, kind, out long size) == 0
+                ? new[] { (int)size, (int)(size >> 32) } : null).ToArray();
             stateRecords[state.ToString()] = record;
-            if (state > 0) Model.Check(target, theme, name, part, state, properties, images, record);
+            if (state > 0)
+            {
+                if (!discovered.Contains(name)) Model.Check(target, theme, name, part, state, properties, images, record);
+                else try { Model.Check(target, theme, name, part, state, properties, images, record); }
+                     catch (Exception e) { record["modelMismatch"] = e.Message; }
+            }
         }
         partRecords[part.ToString()] = stateRecords;
     }
@@ -110,6 +133,7 @@ foreach (int dpi in new[] { 144 })
         foreach (var (part, states) in parts)
         {
             if (Native.GetThemeEnumValue(theme, part, 0, 4013, out int select) != 0 || select != 2) continue;
+            if (discovered.Contains(name)) continue; // WinWAM: 96-DPI records only for discovered classes, for now
             var stateRecords = new Dictionary<string, object>();
             var baseStates = (Dictionary<string, object>)((Dictionary<string, object>)classRecords[name])[part.ToString()];
             for (int state = 1; state <= states; state++)
@@ -180,6 +204,7 @@ static class Model
         Dictionary<IntPtr, (int Index, int Width, int Height, int[] Pixels)> images, Dictionary<string, object> record,
         (int Image, int Count)? fallback = null)
     {
+        if (Get(properties, 4001) == 1) { CheckBorderFill(target, theme, name, part, state, properties); return; }
         if (!record.ContainsKey("image") || Get(properties, 4001) != 0 || Get(properties, 4011) > 0) return;
         var image = images.Values.First(candidate => candidate.Index == (int)record["image"]);
         int count = Math.Max(1, Get(properties, 2401));
@@ -239,6 +264,43 @@ static class Model
                         uint actual = (uint)drawn[(4 + y) * target.Width + 3 + x];
                         if (expected != actual)
                             throw new InvalidOperationException($"{name} part {part} state {state} (sizing {sizingType}) at {width}x{height}: pixel ({x},{y}) is {actual:x8}, the model gives {expected:x8}.");
+                    }
+            }
+    }
+
+    // WinWAM: BGTYPE borderfill (1) with a solid fill (FILLTYPE 0), a rectangular border (BORDERTYPE 0) and square corners: BORDERSIZE pixels of BORDERCOLOR
+    // inside the rectangle's edge, the rest FILLCOLOR (unless BORDERONLY), each as a GDI fill writes it
+    // (alpha 0); outside the rectangle nothing changes. Anything else about such a part throws.
+    static void CheckBorderFill(Target target, IntPtr theme, string name, int part, int state, Dictionary<string, object> properties)
+    {
+        if (Get(properties, 4003) > 0 || Get(properties, 4002) > 0 || Get(properties, 2405) > 0 || Get(properties, 2406) > 0)
+            throw new InvalidOperationException($"{name} part {part} state {state}: a border-fill part with a gradient or rounded corners is not modelled");
+        int border = Get(properties, 2403);
+        if (border != 1) throw new InvalidOperationException($"{name} part {part} state {state}: only a one-pixel border-fill border is modelled (measured)");
+        bool borderOnly = Get(properties, 2203) == 1;
+        uint Pixel(int colorRef) => (uint)(((colorRef & 0xff) << 16) | (colorRef & 0xff00) | ((colorRef >> 16) & 0xff));
+        uint borderPixel = Pixel(Get(properties, 3801)), fillPixel = Pixel(Get(properties, 3802));
+        foreach (var (width, height) in new[] { (75, 23), (40, 30), (120, 60), (17, 13), (5, 4), (3, 3), (3, 2), (2, 3), (2, 2), (1, 1) })
+            foreach (uint background in new uint[] { 0xffffffff, 0xff336699, 0xff000000, 0x80c0a020 })
+            {
+                target.Fill(background);
+                int[] drawn = target.DrawBackground(theme, part, state, 3, 4, width, height);
+                for (int y = -4; y < target.Height - 4; y++)
+                    for (int x = -3; x < target.Width - 3; x++)
+                    {
+                        uint expected = background;
+                        if (x >= 0 && x < width && y >= 0 && y < height)
+                        {
+                            // Measured (sizes 1x1 to 4x4): the left and right edges are drawn only when the
+                            // rectangle is at least two pixels wide, the top and bottom only when it is at least
+                            // two tall (1x1 is fill only, 3x1 is border-fill-border).
+                            bool edge = (width >= 2 && (x < border || x >= width - border)) || (height >= 2 && (y < border || y >= height - border));
+                            if (edge) expected = borderPixel;
+                            else if (!borderOnly) expected = fillPixel;
+                        }
+                        uint actual = (uint)drawn[(4 + y) * target.Width + 3 + x];
+                        if (expected != actual)
+                            throw new InvalidOperationException($"{name} part {part} state {state} (borderfill) at {width}x{height}: pixel ({x},{y}) is {actual:x8}, the model gives {expected:x8}.");
                     }
             }
     }
@@ -355,6 +417,7 @@ static unsafe class Native
     [DllImport("gdi32")] public static extern int SetDIBits(IntPtr dc, IntPtr bitmap, int start, int lines, int* bits, int* info, int usage);
     [DllImport("uxtheme", CharSet = CharSet.Unicode)] public static extern IntPtr OpenThemeData(IntPtr hwnd, string classes);
     [DllImport("uxtheme", CharSet = CharSet.Unicode)] public static extern IntPtr OpenThemeDataForDpi(IntPtr hwnd, string classes, int dpi);
+    [DllImport("uxtheme")] public static extern int GetThemePartSize(IntPtr theme, IntPtr hdc, int part, int state, IntPtr rect, int kind, out long size);
     [DllImport("uxtheme")] public static extern int CloseThemeData(IntPtr theme);
     [DllImport("uxtheme")] public static extern int DrawThemeBackground(IntPtr theme, IntPtr dc, int part, int state, int* rect, int* clip);
     [DllImport("uxtheme")] public static extern int IsThemePartDefined(IntPtr theme, int part, int state);

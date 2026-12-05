@@ -167,7 +167,9 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
     Object.assign(registry, createMemoryStreams().registry);
     // GDI+ on the same GDI host, with stage 74's extensions. No guest-callback bridge yet: calling a
     // managed COM object's vtable from GDI+ (Image.FromStream's IStream) fails with the host's named error.
-    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage,
+    // GdipCreateFromHWND draws through the window's DC (GetDC, released with the Graphics).
+    const windowDC = hwnd => { const hdc = win32.getDC(hwnd); return { hdc, release: () => win32.releaseDC(hwnd, hdc) }; };
+    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC,
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
@@ -220,6 +222,28 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
             if ((rt.table.get(procedure)(window, lParam) | 0) === 0) return 0;
         return 1;
     };
+    // EnumDisplayMonitors(hdc, lprcClip, MONITORENUMPROC, lParam): the one monitor (GetMonitorInfoW's),
+    // whose rectangle is passed in memory; with a clip rectangle, only if it meets the monitor. An HDC
+    // (monitors intersecting a DC's visible region) is not implemented. The callback is a function in the
+    // runtime's table; FALSE from it stops the enumeration (the call still succeeds).
+    let monitorRect = 0;
+    registry['user32!EnumDisplayMonitors'] = (state, hdc, clip, callback, lParam) => {
+        if ((hdc >>> 0) !== 0) throw Error('WinWAM: EnumDisplayMonitors with an HDC is not implemented');
+        const procedure = callback >>> 0;
+        if (!managed(procedure)) throw Error('win32 bridge: EnumDisplayMonitors callback 0x' + procedure.toString(16) + ' is not a function');
+        const monitor = registry['user32!MonitorFromPoint'](state, 0, 0, 1);
+        monitorRect ||= rt.allocPages(1);
+        const view = new DataView(memory.buffer);
+        const [width, height] = [screen.screenSize(0), screen.screenSize(1)];
+        if ((clip >>> 0) !== 0) {
+            const [l, t, r, b] = [0, 4, 8, 12].map(o => view.getInt32((clip >>> 0) + o, true));
+            if (!(l < width && r > 0 && t < height && b > 0 && r > l && b > t)) return 1;
+            [Math.max(l, 0), Math.max(t, 0), Math.min(r, width), Math.min(b, height)].forEach((v, i) => view.setInt32(monitorRect + 4 * i, v, true));
+        } else [0, 0, width, height].forEach((v, i) => view.setInt32(monitorRect + 4 * i, v, true));
+        rt.table.get(procedure)(monitor, 0, monitorRect, lParam);
+        return 1;
+    };
+
     // GetProcAddress: a host token becomes a table slot with the export's own signature.
     const moduleNames = new Map();          // module handle -> library name, from GetModuleHandleW/LoadLibraryExW
     const hostGetProcAddress = win32.getProcAddress;

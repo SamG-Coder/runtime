@@ -44,7 +44,7 @@ try {
     const highDpi = new URLSearchParams(location.search).get('highdpi') ?? '';
     // ?run=0: the probe pumps once (DoEvents) instead of running Application.Run.
     const runLoop = new URLSearchParams(location.search).get('run') ?? '1';
-    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withEnvironmentVariable('WINWAM_RUN', runLoop).withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
+    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withEnvironmentVariable('WINWAM_RUN', runLoop).withEnvironmentVariable('WINWAM_CONTROL', new URLSearchParams(location.search).get('control') ?? '').withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
     log(`[startup] runtime ready after ${Math.round(performance.now() - t0)} ms`);
     const { createWin32Bridge } = await import('./win32-adapter.mjs');
     // The virtual display comes from the page URL: ?width=1280&height=720&dpi=120&style=classic.

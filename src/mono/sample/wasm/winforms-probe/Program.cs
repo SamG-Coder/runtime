@@ -80,6 +80,9 @@ static class Program
         // open ThreadExceptionDialog). Report it, so the probe shows the first failure rather than the dialog's.
         Application.ThreadException += (_, e) => Console.WriteLine("ThreadException: " + e.Exception);
         Form form = null;
+        // ?control=<Name>: the control gallery (ControlGallery.cs) instead of the probe's own form.
+        string galleryControl = Environment.GetEnvironmentVariable("WINWAM_CONTROL");
+        if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
         Step("new Form()", () => { form = new Form { Text = "Hello from WinWAM", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
         {

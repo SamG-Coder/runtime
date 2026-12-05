@@ -395,6 +395,23 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         interpolation: graphics.interpolation, compositingMode: graphics.compositingMode,
         clip: graphics.clip && structuredClone(graphics.clip) });
 
+    function isVisibleRect(state, graphics, x, y, width, height, out) {
+        if ((out >>> 0) === 0) return InvalidParameter;
+        if (!graphics.target) throw Error("StandardWasm gdiplus!GdipIsVisibleRect on the desktop Graphics is not supported");
+        const [a, b, c, d, e, f] = deviceMatrix(graphics);
+        const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]].map(([px, py]) => [a * px + c * py + e, b * px + d * py + f]);
+        const [cl, ct, cr, cb] = graphics.target.clip.length ? Region.boundingBox(graphics.target.clip) : [0, 0, 0, 0];
+        const [dx, dy] = graphics.target.offset;
+        const left = Math.max(Math.floor(Math.min(...corners.map(p => p[0]))), cl - dx), right = Math.min(Math.ceil(Math.max(...corners.map(p => p[0]))), cr - dx);
+        const top = Math.max(Math.floor(Math.min(...corners.map(p => p[1]))), ct - dy), bottom = Math.min(Math.ceil(Math.max(...corners.map(p => p[1]))), cb - dy);
+        const inside = clipTest(graphics);
+        let visible = 0;
+        for (let py = top; py < bottom && !visible; py++)
+            for (let px = left; px < right; px++) if (inside(px, py)) { visible = 1; break; }
+        writeUint(state, "GdipIsVisibleRect", out, visible);
+        return Ok;
+    }
+
     function withGraphics(name, body) {
         return entry(name, (state, handle, ...args) => {
             const { graphics, status } = graphicsOf(handle);
@@ -628,6 +645,10 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             if (!region) return InvalidParameter;
             return setClip(graphics, transformRegion(region.shape, deviceMatrix(graphics)), mode);
         }),
+        // WinWAM: GdipIsVisibleRect(I): whether any device pixel the world rectangle covers is inside the
+        // visible clip (the DC's clip and the Graphics' own), tested per pixel with the same rule as drawing.
+        GdipIsVisibleRect: withGraphics("GdipIsVisibleRect", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x, y, width, height, out)),
+        GdipIsVisibleRectI: withGraphics("GdipIsVisibleRectI", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x | 0, y | 0, width | 0, height | 0, out)),
         GdipResetClip: withGraphics("GdipResetClip", (state, graphics) => { graphics.clip = null; return Ok; }),
         GdipGetClip: withGraphics("GdipGetClip", (state, graphics, handle) => {
             const region = objectOf(handle, "region");

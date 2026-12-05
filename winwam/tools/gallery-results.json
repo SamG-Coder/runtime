@@ -1,0 +1,182 @@
+[
+ {
+  "name": "Label",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "LinkLabel",
+  "status": "FAIL",
+  "detail": "MISSING gdiplus!GdipSetStringFormatMeasurableCharacterRanges(2113929344, 2, 12931968) | == threw: Error: win32Host: gdiplus!GdipSetStringFormatMeasurableCharacterRanges is not implemented"
+ },
+ {
+  "name": "Button",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "CheckBox",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "RadioButton",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "TextBox",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "TextBoxMultiline",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (50): Error creating window handle. |    at System.Windows.Forms.NativeWindow.CreateHandle(CreateParams cp)"
+ },
+ {
+  "name": "MaskedTextBox",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "RichTextBox",
+  "status": "FAIL",
+  "detail": "FAIL  new RichTextBox: Win32Exception: Cannot load the \"MsftEdit.DLL\" DLL into memory. | GetProcAddress DefWindowProcW -> table slot 9331 (stdcall:i32(p32,u32,u32,i32))"
+ },
+ {
+  "name": "ComboBox",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "ComboBoxDropDownList",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "ListBox",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "CheckedListBox",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "GroupBox",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "Panel",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "FlowLayoutPanel",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "TableLayoutPanel",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "SplitContainer",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "PictureBox",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "ProgressBar",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "TrackBar",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "NumericUpDown",
+  "status": "FAIL",
+  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: SPIN part 1 state 1: drawing it is not modelled yet (SPIN part 1 state 1 (sizing 1) at 75x23: pixel (37,9) is ffb4b4b4, the model gives fffafafa.) |     at drawBackground (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:134:41)"
+ },
+ {
+  "name": "DomainUpDown",
+  "status": "FAIL",
+  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: SPIN part 1 state 1: drawing it is not modelled yet (SPIN part 1 state 1 (sizing 1) at 75x23: pixel (37,9) is ffb4b4b4, the model gives fffafafa.) |     at drawBackground (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:134:41)"
+ },
+ {
+  "name": "HScrollBar",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "VScrollBar",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "DateTimePicker",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "MonthCalendar",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "TabControl",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "ListView",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "TreeView",
+  "status": "FAIL",
+  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+ },
+ {
+  "name": "DataGridView",
+  "status": "FAIL",
+  "detail": "MISSING gdiplus!GdipGetClipBounds(2113929312, 69209840) | == threw: Error: win32Host: gdiplus!GdipGetClipBounds is not implemented"
+ },
+ {
+  "name": "PropertyGrid",
+  "status": "FAIL",
+  "detail": "== threw: Error: StandardWasm user32!CreateIconFromResourceEx: the icon image is shorter than its header describes |     at decodeImage (http://127.0.0.1:57806/win32-host/icon-host.mjs:116:65)"
+ },
+ {
+  "name": "MenuStrip",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "ToolStrip",
+  "status": "OK",
+  "detail": ""
+ },
+ {
+  "name": "StatusStrip",
+  "status": "FAIL",
+  "detail": "== threw: Error: StandardWasm uxtheme!DrawThemeBackground: STATUS part 0 state 0 is outside the Windows theme snapshot (decision 0125) |     at recordOf (http://127.0.0.1:57806/win32-host/uxtheme-host.mjs:103:28)"
+ },
+ {
+  "name": "ToolStripContainer",
+  "status": "OK",
+  "detail": ""
+ }
+]

@@ -141,3 +141,35 @@ Still to do:
   DWMWINDOW class, which keeps them as image streams; this needs recording before the frame can draw
   them.
 - The browser-drawn frame's maximize glyph does not change to "restore" while maximized.
+
+## Control gallery (2026-12-05)
+
+`?control=<Name>` shows one standard control (`ControlGallery.cs`); `tools/gallery.mjs <wwwroot>
+<playwright-core dir> <outDir>` loads each in headless Edge, one page per control (a host gap ends the
+runtime, which managed code cannot catch), and writes `results.json` and a screenshot per control.
+`tools/gallery-results.json` is the latest run: 18 of 36 work.
+
+Working: Label, Button, CheckBox, RadioButton, TextBox, MaskedTextBox, GroupBox, Panel,
+FlowLayoutPanel, TableLayoutPanel, SplitContainer, PictureBox, MenuStrip, ToolStrip,
+ToolStripContainer, plus the probe's form, its modal dialog and the window states.
+
+What this round added (all general):
+- `GetThemePartSize`, recorded per state (TS_MIN, TS_TRUE, TS_DRAW) by `tools/GdiThemes`.
+- Border-fill theme backgrounds (BGTYPE 1). The recorder now verifies them against
+  DrawThemeBackground, including the measured small-rectangle rule.
+- `EnumDisplayMonitors`, `GdipIsVisibleRect(I)`, and `GdipCreateFromHWND` through the window's DC.
+- Child-window edges in WM_NCPAINT: WS_BORDER, WS_EX_CLIENTEDGE and WS_EX_STATICEDGE.
+- EDIT: a selection change on a shown edit repaints, and borderless or WS_BORDER edits get their format
+  rectangle (Wine's rule, TO RECORD).
+- Theme classes SPIN, HEADER, TOOLBAR, TAB, PROGRESS, TRACKBAR, SCROLLBAR, COMBOBOX and TREEVIEW are
+  recorded from vsstyle.h part and state tables. Parts the host's drawing model cannot reproduce are
+  flagged and refused (most draw a glyph image over the background).
+
+Still failing, by cause:
+- **Native controls the host does not implement** (13): ComboBox, ListBox, CheckedListBox, ProgressBar,
+  TrackBar, scroll bars, DateTimePicker, MonthCalendar, TabControl, ListView, TreeView. WinForms wraps
+  the user32 and comctl32 window classes. RichTextBox also needs MsftEdit.
+- **Glyph-over-background theme parts** (NumericUpDown, DomainUpDown; later combo, scroll and header
+  arrows): record and model the glyph layer.
+- **Single gaps:** multiline EDIT, GdipSetStringFormatMeasurableCharacterRanges (LinkLabel),
+  GdipGetClipBounds (DataGridView), an icon format (PropertyGrid), STATUS part 0 (StatusStrip).

@@ -183,6 +183,42 @@ export function createWindowFrame(windows) {
         return page;
     }
 
+    // WinWAM: a child window's edges, outermost first, as DrawEdge draws them (documented, TO RECORD
+    // against a Windows oracle): WS_BORDER is one pixel of COLOR_WINDOWFRAME; WS_EX_CLIENTEDGE is
+    // EDGE_SUNKEN, an outer ring COLOR_BTNSHADOW (top, left) / COLOR_BTNHIGHLIGHT (bottom, right) and an
+    // inner ring COLOR_3DDKSHADOW / COLOR_3DLIGHT; WS_EX_STATICEDGE is BDR_SUNKENOUTER, one ring
+    // COLOR_BTNSHADOW / COLOR_BTNHIGHLIGHT. The client area is not touched.
+    function paintChildEdges(memory, hwnd) {
+        const target = sharedWindowSurfaces(windows).childFrameDC(hwnd);
+        if (!target || target.visible.length === 0) return;
+        const gdi = windows.gdi();
+        if (!gdi) throw Error("StandardWasm: drawing a window border needs the GDI host, which this launch did not create");
+        const call = (name, ...args) => gdi.registry[name]({ memory }, ...args);
+        const geometry = windows.getWindowGeometry(hwnd);
+        let [left, top, right, bottom] = [0, 0, geometry.outer[2] - geometry.outer[0], geometry.outer[3] - geometry.outer[1]];
+        const color = index => windowsSystemColors[index];
+        const rings = [];
+        if ((style(hwnd) & 0x00800000) !== 0) rings.push([color(6), color(6)]);
+        if ((extendedStyle(hwnd) & 0x200) !== 0) rings.push([color(16), color(20)], [color(21), color(22)]);
+        if ((extendedStyle(hwnd) & 0x20000) !== 0) rings.push([color(16), color(20)]);
+        const hdc = gdi.acquireWindowDC(target);
+        const created = [];
+        try {
+            for (const [topLeft, bottomRight] of rings) {
+                const first = call("gdi32!CreateSolidBrush", topLeft), second = call("gdi32!CreateSolidBrush", bottomRight);
+                created.push(first, second);
+                gdi.fillRectWithBrush(hdc, [left, top, right - 1, top + 1], first);           // top
+                gdi.fillRectWithBrush(hdc, [left, top + 1, left + 1, bottom - 1], first);     // left
+                gdi.fillRectWithBrush(hdc, [left, bottom - 1, right, bottom], second);        // bottom
+                gdi.fillRectWithBrush(hdc, [right - 1, top, right, bottom - 1], second);      // right
+                left++; top++; right--; bottom--;
+            }
+        } finally {
+            for (const handle of created) call("gdi32!DeleteObject", handle);
+            gdi.releaseWindowDC(hdc);
+        }
+    }
+
     // Draws the frame of a visible framed top-level window (see the design above).
     function paint(memory, hwnd, active) {
         const family = familyOf(hwnd);
@@ -294,6 +330,13 @@ export function createWindowFrame(windows) {
                 // A window without a non-client area (no border, frame or scroll bar styles and no
                 // edge extended styles) has nothing to paint.
                 if ((style(hwnd) & 0x00f40000) === 0 && (extendedStyle(hwnd) & 0x00020201) === 0) return 0;
+                // WinWAM: a child window whose non-client area is only edges: WS_BORDER, WS_EX_CLIENTEDGE,
+                // WS_EX_STATICEDGE (the insets Stage 494 records).
+                if ((style(hwnd) & 0x40000000) !== 0 && (style(hwnd) & 0x00f40000 & ~0x00800000) === 0 &&
+                    (extendedStyle(hwnd) & 0x00000001) === 0) {
+                    paintChildEdges(state.memory, hwnd);
+                    return 0;
+                }
                 throw Error("StandardWasm: DefWindowProcW(WM_NCPAINT) for this frame style is not implemented by this host");
             }
             if (message === ncActivate && familyOf(hwnd)) {
