@@ -650,6 +650,22 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         GdipIsVisibleRect: withGraphics("GdipIsVisibleRect", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x, y, width, height, out)),
         GdipIsVisibleRectI: withGraphics("GdipIsVisibleRectI", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x | 0, y | 0, width | 0, height | 0, out)),
         GdipResetClip: withGraphics("GdipResetClip", (state, graphics) => { graphics.clip = null; return Ok; }),
+        // Win32Web: GdipGetClipBounds(I): the bounds of the Graphics' clip in world coordinates, which is
+        // GdipGetClip followed by GdipGetRegionBounds (the infinite region's bounds when no clip is set).
+        GdipGetClipBounds: withGraphics("GdipGetClipBounds", (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            const shape = graphics.clip ? transformRegion(graphics.clip, Raster.invert(deviceMatrix(graphics))) : infiniteRegion();
+            const data = view(state, "GdipGetClipBounds", out, 16);
+            regionBounds(shape, "GdipGetClipBounds").forEach((value, i) => data.setFloat32(4 * i, value, true));
+            return Ok;
+        }),
+        GdipGetClipBoundsI: withGraphics("GdipGetClipBoundsI", (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            const shape = graphics.clip ? transformRegion(graphics.clip, Raster.invert(deviceMatrix(graphics))) : infiniteRegion();
+            const data = view(state, "GdipGetClipBoundsI", out, 16);
+            regionBounds(shape, "GdipGetClipBoundsI").forEach((value, i) => data.setInt32(4 * i, Math.round(value), true));
+            return Ok;
+        }),
         GdipGetClip: withGraphics("GdipGetClip", (state, graphics, handle) => {
             const region = objectOf(handle, "region");
             if (!region) return InvalidParameter;
