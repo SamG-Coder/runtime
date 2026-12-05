@@ -322,6 +322,35 @@ export function compositeMask(target, mask, shade, inClip, fast) {
     // Win32Web (performance): with the clip's row spans (gdiplus-host.mjs clipTest), only pixels inside the clip are
     // visited and none is tested; otherwise each pixel is tested.
     const spans = inClip.spans;
+    // Win32Web (performance): a solid color (shade.constant) is premultiplied once; a fully covered pixel of an opaque
+    // color is a plain store and a translucent one source-over with the same arithmetic as below, without the
+    // per-pixel shader call. Gamma compositing and SourceCopy take the general path.
+    const constant = shade.constant;
+    if (constant && constant[4] && !target.gammaCompositing && !target.sourceCopy) {
+        const [a, r, g, b] = constant;
+        const opaque = (0xff000000 | r << 16 | g << 8 | b) >>> 0, fastValue = (r << 16 | g << 8 | b) >>> 0;
+        const full = [a, div255(r * a), div255(g * a), div255(b * a)];
+        for (let y = top; y < bottom; y++) {
+            const ranges = spans ? spans(y) : [[left, right]];
+            const maskRow = (y - mask.top) * mask.width - mask.left, row = (y - top) * width - left;
+            for (const [from, to] of ranges)
+            for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
+                const coverage = mask.coverage[maskRow + x];
+                if (coverage === 0 || (!spans && !inClip(x, y))) continue;
+                const at = row + x;
+                touched = true;
+                if (fast) { pixels[at] = fastValue; continue; }
+                let pa, pr, pg, pb;
+                if (coverage < 256) { pa = (a * coverage + 128) >> 8; pr = div255(r * pa); pg = div255(g * pa); pb = div255(b * pa); }
+                else { if (a === 255) { pixels[at] = opaque; continue; } [pa, pr, pg, pb] = full; }
+                const d = pixels[at], inverse = 255 - pa;
+                pixels[at] = (Math.min(255, pa + div255((d >>> 24) * inverse)) << 24 | Math.min(255, pr + div255((d >>> 16 & 0xff) * inverse)) << 16
+                    | Math.min(255, pg + div255((d >>> 8 & 0xff) * inverse)) << 8 | Math.min(255, pb + div255((d & 0xff) * inverse))) >>> 0;
+            }
+        }
+        if (touched) surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
+        return;
+    }
     for (let y = top; y < bottom; y++) {
         const ranges = spans ? spans(y) : [[left, right]];
         for (const [from, to] of ranges)

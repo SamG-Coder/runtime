@@ -359,7 +359,9 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         if (brush.kind === "solid") {
             const c = brush.color;
             const color = [c >>> 24, c >>> 16 & 0xff, c >>> 8 & 0xff, c & 0xff, true];
-            return () => color;
+            const shade = () => color;
+            shade.constant = color;
+            return shade;
         }
         if (brush.kind === "linear") {
             approximate("linear gradient interpolation");
