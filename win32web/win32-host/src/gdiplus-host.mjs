@@ -979,6 +979,19 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             regionBounds(region.shape, "GdipGetRegionBounds").forEach((value, i) => data.setFloat32(4 * i, value, true));
             return Ok;
         }),
+        // Win32Web, TO RECORD: the region's scans after the matrix, as non-overlapping rectangles in banded order,
+        // rasterized at pixel centers as GdipGetRegionHRgn is (so integers); the infinite region is its one
+        // bounding rectangle. LinkLabel reads its link areas this way.
+        GdipGetRegionScansCount: entry("GdipGetRegionScansCount", (state, handle, out, matrixHandle) => {
+            const scans = regionScans(handle, matrixHandle, "GdipGetRegionScansCount");
+            if (!scans || (out >>> 0) === 0) return InvalidParameter;
+            writeUint(state, "GdipGetRegionScansCount", out, scans.length);
+            return Ok;
+        }),
+        GdipGetRegionScans: entry("GdipGetRegionScans", (state, handle, rects, countOut, matrixHandle) =>
+            writeScans(state, handle, rects, countOut, matrixHandle, "GdipGetRegionScans", (data, at, value) => data.setFloat32(at, value, true))),
+        GdipGetRegionScansI: entry("GdipGetRegionScansI", (state, handle, rects, countOut, matrixHandle) =>
+            writeScans(state, handle, rects, countOut, matrixHandle, "GdipGetRegionScansI", (data, at, value) => data.setInt32(at, value, true))),
         GdipGetRegionHRgn: entry("GdipGetRegionHRgn", (state, handle, graphicsHandle, out) => {
             const region = objectOf(handle, "region");
             const graphics = graphicsHandle >>> 0 ? objectOf(graphicsHandle, "graphics") : undefined;
@@ -999,6 +1012,28 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             return Ok;
         })
     };
+
+    // The scans of a region under a matrix: [l, t, r, b] pixel rectangles, or undefined for invalid handles.
+    function regionScans(handle, matrixHandle, entryName) {
+        const region = objectOf(handle, "region"), matrix = objectOf(matrixHandle, "matrix");
+        if (!region || !matrix) return undefined;
+        if (isInfinite(region.shape)) return [[...infiniteRect]];
+        const device = transformRegion(region.shape, matrix.elements);
+        if (device.polygons) throw Error("StandardWasm gdiplus!" + entryName + ": rotated or sheared regions are not implemented");
+        const rects = pixelRects(rectsOf(device, entryName));
+        return rects.length ? Region.unionRegions(rects, []) : [];
+    }
+    // Writes the scans as RectF or Rect ({x, y, width, height}) and their count; rects may be null for the count only.
+    function writeScans(state, handle, rectsOut, countOut, matrixHandle, entryName, write) {
+        const scans = regionScans(handle, matrixHandle, entryName);
+        if (!scans || (countOut >>> 0) === 0) return InvalidParameter;
+        if ((rectsOut >>> 0) !== 0 && scans.length) {
+            const data = view(state, entryName, rectsOut, 16 * scans.length);
+            scans.forEach(([l, t, r, b], i) => [l, t, r - l, b - t].forEach((value, k) => write(data, 16 * i + 4 * k, value)));
+        }
+        writeUint(state, entryName, countOut, scans.length);
+        return Ok;
+    }
 
     function setClip(graphics, region, mode) {
         if (mode < 0 || mode > 5) return InvalidParameter;
