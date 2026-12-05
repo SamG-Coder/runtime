@@ -11,6 +11,7 @@
 //   host clock, because the import is synchronous) and then times out, as Windows would.
 // - Misuse that Windows leaves undefined (leaving a critical section the thread does not own,
 //   entering one that was never initialized) throws rather than guessing.
+import { createGlobalAtoms } from "./global-atoms.mjs";
 import { nativeBytes } from "./native-imports.mjs";
 import { currentProcess, currentThread, kernelHandleTable } from "./thread-handle-host.mjs";
 import { nlsLocaleData } from "./nls-locale-data.mjs";
@@ -147,6 +148,8 @@ export function createKernel32Registry({ windows, initialErrorMode = 0, culture 
     }
 
     return {
+        // The global atom table (global-atoms.mjs).
+        ...createGlobalAtoms(),
         // Pseudo handles and launch identities.
         "kernel32!GetCurrentProcess": () => currentProcess,
         "kernel32!GetCurrentThread": () => currentThread,
