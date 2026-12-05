@@ -19,7 +19,8 @@ namespace System.Runtime.InteropServices
     /// Class for managing wrappers of COM IUnknown types.
     /// </summary>
     [UnsupportedOSPlatform("android")]
-    [UnsupportedOSPlatform("browser")]
+    // Win32Web: the browser runtime has ComWrappers (FeatureComWrappers in clr.featuredefines.props), so browser is no
+    // longer an unsupported platform; the wasm call-helper generator keeps its QCalls once this attribute is gone.
     [UnsupportedOSPlatform("ios")]
     [UnsupportedOSPlatform("tvos")]
     [CLSCompliant(false)]

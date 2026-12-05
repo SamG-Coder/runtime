@@ -9,6 +9,13 @@
     <Right>net12.0/System.IO.Compression.dll</Right>
   </Suppression>
   <!-- WASI support intentionally removes UnsupportedOSPlatform("wasi") while retaining "browser". -->
+  <!-- Win32Web: ComWrappers is supported in the browser runtime (CoreCLR's FeatureComWrappers for browser). -->
+  <Suppression>
+    <DiagnosticId>CP0014</DiagnosticId>
+    <Target>T:System.Runtime.InteropServices.ComWrappers:[T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute]</Target>
+    <Left>net11.0/System.Runtime.InteropServices.dll</Left>
+    <Right>net12.0/System.Runtime.InteropServices.dll</Right>
+  </Suppression>
   <Suppression>
     <DiagnosticId>CP0014</DiagnosticId>
     <Target>T:System.IO.Compression.ZstandardCompressionOptions:[T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute]</Target>

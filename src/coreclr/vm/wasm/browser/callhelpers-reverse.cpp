@@ -202,6 +202,25 @@ static void Call_System_Private_CoreLib_System_Environment_CallEntryPoint_I32_I3
     }
 }
 
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2, void * arg3)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ComWrappers, System.Private.CoreLib", "CallICustomQueryInterface", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[4] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2, (int64_t)arg3 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *, void *))nativeCode)(arg0, arg1, arg2, arg3);
+    }
+    return result;
+}
+
 static MethodDesc* MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallJSExport_I32_I32_RetVoid = nullptr;
 static void* R2RCode_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallJSExport_I32_I32_RetVoid = (void*)(intptr_t)-1;
 static void Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallJSExport_I32_I32_RetVoid(int32_t arg0, void * arg1)
@@ -681,6 +700,25 @@ static int32_t Call_System_Private_CoreLib_System_Environment_ExecuteInDefaultAp
     return result;
 }
 
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32(void * arg0)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComActivator, System.Private.CoreLib", "GetClassFactoryForTypeInternal", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32);
+    }
+
+    int64_t args[1] = { (int64_t)arg0 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *))nativeCode)(arg0);
+    }
+    return result;
+}
+
 static MethodDesc* MD_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid = nullptr;
 static void Call_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid(void * arg0, void * arg1, void * arg2, void * arg3, void * arg4, void * arg5)
 {
@@ -847,6 +885,42 @@ extern "C" void SystemInteropJS_GetManagedStackTrace(void * arg0)
     Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_GetManagedStackTrace_I32_RetVoid(arg0);
 }
 
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid = nullptr;
+static void Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid(void * arg0, void * arg1, void * arg2)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ComWrappers, System.Private.CoreLib", "GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid);
+    }
+
+    int64_t args[3] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2 };
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid, (int8_t*)args, sizeof(args), nullptr, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid);
+    if (nativeCode != nullptr)
+    {
+        ((void(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
+        return;
+    }
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid = nullptr;
+static void Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid(void * arg0, int32_t arg1, void * arg2, void * arg3)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ComWrappers, System.Private.CoreLib", "GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid);
+    }
+
+    int64_t args[4] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2, (int64_t)arg3 };
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid, (int8_t*)args, sizeof(args), nullptr, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid);
+    if (nativeCode != nullptr)
+    {
+        ((void(*)(void *, int32_t, void *, void *))nativeCode)(arg0, arg1, arg2, arg3);
+        return;
+    }
+}
+
 static MethodDesc* MD_System_Private_CoreLib_System_Environment_GetResourceString_I32_I32_I32_RetVoid = nullptr;
 static void Call_System_Private_CoreLib_System_Environment_GetResourceString_I32_I32_I32_RetVoid(void * arg0, void * arg1, void * arg2)
 {
@@ -899,6 +973,139 @@ static void Call_System_Private_CoreLib_System_Reflection_TypeNameResolver_GetTy
         ((void(*)(void *, void *, int32_t, int32_t, void *, void *, void *))nativeCode)(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
         return;
     }
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32(void * arg0, int64_t arg1)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_AddMemoryPressure", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32);
+    }
+
+    int64_t args[2] = { (int64_t)arg0, (int64_t)arg1 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, int64_t))nativeCode)(arg0, arg1);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32(void * arg0, uint32_t arg1)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_DisconnectUnusedReferenceSources", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32);
+    }
+
+    int64_t args[2] = { (int64_t)arg0, (int64_t)arg1 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, uint32_t))nativeCode)(arg0, arg1);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_GetTrackerTarget", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[3] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32(void * arg0)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32);
+    }
+
+    int64_t args[1] = { (int64_t)arg0 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *))nativeCode)(arg0);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_QueryInterface", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[3] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32(void * arg0)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_ReleaseDisconnectedReferenceSources", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32);
+    }
+
+    int64_t args[1] = { (int64_t)arg0 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *))nativeCode)(arg0);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32(void * arg0, int64_t arg1)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("System.Runtime.InteropServices.ReferenceTrackerHost, System.Private.CoreLib", "IReferenceTrackerHost_RemoveMemoryPressure", &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32);
+    }
+
+    int64_t args[2] = { (int64_t)arg0, (int64_t)arg1 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, int64_t))nativeCode)(arg0, arg1);
+    }
+    return result;
 }
 
 static MethodDesc* MD_System_Private_CoreLib_System_Environment_InitializeCommandLineArgs_I32_I32_I32_I32_I32_RetVoid = nullptr;
@@ -1079,6 +1286,63 @@ static void Call_System_Private_CoreLib_System_StubHelpers_StubHelpers_LayoutTyp
         ((void(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
         return;
     }
+}
+
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComponentActivator, System.Private.CoreLib", "LoadAssembly", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[3] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2, void * arg3, void * arg4, void * arg5)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComponentActivator, System.Private.CoreLib", "LoadAssemblyAndGetFunctionPointer", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[6] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2, (int64_t)arg3, (int64_t)arg4, (int64_t)arg5 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *, void *, void *, void *))nativeCode)(arg0, arg1, arg2, arg3, arg4, arg5);
+    }
+    return result;
+}
+
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32(void * arg0, void * arg1, void * arg2, void * arg3, void * arg4, void * arg5)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComponentActivator, System.Private.CoreLib", "LoadAssemblyBytes", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32);
+    }
+
+    int64_t args[6] = { (int64_t)arg0, (int64_t)arg1, (int64_t)arg2, (int64_t)arg3, (int64_t)arg4, (int64_t)arg5 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *, void *, void *, void *, void *, void *))nativeCode)(arg0, arg1, arg2, arg3, arg4, arg5);
+    }
+    return result;
 }
 
 static MethodDesc* MD_System_Private_CoreLib_System_Runtime_InteropServices_NativeLibrary_LoadLibraryCallbackStub_I32_I32_I32_I32_I32_RetI32 = nullptr;
@@ -1354,6 +1618,25 @@ static void Call_System_Private_CoreLib_System_Reflection_AssemblyName_ParseAsAs
         ((void(*)(void *, void *, void *))nativeCode)(arg0, arg1, arg2);
         return;
     }
+}
+
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32(void * arg0)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComActivator, System.Private.CoreLib", "RegisterClassForTypeInternal", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32);
+    }
+
+    int64_t args[1] = { (int64_t)arg0 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *))nativeCode)(arg0);
+    }
+    return result;
 }
 
 static MethodDesc* MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_ReleaseJSOwnedObjectByGCHandle_I32_RetVoid = nullptr;
@@ -1667,6 +1950,25 @@ extern "C" void SystemJS_ExecuteTimerCallback()
     Call_System_Private_CoreLib_System_Threading_TimerQueue_TimerHandler_Void_RetVoid();
 }
 
+static MethodDesc* MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32 = nullptr;
+static int32_t Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32(void * arg0)
+{
+    // Lazy lookup of MethodDesc for the function export scenario.
+    if (!MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32)
+    {
+        LookupUnmanagedCallersOnlyMethodByName("Internal.Runtime.InteropServices.ComActivator, System.Private.CoreLib", "UnregisterClassForTypeInternal", &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32);
+    }
+
+    int64_t args[1] = { (int64_t)arg0 };
+    int32_t result;
+    void* nativeCode = ExecuteInterpretedMethodFromUnmanaged(MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32, (int8_t*)args, sizeof(args), (int8_t*)&result, (PCODE)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32);
+    if (nativeCode != nullptr)
+    {
+        return ((int32_t(*)(void *))nativeCode)(arg0);
+    }
+    return result;
+}
+
 const ReverseThunkMapEntry g_ReverseThunks[] =
 {
     { 2020995354, "<RegisterNoGCRegionCallback>g__Callback|66_0#1:System.Private.CoreLib:System:GC", { &MD_System_Private_CoreLib_System_GC__RegisterNoGCRegionCallback_g__Callback_7C_66_0_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_GC__RegisterNoGCRegionCallback_g__Callback_7C_66_0_I32_RetVoid } },
@@ -1676,6 +1978,7 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 3858976135, "CallDefaultConstructor#3:System.Private.CoreLib:System.Runtime.CompilerServices:RuntimeHelpers", { &MD_System_Private_CoreLib_System_Runtime_CompilerServices_RuntimeHelpers_CallDefaultConstructor_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_CompilerServices_RuntimeHelpers_CallDefaultConstructor_I32_I32_I32_RetVoid } },
     { 2601830388, "CallDelegate#1:System.Runtime.InteropServices.JavaScript:System.Runtime.InteropServices.JavaScript:JavaScriptExports", { &MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallDelegate_I32_RetVoid, (void*)&Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallDelegate_I32_RetVoid } },
     { 3962535319, "CallEntryPoint#5:System.Private.CoreLib:System:Environment", { &MD_System_Private_CoreLib_System_Environment_CallEntryPoint_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Environment_CallEntryPoint_I32_I32_I32_I32_I32_RetVoid } },
+    { 3105357830, "CallICustomQueryInterface#4:System.Private.CoreLib:System.Runtime.InteropServices:ComWrappers", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_CallICustomQueryInterface_I32_I32_I32_I32_RetI32 } },
     { 433365813, "CallJSExport#2:System.Runtime.InteropServices.JavaScript:System.Runtime.InteropServices.JavaScript:JavaScriptExports", { &MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallJSExport_I32_I32_RetVoid, (void*)&Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_CallJSExport_I32_I32_RetVoid } },
     { 1821934012, "CallStartupHook#2:System.Private.CoreLib:System:StartupHookProvider", { &MD_System_Private_CoreLib_System_StartupHookProvider_CallStartupHook_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StartupHookProvider_CallStartupHook_I32_I32_RetVoid } },
     { 2915047114, "CallToString#3:System.Private.CoreLib:System.Runtime.CompilerServices:RuntimeHelpers", { &MD_System_Private_CoreLib_System_Runtime_CompilerServices_RuntimeHelpers_CallToString_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_CompilerServices_RuntimeHelpers_CallToString_I32_I32_I32_RetVoid } },
@@ -1699,6 +2002,7 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 1196551088, "EnumCalendarInfoCallback#2:System.Private.CoreLib:System.Globalization:CalendarData", { &MD_System_Private_CoreLib_System_Globalization_CalendarData_EnumCalendarInfoCallback_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Globalization_CalendarData_EnumCalendarInfoCallback_I32_I32_RetVoid } },
     { 2076080912, "ExecuteDelegateEntrypoint#4:System.Private.CoreLib:System.Runtime.InteropServices:BrowserDelegateEntrypoints", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_BrowserDelegateEntrypoints_ExecuteDelegateEntrypoint_I32_I32_I32_I32_RetVoid } },
     { 2401666169, "ExecuteInDefaultAppDomain#3:System.Private.CoreLib:System:Environment", { &MD_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Environment_ExecuteInDefaultAppDomain_I32_I32_I32_RetI32 } },
+    { 2613312799, "GetClassFactoryForTypeInternal#1:System.Private.CoreLib:Internal.Runtime.InteropServices:ComActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_GetClassFactoryForTypeInternal_I32_RetI32 } },
     { 2605868264, "GetCodeInfo#6:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetCodeInfo_I32_I32_I32_I32_I32_I32_RetVoid } },
     { 3084636701, "GetCustomMarshalerInstance#5:System.Private.CoreLib:System.StubHelpers:MngdRefCustomMarshaler", { &MD_System_Private_CoreLib_System_StubHelpers_MngdRefCustomMarshaler_GetCustomMarshalerInstance_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StubHelpers_MngdRefCustomMarshaler_GetCustomMarshalerInstance_I32_I32_I32_I32_I32_RetVoid } },
     { 1641343147, "GetEHInfo#5:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetEHInfo_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetEHInfo_I32_I32_I32_I32_I32_RetVoid } },
@@ -1707,9 +2011,18 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 4101188193, "GetJitContext#4:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetJitContext_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetJitContext_I32_I32_I32_I32_RetVoid } },
     { 2512220404, "GetLocalsSignature#3:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetLocalsSignature_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetLocalsSignature_I32_I32_I32_RetVoid } },
     { 1081971317, "GetManagedStackTrace#1:System.Runtime.InteropServices.JavaScript:System.Runtime.InteropServices.JavaScript:JavaScriptExports", { &MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_GetManagedStackTrace_I32_RetVoid, (void*)&Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_GetManagedStackTrace_I32_RetVoid } },
+    { 4056271703, "GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance#3:System.Private.CoreLib:System.Runtime.InteropServices:ComWrappers", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateComInterfaceForObjectWithGlobalMarshallingInstance_I32_I32_I32_RetVoid } },
+    { 443806332, "GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance#4:System.Private.CoreLib:System.Runtime.InteropServices:ComWrappers", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ComWrappers_GetOrCreateObjectForComInstanceWithGlobalMarshallingInstance_I32_I32_I32_I32_RetVoid } },
     { 1275372322, "GetResourceString#3:System.Private.CoreLib:System:Environment", { &MD_System_Private_CoreLib_System_Environment_GetResourceString_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Environment_GetResourceString_I32_I32_I32_RetVoid } },
     { 831291767, "GetStringLiteral#4:System.Private.CoreLib:System:Resolver", { &MD_System_Private_CoreLib_System_Resolver_GetStringLiteral_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Resolver_GetStringLiteral_I32_I32_I32_I32_RetVoid } },
     { 3370125186, "GetTypeHelper#7:System.Private.CoreLib:System.Reflection:TypeNameResolver", { &MD_System_Private_CoreLib_System_Reflection_TypeNameResolver_GetTypeHelper_I32_I32_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Reflection_TypeNameResolver_GetTypeHelper_I32_I32_I32_I32_I32_I32_I32_RetVoid } },
+    { 3482354245, "IReferenceTrackerHost_AddMemoryPressure#2:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_AddMemoryPressure_I32_I64_RetI32 } },
+    { 2651886969, "IReferenceTrackerHost_DisconnectUnusedReferenceSources#2:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_DisconnectUnusedReferenceSources_I32_I32_RetI32 } },
+    { 2479870110, "IReferenceTrackerHost_GetTrackerTarget#3:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_GetTrackerTarget_I32_I32_I32_RetI32 } },
+    { 1368304973, "IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread#1:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_NotifyEndOfReferenceTrackingOnThread_I32_RetI32 } },
+    { 2919263310, "IReferenceTrackerHost_QueryInterface#3:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_QueryInterface_I32_I32_I32_RetI32 } },
+    { 2623209870, "IReferenceTrackerHost_ReleaseDisconnectedReferenceSources#1:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_ReleaseDisconnectedReferenceSources_I32_RetI32 } },
+    { 2852444130, "IReferenceTrackerHost_RemoveMemoryPressure#2:System.Private.CoreLib:System.Runtime.InteropServices:ReferenceTrackerHost", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_ReferenceTrackerHost_IReferenceTrackerHost_RemoveMemoryPressure_I32_I64_RetI32 } },
     { 3481461579, "InitializeCommandLineArgs#5:System.Private.CoreLib:System:Environment", { &MD_System_Private_CoreLib_System_Environment_InitializeCommandLineArgs_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Environment_InitializeCommandLineArgs_I32_I32_I32_I32_I32_RetVoid } },
     { 1351540042, "InitializeDefaultContext#1:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_InitializeDefaultContext_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_InitializeDefaultContext_I32_RetVoid } },
     { 513042204, "InitializeDefaultEventSources#1:System.Private.CoreLib:System.Diagnostics.Tracing:EventSource", { &MD_System_Private_CoreLib_System_Diagnostics_Tracing_EventSource_InitializeDefaultEventSources_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Diagnostics_Tracing_EventSource_InitializeDefaultEventSources_I32_RetVoid } },
@@ -1720,6 +2033,9 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 3290644746, "IsInterfaceImplemented#5:System.Private.CoreLib:System.Runtime.InteropServices:DynamicInterfaceCastableHelpers", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_DynamicInterfaceCastableHelpers_IsInterfaceImplemented_I32_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_DynamicInterfaceCastableHelpers_IsInterfaceImplemented_I32_I32_I32_I32_I32_RetVoid } },
     { 1577711579, "LayoutTypeConvertToManaged#3:System.Private.CoreLib:System.StubHelpers:StubHelpers", { &MD_System_Private_CoreLib_System_StubHelpers_StubHelpers_LayoutTypeConvertToManaged_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StubHelpers_StubHelpers_LayoutTypeConvertToManaged_I32_I32_I32_RetVoid } },
     { 2780693056, "LayoutTypeConvertToUnmanaged#3:System.Private.CoreLib:System.StubHelpers:StubHelpers", { &MD_System_Private_CoreLib_System_StubHelpers_StubHelpers_LayoutTypeConvertToUnmanaged_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StubHelpers_StubHelpers_LayoutTypeConvertToUnmanaged_I32_I32_I32_RetVoid } },
+    { 3422156547, "LoadAssembly#3:System.Private.CoreLib:Internal.Runtime.InteropServices:ComponentActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssembly_I32_I32_I32_RetI32 } },
+    { 542185314, "LoadAssemblyAndGetFunctionPointer#6:System.Private.CoreLib:Internal.Runtime.InteropServices:ComponentActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyAndGetFunctionPointer_I32_I32_I32_I32_I32_I32_RetI32 } },
+    { 3765950975, "LoadAssemblyBytes#6:System.Private.CoreLib:Internal.Runtime.InteropServices:ComponentActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComponentActivator_LoadAssemblyBytes_I32_I32_I32_I32_I32_I32_RetI32 } },
     { 1086681967, "LoadLibraryCallbackStub#5:System.Private.CoreLib:System.Runtime.InteropServices:NativeLibrary", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_NativeLibrary_LoadLibraryCallbackStub_I32_I32_I32_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_NativeLibrary_LoadLibraryCallbackStub_I32_I32_I32_I32_I32_RetI32 } },
     { 705270488, "ManagedStartup#2:System.Private.CoreLib:System:StartupHookProvider", { &MD_System_Private_CoreLib_System_StartupHookProvider_ManagedStartup_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_StartupHookProvider_ManagedStartup_I32_I32_RetVoid } },
     { 343912841, "NewExternalTypeEntry#2:System.Private.CoreLib:System.Runtime.InteropServices:TypeMapLazyDictionary", { &MD_System_Private_CoreLib_System_Runtime_InteropServices_TypeMapLazyDictionary_NewExternalTypeEntry_I32_I32_RetI32, (void*)&Call_System_Private_CoreLib_System_Runtime_InteropServices_TypeMapLazyDictionary_NewExternalTypeEntry_I32_I32_RetI32 } },
@@ -1735,6 +2051,7 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 3572430398, "OnTypeResolve#4:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_OnTypeResolve_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_OnTypeResolve_I32_I32_I32_I32_RetVoid } },
     { 4206970338, "OnUnhandledException#2:System.Private.CoreLib:System:AppContext", { &MD_System_Private_CoreLib_System_AppContext_OnUnhandledException_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_AppContext_OnUnhandledException_I32_I32_RetVoid } },
     { 1873201650, "ParseAsAssemblySpec#3:System.Private.CoreLib:System.Reflection:AssemblyName", { &MD_System_Private_CoreLib_System_Reflection_AssemblyName_ParseAsAssemblySpec_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Reflection_AssemblyName_ParseAsAssemblySpec_I32_I32_I32_RetVoid } },
+    { 4239234100, "RegisterClassForTypeInternal#1:System.Private.CoreLib:Internal.Runtime.InteropServices:ComActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_RegisterClassForTypeInternal_I32_RetI32 } },
     { 1403522766, "ReleaseJSOwnedObjectByGCHandle#1:System.Runtime.InteropServices.JavaScript:System.Runtime.InteropServices.JavaScript:JavaScriptExports", { &MD_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_ReleaseJSOwnedObjectByGCHandle_I32_RetVoid, (void*)&Call_System_Runtime_InteropServices_JavaScript_System_Runtime_InteropServices_JavaScript_JavaScriptExports_ReleaseJSOwnedObjectByGCHandle_I32_RetVoid } },
     { 225437511, "Resolve#4:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_Resolve_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_Resolve_I32_I32_I32_I32_RetVoid } },
     { 260403842, "ResolveSatelliteAssembly#4:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_ResolveSatelliteAssembly_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_ResolveSatelliteAssembly_I32_I32_I32_I32_RetVoid } },
@@ -1749,7 +2066,8 @@ const ReverseThunkMapEntry g_ReverseThunks[] =
     { 1963568864, "Setup#4:System.Private.CoreLib:System:AppContext", { &MD_System_Private_CoreLib_System_AppContext_Setup_I32_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_AppContext_Setup_I32_I32_I32_I32_RetVoid } },
     { 1343309100, "StartAssemblyLoad#3:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_StartAssemblyLoad_I32_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_StartAssemblyLoad_I32_I32_I32_RetVoid } },
     { 3495913109, "StopAssemblyLoad#2:System.Private.CoreLib:System.Runtime.Loader:AssemblyLoadContext", { &MD_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_StopAssemblyLoad_I32_I32_RetVoid, (void*)&Call_System_Private_CoreLib_System_Runtime_Loader_AssemblyLoadContext_StopAssemblyLoad_I32_I32_RetVoid } },
-    { 167179540, "TimerHandler#0:System.Private.CoreLib:System.Threading:TimerQueue", { &MD_System_Private_CoreLib_System_Threading_TimerQueue_TimerHandler_Void_RetVoid, (void*)&Call_System_Private_CoreLib_System_Threading_TimerQueue_TimerHandler_Void_RetVoid } }
+    { 167179540, "TimerHandler#0:System.Private.CoreLib:System.Threading:TimerQueue", { &MD_System_Private_CoreLib_System_Threading_TimerQueue_TimerHandler_Void_RetVoid, (void*)&Call_System_Private_CoreLib_System_Threading_TimerQueue_TimerHandler_Void_RetVoid } },
+    { 2150642223, "UnregisterClassForTypeInternal#1:System.Private.CoreLib:Internal.Runtime.InteropServices:ComActivator", { &MD_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32, (void*)&Call_System_Private_CoreLib_Internal_Runtime_InteropServices_ComActivator_UnregisterClassForTypeInternal_I32_RetI32 } }
 };
 
 const size_t g_ReverseThunksCount = sizeof(g_ReverseThunks) / sizeof(g_ReverseThunks[0]);

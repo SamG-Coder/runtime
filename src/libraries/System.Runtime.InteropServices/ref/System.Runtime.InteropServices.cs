@@ -752,7 +752,6 @@ namespace System.Runtime.InteropServices
         public string Value { get { throw null; } }
     }
     [System.Runtime.Versioning.UnsupportedOSPlatformAttribute("android")]
-    [System.Runtime.Versioning.UnsupportedOSPlatformAttribute("browser")]
     [System.Runtime.Versioning.UnsupportedOSPlatformAttribute("ios")]
     [System.Runtime.Versioning.UnsupportedOSPlatformAttribute("tvos")]
     [System.CLSCompliantAttribute(false)]

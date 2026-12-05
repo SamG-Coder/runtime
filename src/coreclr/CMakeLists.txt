@@ -369,6 +369,9 @@ add_subdirectory(dlls)
 if (NOT CLR_CMAKE_TARGET_ARCH_WASMARCH)
   add_subdirectory(unwinder)
   add_subdirectory(interop)
+elseif (FEATURE_COMWRAPPERS)
+  # Win32Web: the browser runtime's ComWrappers (clrfeatures.cmake) needs the interop library.
+  add_subdirectory(interop)
 endif()
 
 if(NOT CLR_CMAKE_HOST_MACCATALYST AND NOT CLR_CMAKE_HOST_IOS AND NOT CLR_CMAKE_HOST_TVOS)

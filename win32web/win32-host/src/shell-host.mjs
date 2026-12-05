@@ -11,8 +11,15 @@ const sOk = 0, eInvalidArg = 0x80070057 | 0;
 const fileSystemSources = 0x1 | 0x10 | 0x20 | 0x40; // FILESYSTEM, FILESYS_ONLY, FILESYS_DIRS, VIRTUAL_NAMESPACE
 const sourceBits = 0xff;
 
-export function createShellRegistry() {
+export function createShellRegistry({ windows } = {}) {
     return {
+        // Win32Web: DragAcceptFiles (documented) sets or clears the window's WS_EX_ACCEPTFILES; RichTextBox calls it
+        // for AllowDrop. Dropping files (WM_DROPFILES from a browser drag) is not implemented.
+        "shell32!DragAcceptFiles": (state, hwnd, accept) => {
+            if (!windows?.hasWindow(hwnd >>> 0)) return;
+            const exStyle = windows.getWindowLong(hwnd >>> 0, -20, () => {}) >>> 0;
+            windows.setWindowLongValue(hwnd >>> 0, -20, accept ? exStyle | 0x10 : exStyle & ~0x10, () => {});
+        },
         // SHAutoComplete(HWND hwndEdit, DWORD dwFlags)
         "shlwapi!SHAutoComplete": (state, window, flags) => {
             if ((window >>> 0) === 0) return eInvalidArg;

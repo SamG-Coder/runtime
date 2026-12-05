@@ -387,6 +387,12 @@ extern "C" {
     void * RuntimeHelper_AsyncHelpers_ResumeInterpreterContinuation (uintptr_t, void *, void *, uintptr_t) __asm__("AsyncHelpers_ResumeInterpreterContinuation");
     void RuntimeHelper_Buffer_BulkMoveWithWriteBarrierInternal (uintptr_t, void *, void *, void *, uintptr_t) __asm__("Buffer_BulkMoveWithWriteBarrierInternal");
     uint32_t RuntimeHelper_CallFilterFunclet (void *, void *, void *, void *) __asm__("CallFilterFunclet");
+    void * RuntimeHelper_ComWrappers_AllocateRefCountedHandle (void *, void *) __asm__("ComWrappers_AllocateRefCountedHandle");
+    void * RuntimeHelper_ComWrappers_GetIReferenceTrackerTargetVftbl () __asm__("ComWrappers_GetIReferenceTrackerTargetVftbl");
+    void RuntimeHelper_ComWrappers_GetIUnknownImpl (void *, void *, void *) __asm__("ComWrappers_GetIUnknownImpl");
+    void * RuntimeHelper_ComWrappers_GetTaggedImpl () __asm__("ComWrappers_GetTaggedImpl");
+    void * RuntimeHelper_ComWrappers_GetUntrackedAddRefRelease () __asm__("ComWrappers_GetUntrackedAddRefRelease");
+    void RuntimeHelper_ComWrappers_RegisterIsRootedCallback (void *) __asm__("ComWrappers_RegisterIsRootedCallback");
     int32_t RuntimeHelper_CustomAttribute_ParseAttributeUsageAttribute (void *, int32_t, void *, void *, void *) __asm__("CustomAttribute_ParseAttributeUsageAttribute");
     void RuntimeHelper_DebugDebugger_Break (void *) __asm__("DebugDebugger_Break");
     void RuntimeHelper_DebugDebugger_CustomNotification (void *, void *) __asm__("DebugDebugger_CustomNotification");
@@ -808,6 +814,9 @@ extern "C" {
     int32_t RuntimeHelper_ThreadNative_GetThreadState (void *) __asm__("ThreadNative_GetThreadState");
     void RuntimeHelper_ThreadNative_ResetAbort () __asm__("ThreadNative_ResetAbort");
     void RuntimeHelper_ThrowInvalidCastException (void *, void *, void *) __asm__("ThrowInvalidCastException");
+    uint32_t RuntimeHelper_TrackerObjectManager_HasReferenceTrackerManager () __asm__("TrackerObjectManager_HasReferenceTrackerManager");
+    void RuntimeHelper_TrackerObjectManager_RegisterNativeObjectWrapperCache (void *, void *) __asm__("TrackerObjectManager_RegisterNativeObjectWrapperCache");
+    uint32_t RuntimeHelper_TrackerObjectManager_TryRegisterReferenceTrackerManager (void *) __asm__("TrackerObjectManager_TryRegisterReferenceTrackerManager");
     void RuntimeHelper_TypeBuilder_AddInterfaceImpl (void *, int32_t, int32_t, void *) __asm__("TypeBuilder_AddInterfaceImpl");
     void RuntimeHelper_TypeBuilder_DefineCustomAttribute (void *, int32_t, int32_t, void *, int32_t, void *) __asm__("TypeBuilder_DefineCustomAttribute");
     int32_t RuntimeHelper_TypeBuilder_DefineEvent (void *, int32_t, void *, int32_t, int32_t, void *) __asm__("TypeBuilder_DefineEvent");
@@ -894,6 +903,12 @@ static const Entry s_RuntimeHelpers[] = {
     { "AsyncHelpers_ResumeInterpreterContinuation", (void*)&RuntimeHelper_AsyncHelpers_ResumeInterpreterContinuation },
     { "Buffer_BulkMoveWithWriteBarrierInternal", (void*)&RuntimeHelper_Buffer_BulkMoveWithWriteBarrierInternal },
     { "CallFilterFunclet", (void*)&RuntimeHelper_CallFilterFunclet },
+    { "ComWrappers_AllocateRefCountedHandle", (void*)&RuntimeHelper_ComWrappers_AllocateRefCountedHandle },
+    { "ComWrappers_GetIReferenceTrackerTargetVftbl", (void*)&RuntimeHelper_ComWrappers_GetIReferenceTrackerTargetVftbl },
+    { "ComWrappers_GetIUnknownImpl", (void*)&RuntimeHelper_ComWrappers_GetIUnknownImpl },
+    { "ComWrappers_GetTaggedImpl", (void*)&RuntimeHelper_ComWrappers_GetTaggedImpl },
+    { "ComWrappers_GetUntrackedAddRefRelease", (void*)&RuntimeHelper_ComWrappers_GetUntrackedAddRefRelease },
+    { "ComWrappers_RegisterIsRootedCallback", (void*)&RuntimeHelper_ComWrappers_RegisterIsRootedCallback },
     { "CustomAttribute_ParseAttributeUsageAttribute", (void*)&RuntimeHelper_CustomAttribute_ParseAttributeUsageAttribute },
     { "DebugDebugger_Break", (void*)&RuntimeHelper_DebugDebugger_Break },
     { "DebugDebugger_CustomNotification", (void*)&RuntimeHelper_DebugDebugger_CustomNotification },
@@ -1315,6 +1330,9 @@ static const Entry s_RuntimeHelpers[] = {
     { "ThreadNative_GetThreadState", (void*)&RuntimeHelper_ThreadNative_GetThreadState },
     { "ThreadNative_ResetAbort", (void*)&RuntimeHelper_ThreadNative_ResetAbort },
     { "ThrowInvalidCastException", (void*)&RuntimeHelper_ThrowInvalidCastException },
+    { "TrackerObjectManager_HasReferenceTrackerManager", (void*)&RuntimeHelper_TrackerObjectManager_HasReferenceTrackerManager },
+    { "TrackerObjectManager_RegisterNativeObjectWrapperCache", (void*)&RuntimeHelper_TrackerObjectManager_RegisterNativeObjectWrapperCache },
+    { "TrackerObjectManager_TryRegisterReferenceTrackerManager", (void*)&RuntimeHelper_TrackerObjectManager_TryRegisterReferenceTrackerManager },
     { "TypeBuilder_AddInterfaceImpl", (void*)&RuntimeHelper_TypeBuilder_AddInterfaceImpl },
     { "TypeBuilder_DefineCustomAttribute", (void*)&RuntimeHelper_TypeBuilder_DefineCustomAttribute },
     { "TypeBuilder_DefineEvent", (void*)&RuntimeHelper_TypeBuilder_DefineEvent },

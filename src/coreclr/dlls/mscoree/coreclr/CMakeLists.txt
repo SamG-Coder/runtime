@@ -59,6 +59,11 @@ if (NOT CLR_CMAKE_HOST_ARCH_WASMARCH)
     set(LIB_INTEROP interop)
 endif(NOT CLR_CMAKE_HOST_ARCH_WASMARCH)
 
+# Win32Web: the browser runtime has ComWrappers too (clrfeatures.cmake), whose implementation is the interop library.
+if (CLR_CMAKE_HOST_ARCH_WASMARCH AND FEATURE_COMWRAPPERS)
+    set(LIB_INTEROP interop)
+endif()
+
 if (CLR_CMAKE_HOST_UNIX AND NOT CLR_CMAKE_TARGET_ARCH_WASMARCH)
     set(LIB_UNWINDER unwinder_wks)
 endif (CLR_CMAKE_HOST_UNIX AND NOT CLR_CMAKE_TARGET_ARCH_WASMARCH)

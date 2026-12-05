@@ -8,7 +8,8 @@ using System.Runtime.Versioning;
 namespace System.Runtime.InteropServices
 {
     [UnsupportedOSPlatform("android")]
-    [UnsupportedOSPlatform("browser")]
+    // Win32Web: no browser attribute, to match the one reference assembly (CoreCLR's browser CoreLib has ComWrappers);
+    // where this not-supported implementation is built, its members throw PlatformNotSupportedException.
     [UnsupportedOSPlatform("ios")]
     [UnsupportedOSPlatform("tvos")]
     [CLSCompliant(false)]

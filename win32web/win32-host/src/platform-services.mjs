@@ -30,5 +30,5 @@ export function createPlatformServices({ windows, apartment = "sta", registry, f
     return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...createOleRegistry({ apartment }),
         ...createAdvapiRegistry(registry ? { snapshot: registry } : {}), ...createFileRegistry({ filesystem }),
         ...createCommonControlsRegistry(), ...createImmRegistry({ windows }),
-        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry(), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry() };
+        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry() };
 }

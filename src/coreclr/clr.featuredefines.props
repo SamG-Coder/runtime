@@ -27,6 +27,9 @@
         <FeaturePortableHelpers>true</FeaturePortableHelpers>
         <FeatureInterpreter>true</FeatureInterpreter>
         <FeatureJavaMarshal>false</FeatureJavaMarshal>
+        <!-- Win32Web: ComWrappers in the browser, where WinForms builds COM objects for the JS Win32 hosts (OLE callbacks,
+             drag and drop, accessibility, the clipboard). Its vtables are function-table entries like any callback. -->
+        <FeatureComWrappers Condition="'$(TargetOS)' == 'browser'">true</FeatureComWrappers>
 
         <!-- single thread -->
         <FeaturePortableTimer Condition="'$(WasmEnableThreads)' != 'true'">false</FeaturePortableTimer>
