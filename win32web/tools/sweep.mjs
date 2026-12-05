@@ -64,6 +64,7 @@ for (const name of names) {
     results.push({ name, steps: count, failures });
     console.log(`${failures.length ? 'FAIL' : 'OK  '} ${name.padEnd(22)} ${count} steps, ${failures.length} failures`);
     for (const f of failures.filter(f => f.kind === 'managed')) console.log('    ' + f.detail);
+    await writeFile(join(outDir, 'sweep-results.json'), JSON.stringify(results, null, 1)); // as it goes
 }
 await writeFile(join(outDir, 'sweep-results.json'), JSON.stringify(results, null, 1));
 await browser.close(); server.close();

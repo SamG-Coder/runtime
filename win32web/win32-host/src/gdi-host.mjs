@@ -241,6 +241,14 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         const brush = objectOf(brushHandle);
         if (!brush || brush.kind !== "brush") return undefined;
         if (brush.style === 1) return null; // BS_NULL
+        if (brush.style === 3) {
+            // A pattern brush: the pixel at a surface position, tiled from the brush origin (device coordinates).
+            const { width, height, monochrome, bits, pixels } = brush.pattern;
+            const [ox, oy] = dc.origin ?? [0, 0], [bx, by] = dc.state.brushOrg;
+            const foreground = pixelOf(entry, dc.state.textColor), background = pixelOf(entry, dc.state.bkColor);
+            const index = (x, y) => (((y - oy - by) % height + height) % height) * width + (((x - ox - bx) % width + width) % width);
+            return monochrome ? { at: (x, y) => bits[index(x, y)] ? background : foreground } : { at: (x, y) => pixels[index(x, y)] };
+        }
         if (brush.style !== 0) throw Error("StandardWasm " + entry + ": brush style " + brush.style + " is not implemented");
         return pixelOf(entry, brush.dcColor ? dc.state.dcBrushColor : brush.color);
     }
@@ -555,8 +563,21 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         CreateBrushIndirect(state, pointer) {
             const [style, color, hatch] = readInts(guest(state, "gdi32!CreateBrushIndirect", pointer, 12), 3);
             if (style === 1) return stock.get(5); // BS_NULL is the stock null brush
+            if (style === 3) return gdi.CreatePatternBrush(state, hatch); // BS_PATTERN: lbHatch is the bitmap
             if (style !== 0) throw Error("StandardWasm gdi32!CreateBrushIndirect: brush style " + style + " is not implemented");
             return mint(tagBrush, { kind: "brush", style: 0, color: color >>> 0, hatch });
+        },
+        // Win32Web (documented): a pattern brush copies its bitmap when created, so later changes to the bitmap
+        // do not reach it. A monochrome pattern paints its 0 bits in the DC's text colour and its 1 bits in the
+        // background colour when used; a 32-bpp one paints its pixels. The pattern tiles from the DC's brush
+        // origin in device coordinates. Other bitmap depths are named errors (createBitmapObject has no others).
+        CreatePatternBrush(state, bitmapHandle) {
+            const bitmap = objectOf(bitmapHandle);
+            if (!bitmap || bitmap.kind !== "bitmap" || !bitmap.width || !bitmap.height) return fail(state, errorInvalidParameter);
+            const pattern = { width: bitmap.width, height: bitmap.height, monochrome: bitmap.bitsPerPixel === 1 };
+            if (pattern.monochrome) pattern.bits = Uint8Array.from({ length: bitmap.width * bitmap.height }, (_, i) => monochromeBit(bitmap, i % bitmap.width, Math.floor(i / bitmap.width)));
+            else pattern.pixels = bitmap.surface.read(0, 0, bitmap.width, bitmap.height);
+            return mint(tagBrush, { kind: "brush", style: 3, pattern });
         },
         CreateBitmap(state, width, height, planes, bitsPerPixel, bits) {
             if (planes !== 1) throw Error("StandardWasm gdi32!CreateBitmap: " + planes + " planes are not implemented");
@@ -743,6 +764,20 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             if (!region || region.kind !== "region") return 0;
             writeInts(guest(state, "gdi32!GetRgnBox", pointer, 16), Region.boundingBox(region.region));
             return Region.complexity(region.region);
+        },
+        // RGNDATA: an RGNDATAHEADER { dwSize 32, iType RDH_RECTANGLES, nCount, nRgnSize, rcBound } and the
+        // region's rectangles (top to bottom, left to right, as the host keeps them). A null or too small buffer
+        // gets the size needed; otherwise the size written (documented).
+        GetRegionData(state, handle, size, pointer) {
+            const region = objectOf(handle);
+            if (!region || region.kind !== "region") return 0;
+            const rects = region.region;
+            const needed = 32 + 16 * rects.length;
+            if ((pointer >>> 0) === 0 || (size >>> 0) < needed) return needed;
+            const view = guest(state, "gdi32!GetRegionData", pointer, needed);
+            writeInts(view, [32, 1, rects.length, 16 * rects.length, ...(rects.length ? Region.boundingBox(rects) : [0, 0, 0, 0])]);
+            rects.forEach((rect, i) => rect.forEach((value, j) => view.setInt32(32 + 16 * i + 4 * j, value, true)));
+            return needed;
         },
         PtInRegion(state, handle, x, y) {
             const region = objectOf(handle);
@@ -1423,6 +1458,47 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
                 if (Region.regionContains(clip, points[i], points[i + 1])) kept.push(points[i] + ox, points[i + 1] + oy);
             if (kept.length) surfaceOf(dc, "user32!DrawFocusRect").plot(kept, 0x00ffffff, 7); // R2_XORPEN
             return 1;
+        },
+        // Win32Web (documented; Wine's TEXT_TabbedTextOut; TO RECORD against Windows): the text in segments split
+        // at tabs, each drawn as TextOutW does, a tab moving to the next stop: the positions given (pixels from
+        // nTabOrigin), every stops[0] pixels for one position, every 8 average character widths for none, and
+        // past the last given stop on by the same default. In OPAQUE mode the gap a tab leaves is filled with
+        // the background. Returns MAKELONG(width, tmHeight). Negative (right-aligned) stops are a named error.
+        TabbedTextOutW(state, hdc, x, y, pointer, count, stopCount, stopsPointer, origin) {
+            const entry = "user32!TabbedTextOutW";
+            const dc = dcOf(hdc);
+            if (!dc || count < 0) return 0;
+            const units = readUnits(state, entry, pointer, count);
+            const { font, description } = fontDescription(dc.state.font);
+            const metric = new DataView((font.textMetric ?? text.textMetric(description)).buffer);
+            const height = metric.getInt32(0, true), average = metric.getInt32(20, true);
+            const stops = stopCount > 0 && (stopsPointer >>> 0) !== 0 ? readInts(guest(state, entry, stopsPointer, 4 * stopCount), stopCount) : [];
+            if (stops.some(stop => stop < 0)) throw Error("StandardWasm " + entry + ": right-aligned (negative) tab stops are not implemented");
+            const defaultWidth = stops.length === 1 ? stops[0] : 8 * average;
+            const positions = stops.length === 1 ? [] : stops;
+            const measureUnits = segment => segment.length === 0 ? 0 : text.extent(description, segment)[0];
+            let cursor = x, used = 0, start = 0;
+            for (let i = 0; i <= units.length; i++) {
+                if (i < units.length && units[i] !== 9) continue;
+                const segment = units.slice(start, i);
+                if (segment.length) extTextOut(state, entry, hdc, cursor, y, 0, null, segment, null);
+                cursor += measureUnits(segment);
+                if (i < units.length) {
+                    // The next stop past the cursor.
+                    const relative = cursor - origin;
+                    let next = positions.find(stop => stop > relative);
+                    if (next === undefined) {
+                        const last = positions.length ? positions[positions.length - 1] : 0;
+                        next = defaultWidth > 0 ? last + (Math.floor((relative - last) / defaultWidth) + 1) * defaultWidth : relative;
+                    }
+                    const target = origin + next;
+                    if (dc.state.bkMode === 2 && target > cursor) extTextOut(state, entry, hdc, cursor, y, 2, [cursor, y, target, y + height], [], null);
+                    cursor = target;
+                }
+                start = i + 1;
+            }
+            used = cursor - x;
+            return ((used & 0xffff) | ((height & 0xffff) << 16)) | 0;
         },
         DrawTextW(state, hdc, pointer, count, rect, format) {
             return drawText(state, "user32!DrawTextW", hdc, pointer, count, rect, format, 0);

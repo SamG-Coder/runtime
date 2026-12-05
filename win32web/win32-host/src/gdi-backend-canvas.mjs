@@ -24,6 +24,8 @@
 //   surface.write(x, y, width, height, pixels)
 // Rectangles are [left, top, right, bottom], exclusive, inside the surface. Raster operation
 // codes are the Win32 values: rop2 is 1..16 (R2_*), rop3 is the dword's index byte (bits 16..23).
+// Win32Web: a pixel argument is either one pixel or a pattern brush's { at(x, y) } giving the pixel at a
+// surface position (gdi-host aligns it to the brush origin).
 
 // Applies a binary raster operation: rop2 - 1 is a truth table indexed by (pen << 1) | dest.
 export function rop2Function(rop2) {
@@ -87,19 +89,20 @@ export function createGuestSurface(memory, address, width, height, bottomUp) {
 
 // The surface operations over pixels() with surface row y stored at row rowOf(y).
 function mappedSurface(width, height, pixelsOf, rowOf) {
+    const sourceOf = pixel => typeof pixel === "object" && pixel !== null ? (x, y) => pixel.at(x, y) : () => pixel;
     return {
         width, height,
         fillRects(rects, pixel, rop2) {
-            const apply = rop2Function(rop2), pixels = pixelsOf();
+            const apply = rop2Function(rop2), pixels = pixelsOf(), pen = sourceOf(pixel);
             for (const [left, top, right, bottom] of rects)
                 for (let y = top; y < bottom; y++)
-                    for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pixel, pixels[at]);
+                    for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pen(x, y), pixels[at]);
         },
         patternBlt(rects, pixel, rop3) {
-            const apply = rop3Function(rop3), pixels = pixelsOf();
+            const apply = rop3Function(rop3), pixels = pixelsOf(), pattern = sourceOf(pixel);
             for (const [left, top, right, bottom] of rects)
                 for (let y = top; y < bottom; y++)
-                    for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pixel, 0, pixels[at]);
+                    for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pattern(x, y), 0, pixels[at]);
         },
         copyRects(rects, source, dx, dy, pixel, rop3) {
             const apply = rop3Function(rop3);
@@ -107,9 +110,10 @@ function mappedSurface(width, height, pixelsOf, rowOf) {
                 // Reading the whole source rectangle first gives memmove semantics within one surface.
                 const block = source.read(left - dx, top - dy, right - left, bottom - top);
                 const pixels = pixelsOf();
+                const pattern = sourceOf(pixel);
                 for (let y = top, k = 0; y < bottom; y++)
                     for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++, k++)
-                        pixels[at] = apply(pixel, block[k], pixels[at]);
+                        pixels[at] = apply(pattern(x, y), block[k], pixels[at]);
             }
         },
         plot(points, pixel, rop2) {

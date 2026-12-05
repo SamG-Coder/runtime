@@ -18,15 +18,20 @@
 //     COLOR_WINDOWTEXT and the CP_DROPDOWNBUTTONRIGHT glyph; CBS_DROPDOWN is CP_BORDER around the edit with
 //     the same button. The list is the items as ListBox paints them, inside a one-pixel COLOR_WINDOWFRAME
 //     border.
-// Not implemented, so diagnosed: CBS_SIMPLE, owner-drawn combos, CBS_SORT, and a list longer than its
-// visible rows (its scroll bar).
+//   - A list longer than its visible rows scrolls: a vertical scroll bar inside the list's border, drawn and
+//     laid out as the ScrollBar control is (scrollbar-class.mjs), arrows and track paging with repeat (400 ms,
+//     then every 50 ms; TO RECORD), thumb dragging, the wheel (SPI_GETWHEELSCROLLLINES rows a notch), and
+//     Up/Down/PageUp/PageDown/Home/End keep the highlighted item in view.
+// Not implemented, so diagnosed: CBS_SIMPLE, owner-drawn combos and CBS_SORT.
+
+import { drawScrollBar, scrollBarLayout, scrollBarPartAt } from "./scrollbar-class.mjs";
 
 const WM_CREATE = 0x0001, WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_SETFOCUS = 0x0007, WM_KILLFOCUS = 0x0008,
     WM_ENABLE = 0x000a, WM_SETTEXT = 0x000c, WM_GETTEXT = 0x000d, WM_GETTEXTLENGTH = 0x000e, WM_PAINT = 0x000f,
     WM_ERASEBKGND = 0x0014, WM_SETFONT = 0x0030, WM_GETFONT = 0x0031, WM_GETDLGCODE = 0x0087, WM_NCDESTROY = 0x0082,
     WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_COMMAND = 0x0111, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201,
     WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_CAPTURECHANGED = 0x0215, WM_PRINTCLIENT = 0x0318,
-    WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORLISTBOX = 0x0134, WM_CTLCOLORSTATIC = 0x0138;
+    WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORLISTBOX = 0x0134, WM_CTLCOLORSTATIC = 0x0138, WM_TIMER = 0x0113, WM_MOUSEWHEEL = 0x020a;
 const EDGE_SUNKEN = 0xa, BF_RECT = 0xf, DFC_SCROLL = 3, DFCS_SCROLLCOMBOBOX = 0x5, DFCS_INACTIVE = 0x100, DFCS_PUSHED = 0x200;
 const COLOR_BTNFACE = 15, COLOR_GRAYTEXT = 17;
 const CB = { GETEDITSEL: 0x140, LIMITTEXT: 0x141, SETEDITSEL: 0x142, ADDSTRING: 0x143, DELETESTRING: 0x144, GETCOUNT: 0x146,
@@ -45,7 +50,8 @@ const CP_BORDER = 4, CP_READONLY = 5, CP_DROPDOWNBUTTONRIGHT = 6;
 const COLOR_WINDOW = 5, COLOR_WINDOWTEXT = 8, COLOR_HIGHLIGHT = 13, COLOR_HIGHLIGHTTEXT = 14, COLOR_WINDOWFRAME = 6;
 const ETO_OPAQUE = 2, ETO_CLIPPED = 4, TRANSPARENT = 1, DT_SINGLELINE = 0x20, DT_VCENTER = 0x4, DT_NOPREFIX = 0x800, DT_LEFT = 0;
 const WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_POPUP = 0x80000000 | 0, WS_BORDER = 0x00800000, ES_AUTOHSCROLL = 0x80;
-const VK = { UP: 0x26, DOWN: 0x28, F4: 0x73, RETURN: 0x0d, ESCAPE: 0x1b };
+const VK = { UP: 0x26, DOWN: 0x28, F4: 0x73, RETURN: 0x0d, ESCAPE: 0x1b, PRIOR: 0x21, NEXT: 0x22, END: 0x23, HOME: 0x24 };
+const repeatTimer = 0x5c11; // the drop-down list's own timer for arrow and page repeat
 
 export function createComboBoxClasses(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
@@ -57,7 +63,8 @@ export function createComboBoxClasses(context) {
     const stateOf = hwnd => {
         let combo = combos.get(hwnd >>> 0);
         if (!combo) combos.set(hwnd >>> 0, combo = { items: [], cursel: -1, font: 0, itemHeight: 0, edit: 0, list: 0, hot: -1,
-            minVisible: 30, droppedWidth: 0, focused: false, pressed: false, extendedUI: false, locale: 0x0409 });
+            minVisible: 30, droppedWidth: 0, focused: false, pressed: false, extendedUI: false, locale: 0x0409,
+            top: 0, rows: 0, bar: null });
         return combo;
     };
     const changed = hwnd => { if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd); };
@@ -173,10 +180,13 @@ export function createComboBoxClasses(context) {
         notify(hwnd, CBN.DROPDOWN);
         const [left, , right, bottom] = windows.getWindowGeometry(hwnd).outer;
         const rows = Math.max(1, Math.min(combo.items.length, combo.minVisible));
-        if (combo.items.length > rows) throw failCombo("a drop-down list longer than its visible rows (its scroll bar) is not implemented");
         const width = Math.max(combo.droppedWidth, right - left);
         const height = rows * itemHeight(hwnd) + 2;
+        combo.rows = rows;
         combo.hot = combo.cursel;
+        combo.top = 0;
+        combo.bar = combo.items.length > rows ? { min: 0, max: combo.items.length - 1, page: rows, pos: 0, pressed: null, hot: null, grab: 0 } : null;
+        keepInView(combo);
         // A borderless WS_POPUP (the host's window manager supports those); the list draws its one-pixel
         // COLOR_WINDOWFRAME border itself, the pixels WS_BORDER would give it.
         combo.list = withFrame(frame => createWindow(0, writeString(frame, "ComboLBox"), 0,
@@ -187,12 +197,38 @@ export function createComboBoxClasses(context) {
         call("user32!SetCapture", combo.list);
         changed(hwnd);
     }
+    const wheelLines = () => withFrame(frame => { call("user32!SystemParametersInfoW", 0x68, 0, frame, 0); return view().getUint32(frame, true); });
+
+    // The list's first visible row, kept so the highlighted item shows, within [0, count - rows].
+    function scrollTo(combo, top) {
+        combo.top = Math.max(0, Math.min(top, combo.items.length - combo.rows));
+        if (combo.bar) combo.bar.pos = combo.top;
+    }
+    function keepInView(combo) {
+        if (combo.hot < 0) return scrollTo(combo, combo.top);
+        if (combo.hot < combo.top) scrollTo(combo, combo.hot);
+        else if (combo.hot >= combo.top + combo.rows) scrollTo(combo, combo.hot - combo.rows + 1);
+    }
+    // The highlighted item moved by the keyboard while dropped.
+    function moveHot(hwnd, key) {
+        const combo = stateOf(hwnd), count = combo.items.length;
+        if (!count) return;
+        const page = Math.max(1, combo.rows - 1);
+        const from = combo.hot < 0 ? (key === VK.UP || key === VK.PRIOR ? count : -1) : combo.hot;
+        const target = { [VK.UP]: from - 1, [VK.DOWN]: from + 1, [VK.PRIOR]: from - page, [VK.NEXT]: from + page, [VK.HOME]: 0, [VK.END]: count - 1 }[key];
+        combo.hot = Math.max(0, Math.min(count - 1, target));
+        keepInView(combo);
+        windows.invalidateShownWindow(combo.list);
+    }
+
     function closeUp(hwnd, accept) {
         const combo = stateOf(hwnd);
         if (!combo.list) return;
         const list = combo.list;
         combo.list = 0;
         lists.delete(list);
+        call("user32!KillTimer", list, repeatTimer);
+        combo.bar = null;
         if (accept && combo.hot >= 0) {
             notify(hwnd, CBN.SELENDOK);
             const before = combo.cursel;
@@ -289,7 +325,7 @@ export function createComboBoxClasses(context) {
                 if (combo.list) {
                     if (key === VK.RETURN) closeUp(hwnd, true);
                     else if (key === VK.ESCAPE) closeUp(hwnd, false);
-                    else if (key === VK.UP || key === VK.DOWN) { combo.hot = Math.max(0, Math.min(count - 1, combo.hot + (key === VK.UP ? -1 : 1))); windows.invalidateShownWindow(combo.list); }
+                    else if ([VK.UP, VK.DOWN, VK.PRIOR, VK.NEXT, VK.HOME, VK.END].includes(key)) moveHot(hwnd, key);
                     return 0;
                 }
                 if (key === VK.UP || key === VK.DOWN) {
@@ -298,6 +334,18 @@ export function createComboBoxClasses(context) {
                     return 0;
                 }
                 break;
+            }
+            case WM_MOUSEWHEEL: {
+                // Dropped: the list scrolls; closed: each notch moves the selection one item (documented, TO RECORD).
+                const notches = Math.trunc((wparam >> 16) / 120);
+                if (!notches) return 0;
+                if (combo.list) {
+                    if (combo.bar) { scrollTo(combo, combo.top - notches * wheelLines()); windows.invalidateShownWindow(combo.list); }
+                    return 0;
+                }
+                const target = Math.max(0, Math.min(count - 1, (combo.cursel < 0 ? 0 : combo.cursel) - notches));
+                if (valid(target) && target !== combo.cursel) { setSelection(hwnd, target); notify(hwnd, CBN.SELCHANGE); }
+                return 0;
             }
             case WM_NCDESTROY: if (combo.list) call("user32!DestroyWindow", combo.list); combos.delete(hwnd >>> 0); break;
 
@@ -373,8 +421,31 @@ export function createComboBoxClasses(context) {
         return defWindowProc(hwnd, message, wparam, lparam);
     }
 
-    // The drop-down list window (ComboLBox): paints the combo's items, tracks the hovered one, and passes
-    // clicks back to its combo (it holds the capture while dropped).
+    // The drop-down list window (ComboLBox): paints the combo's visible items and, when they do not all fit,
+    // a vertical scroll bar inside its one-pixel border; tracks the hovered item; passes clicks on items back to
+    // its combo (it holds the capture while dropped) and scrolls on clicks and drags on its bar.
+    const barWidth = () => systemMetric(2); // SM_CXVSCROLL
+    function listLayout(hwnd, combo) {
+        const [width, height] = clientSize(hwnd);
+        const bar = combo.bar ? [width - 1 - barWidth(), 1, width - 1, height - 1] : null;
+        return { width, height, bar, itemsRight: bar ? bar[0] : width - 1 };
+    }
+    const barGeometry = (combo, rect) => scrollBarLayout(rect[3] - rect[1], true, combo.bar, true, systemMetric);
+    // One scroll step for the pressed bar part (arrows: a row; track: a page).
+    function stepBar(hwnd, combo) {
+        const part = combo.bar?.pressed;
+        const delta = { first: -1, second: 1, lower: -combo.rows, upper: combo.rows }[part];
+        if (delta === undefined) return;
+        const { bar } = listLayout(hwnd, combo);
+        if ((part === "lower" || part === "upper") && combo.bar.at !== undefined) {
+            // Paging stops once the thumb reaches the pointer.
+            const thumb = barGeometry(combo, bar).thumb;
+            if (thumb && (part === "lower" ? combo.bar.at >= thumb[0] : combo.bar.at < thumb[1])) return;
+        }
+        scrollTo(combo, combo.top + delta);
+        windows.invalidateShownWindow(hwnd);
+    }
+
     function listProcedure(hwnd, message, wparam, lparam) {
         const comboHwnd = lists.get(hwnd >>> 0);
         const combo = comboHwnd && stateOf(comboHwnd);
@@ -383,43 +454,88 @@ export function createComboBoxClasses(context) {
             case WM_PAINT:
                 return paintWindow(hwnd, hdc => {
                     if (!combo) return;
-                    const [width, height] = clientSize(hwnd);
+                    const { width, height, bar, itemsRight } = listLayout(hwnd, combo);
                     const rowHeight = itemHeight(comboHwnd);
                     withFrame(frame => {
                         call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), call("user32!GetSysColorBrush", COLOR_WINDOWFRAME));
-                        call("user32!FillRect", hdc, writeRect(frame, [1, 1, width - 1, height - 1]), call("user32!GetSysColorBrush", COLOR_WINDOW));
+                        call("user32!FillRect", hdc, writeRect(frame, [1, 1, itemsRight, height - 1]), call("user32!GetSysColorBrush", COLOR_WINDOW));
                         if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
-                        combo.items.forEach((item, index) => {
-                            const top = 1 + index * rowHeight, hot = index === combo.hot;
+                        for (let row = 0; row < combo.rows; row++) {
+                            const index = combo.top + row;
+                            if (index >= combo.items.length) break;
+                            const item = combo.items[index], top = 1 + row * rowHeight, hot = index === combo.hot;
                             call("gdi32!SetBkColor", hdc, call("user32!GetSysColor", hot ? COLOR_HIGHLIGHT : COLOR_WINDOW));
                             call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", hot ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
-                            call("gdi32!ExtTextOutW", hdc, 2, top, ETO_OPAQUE | ETO_CLIPPED, writeRect(frame + 16, [1, top, width - 1, top + rowHeight]),
+                            call("gdi32!ExtTextOutW", hdc, 2, top, ETO_OPAQUE | ETO_CLIPPED, writeRect(frame + 16, [1, top, itemsRight, top + rowHeight]),
                                 writeString(frame + 64, item.text), item.text.length, 0);
-                        });
+                        }
                     });
+                    if (bar) drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric, classicDither: windows.gdi?.()?.classicDither },
+                        hwnd, hdc, bar, true, combo.bar, true);
                 });
             case WM_MOUSEMOVE: {
                 if (!combo) return 0;
-                const [width, height] = clientSize(hwnd), x = lparam << 16 >> 16, y = lparam >> 16;
-                if (x < 0 || y < 0 || x >= width || y >= height) return 0;
-                const index = Math.floor((y - 1) / itemHeight(comboHwnd));
+                const { width, height, bar, itemsRight } = listLayout(hwnd, combo), x = lparam << 16 >> 16, y = lparam >> 16;
+                if (combo.bar?.pressed === "thumb") {
+                    // Dragging the thumb: the first row follows the pointer along the track.
+                    const { trackStart, track, span } = barGeometry(combo, bar);
+                    if (track > 0 && span > 0) {
+                        scrollTo(combo, Math.round((y - bar[1] - combo.bar.grab - trackStart) * span / track));
+                        windows.invalidateShownWindow(hwnd);
+                    }
+                    return 0;
+                }
+                if (combo.bar) {
+                    combo.bar.at = y - (bar?.[1] ?? 0);
+                    const part = bar && x >= bar[0] && x < bar[2] && y >= bar[1] && y < bar[3] ? scrollBarPartAt(barGeometry(combo, bar), y - bar[1]) : null;
+                    if (part !== combo.bar.hot && !combo.bar.pressed) { combo.bar.hot = part; windows.invalidateShownWindow(hwnd); }
+                    if (combo.bar.pressed) return 0;
+                }
+                if (x < 0 || y < 1 || x >= itemsRight || y >= height - 1) return 0;
+                const index = combo.top + Math.floor((y - 1) / itemHeight(comboHwnd));
                 if (index !== combo.hot && index >= 0 && index < combo.items.length) { combo.hot = index; windows.invalidateShownWindow(hwnd); }
                 return 0;
             }
-            case WM_LBUTTONUP: case WM_LBUTTONDOWN: {
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: {
                 if (!combo) return 0;
-                const [width, height] = clientSize(hwnd), x = lparam << 16 >> 16, y = lparam >> 16;
-                const inside = x >= 0 && y >= 0 && x < width && y < height;
-                if (message === WM_LBUTTONDOWN && inside) return 0; // selection happens on release
-                if (!inside) {
-                    // A press outside the list (on the combo's button included) closes it unchanged.
-                    if (message === WM_LBUTTONDOWN) closeUp(comboHwnd, false);
+                const { width, height, bar, itemsRight } = listLayout(hwnd, combo), x = lparam << 16 >> 16, y = lparam >> 16;
+                const onBar = bar && x >= bar[0] && x < bar[2] && y >= bar[1] && y < bar[3];
+                if (message !== WM_LBUTTONUP) {
+                    if (onBar) {
+                        const layout = barGeometry(combo, bar), part = scrollBarPartAt(layout, y - bar[1]);
+                        combo.bar.pressed = part;
+                        combo.bar.at = y - bar[1];
+                        if (part === "thumb") combo.bar.grab = y - bar[1] - layout.thumb[0];
+                        else { stepBar(hwnd, combo); call("user32!SetTimer", hwnd, repeatTimer, 400, 0); }
+                        windows.invalidateShownWindow(hwnd);
+                        return 0;
+                    }
+                    const inside = x >= 0 && y >= 0 && x < width && y < height;
+                    // A press outside the list (on the combo's button included) closes it unchanged; inside, the
+                    // selection happens on release.
+                    if (!inside) closeUp(comboHwnd, false);
                     return 0;
                 }
-                combo.hot = Math.max(0, Math.min(Math.floor((y - 1) / itemHeight(comboHwnd)), combo.items.length - 1));
+                if (combo.bar?.pressed) {
+                    combo.bar.pressed = null;
+                    call("user32!KillTimer", hwnd, repeatTimer);
+                    windows.invalidateShownWindow(hwnd);
+                    return 0;
+                }
+                if (x < 0 || y < 0 || x >= itemsRight || y >= height) return 0;
+                combo.hot = Math.max(0, Math.min(combo.top + Math.floor((y - 1) / itemHeight(comboHwnd)), combo.items.length - 1));
                 closeUp(comboHwnd, true);
                 return 0;
             }
+            case WM_TIMER:
+                if (wparam === repeatTimer && combo?.bar?.pressed) {
+                    stepBar(hwnd, combo);
+                    call("user32!SetTimer", hwnd, repeatTimer, 50, 0);
+                }
+                return 0;
+            case WM_MOUSEWHEEL:
+                if (combo) send(comboHwnd, message, wparam, lparam);
+                return 0;
             case WM_CAPTURECHANGED: return 0;
             case 0x0021: return 3; // WM_MOUSEACTIVATE: MA_NOACTIVATE, the list never takes activation
         }

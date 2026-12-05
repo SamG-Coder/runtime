@@ -1,6 +1,6 @@
 import { sharedWindowSurfaces } from "./window-surfaces.mjs";
 
-export const displayContextImportNames = ["getDC", "releaseDC", "getDeviceCaps"];
+export const displayContextImportNames = ["getDC", "getDCEx", "releaseDC", "getDeviceCaps"];
 
 const bitsPixel = 12, planes = 14, logPixelsX = 88, logPixelsY = 90;
 let nextContext = 0x40000000;
@@ -24,20 +24,43 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
     const surfaces = gdi && sharedWindowSurfaces(windows);
     return {
         // clip is the update region in client coordinates (BeginPaint), or undefined.
-        getDC(hwnd, clip) {
+        getDC(hwnd, clip, clipping) {
             hwnd >>>= 0;
             if (hwnd !== 0 && !windows.hasWindow(hwnd)) return 0;
             // CS_OWNDC and CS_CLASSDC require persistent GDI state.
             if ((windowClassStyle(hwnd) & 0x60) !== 0)
                 throw Error("StandardWasm GetDC does not support private or class device contexts.");
             let handle;
-            if (gdi) handle = gdi.acquireWindowDC(surfaces.clientDC(hwnd, clip)) >>> 0;
+            if (gdi) handle = gdi.acquireWindowDC(surfaces.clientDC(hwnd, clip, clipping)) >>> 0;
             else {
                 if (nextContext > 0x7fffffff) throw new RangeError("Win32 display context handles are exhausted.");
                 handle = nextContext++;
             }
             contexts.set(handle, hwnd);
             return handle;
+        },
+        // Win32Web: GetDCEx (documented). Every DC the host makes is a cache DC, and the launch has no
+        // LockWindowUpdate, so DCX_CACHE, DCX_LOCKWINDOWUPDATE and DCX_NORESETATTRS change nothing. DCX_USESTYLE
+        // clips as the window's WS_CLIPCHILDREN / WS_CLIPSIBLINGS say (GetDC's DC); without it only DCX_CLIPCHILDREN
+        // and DCX_CLIPSIBLINGS clip the window's children and siblings, so a DC can draw over them (WinForms draws
+        // its splitter feedback that way). DCX_WINDOW on a child gives GetWindowDC's DC. Clip regions
+        // (DCX_INTERSECTRGN, DCX_EXCLUDERGN), DCX_PARENTCLIP and DCX_WINDOW on a top-level window are named errors.
+        getDCEx(hwnd, region, flags) {
+            hwnd >>>= 0;
+            flags >>>= 0;
+            const DCX_WINDOW = 0x1, DCX_CLIPCHILDREN = 0x8, DCX_CLIPSIBLINGS = 0x10, DCX_PARENTCLIP = 0x20, DCX_USESTYLE = 0x10000;
+            const known = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x400 | 0x10000 | 0x100000 | 0x200000;
+            if (flags & ~known) throw Error(`StandardWasm user32!GetDCEx flags 0x${flags.toString(16)} are not implemented`);
+            if (flags & (0x40 | 0x80)) throw Error("StandardWasm user32!GetDCEx with a clip region (DCX_INTERSECTRGN, DCX_EXCLUDERGN) is not implemented");
+            if (flags & DCX_PARENTCLIP) throw Error("StandardWasm user32!GetDCEx with DCX_PARENTCLIP is not implemented");
+            if (hwnd !== 0 && !windows.hasWindow(hwnd)) return 0;
+            if (hwnd !== 0 && (flags & DCX_WINDOW)) {
+                if (!(windows.getWindowLong(hwnd, -16, () => {}) & 0x40000000))
+                    throw Error("StandardWasm user32!GetDCEx(DCX_WINDOW) on a top-level window is not implemented");
+                return this.getWindowDC(hwnd);
+            }
+            if (hwnd === 0 || (flags & DCX_USESTYLE)) return this.getDC(hwnd);
+            return this.getDC(hwnd, undefined, { children: (flags & DCX_CLIPCHILDREN) !== 0, siblings: (flags & DCX_CLIPSIBLINGS) !== 0 });
         },
         // Stage 521: a DC over a child window's non-client area (window coordinates), released with
         // releaseDC. 0 without the GDI host.

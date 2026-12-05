@@ -33,11 +33,13 @@ export function createWindowClipping(windows) {
 
     // The part of hwnd's window rectangle that its ancestors and (WS_CLIPSIBLINGS) higher siblings
     // leave visible, at every level of the chain.
-    function windowRegion(hwnd) {
+    // siblings (GetDCEx's DCX_CLIPSIBLINGS) replaces hwnd's own WS_CLIPSIBLINGS when given; ancestors keep theirs.
+    function windowRegion(hwnd, siblings) {
         let region = [outer(hwnd)];
         for (let current = hwnd; isChild(current);) {
             const parent = parentOf(current);
-            if ((style(current) & clipSiblingsStyle) !== 0)
+            const clipsSiblings = current === hwnd && siblings !== undefined ? siblings : (style(current) & clipSiblingsStyle) !== 0;
+            if (clipsSiblings)
                 for (const sibling of windows.childWindows(parent)) {
                     if (sibling === current) break;
                     if (hasVisibleStyle(sibling)) region = subtractRegions(region, [outer(sibling)]);
@@ -50,18 +52,20 @@ export function createWindowClipping(windows) {
 
     // The part of the screen a client DC of hwnd reaches: its client area, clipped as above, or its
     // parent's for a CS_PARENTDC class.
-    function clientRegion(hwnd) {
+    // Win32Web: { children, siblings } (GetDCEx without DCX_USESTYLE) say whether hwnd's own children and
+    // siblings are clipped, instead of its WS_CLIPCHILDREN and WS_CLIPSIBLINGS styles (documented).
+    function clientRegion(hwnd, { children, siblings } = {}) {
         const parentDC = isChild(hwnd) && ((windows.getWindowAttributes(hwnd)?.classStyle ?? 0) & parentDCClassStyle) !== 0;
-        if (parentDC) {
+        if (parentDC && children === undefined) {
             const parent = parentOf(hwnd);
             return intersectRegions(windowRegion(parent), [client(parent)]);
         }
-        return excludeClippedChildren(hwnd, intersectRegions(windowRegion(hwnd), [client(hwnd)]));
+        return excludeClippedChildren(hwnd, intersectRegions(windowRegion(hwnd, siblings), [client(hwnd)]), children);
     }
 
-    // Removes hwnd's visible children from a region when hwnd has WS_CLIPCHILDREN.
-    function excludeClippedChildren(hwnd, region) {
-        if ((style(hwnd) & clipChildrenStyle) === 0) return region;
+    // Removes hwnd's visible children from a region when hwnd has WS_CLIPCHILDREN (or when `clip` says so).
+    function excludeClippedChildren(hwnd, region, clip) {
+        if (!(clip ?? (style(hwnd) & clipChildrenStyle) !== 0)) return region;
         for (const child of visibleChildren(hwnd)) region = subtractRegions(region, [outer(child)]);
         return region;
     }
