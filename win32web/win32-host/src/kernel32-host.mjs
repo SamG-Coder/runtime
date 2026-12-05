@@ -149,7 +149,7 @@ export function createKernel32Registry({ windows, initialErrorMode = 0, culture 
 
     return {
         // The global atom table (global-atoms.mjs).
-        ...createGlobalAtoms(),
+        ...createGlobalAtoms(windows),
         // Pseudo handles and launch identities.
         "kernel32!GetCurrentProcess": () => currentProcess,
         "kernel32!GetCurrentThread": () => currentThread,

@@ -34,10 +34,43 @@ function readAnsi(state, entry, at) {
     return new TextDecoder("utf-8").decode(bytes.subarray(at, end));
 }
 
-export function createGlobalAtoms() {
-    const byKey = new Map();    // lower-case name -> atom
-    const entries = new Map();  // atom -> { name, references }
-    let next = firstStringAtom;
+// One table per launch (keyed by its window state), shared by kernel32's atom entries and user32's window properties.
+const tables = new WeakMap();
+function tableOf(windows) {
+    let table = windows ? tables.get(windows) : undefined;
+    if (!table) {
+        table = { byKey: new Map(), entries: new Map(), next: firstStringAtom };
+        if (windows) tables.set(windows, table);
+    }
+    return table;
+}
+// Win32Web: the atom of a name for user32's window properties (SetProp adds a reference to a string's atom,
+// RemoveProp drops it; documented). add: whether to add the name. Answers 0 for no atom.
+export function propertyAtom(windows, name, add) {
+    const table = tableOf(windows);
+    const key = name.toLowerCase();
+    let atom = table.byKey.get(key);
+    if (atom === undefined && add) {
+        if (table.next > 0xffff) throw Error("StandardWasm: the global atom table is full");
+        atom = table.next++;
+        table.byKey.set(key, atom);
+        table.entries.set(atom, { name, references: 0 });
+    }
+    if (atom !== undefined && add) table.entries.get(atom).references++;
+    return atom ?? 0;
+}
+export function releaseAtom(windows, atom) {
+    const table = tableOf(windows);
+    const found = table.entries.get(atom & 0xffff);
+    if (found && --found.references === 0) {
+        table.entries.delete(atom & 0xffff);
+        table.byKey.delete(found.name.toLowerCase());
+    }
+}
+
+export function createGlobalAtoms(windows) {
+    const { byKey, entries } = tableOf(windows);
+    const table = tableOf(windows);
 
     // The atom a name or integer atom stands for: { integer } or { name }, or { error }.
     function parse(state, entry, pointer, read) {
@@ -62,8 +95,8 @@ export function createGlobalAtoms() {
         const key = parsed.name.toLowerCase();
         let atom = byKey.get(key);
         if (atom === undefined) {
-            if (next > 0xffff) throw Error("StandardWasm kernel32!" + entry + ": the global atom table is full");
-            atom = next++;
+            if (table.next > 0xffff) throw Error("StandardWasm kernel32!" + entry + ": the global atom table is full");
+            atom = table.next++;
             byKey.set(key, atom);
             entries.set(atom, { name: parsed.name, references: 0 });
         }
@@ -104,12 +137,7 @@ export function createGlobalAtoms() {
         "kernel32!GlobalFindAtomW": (state, name) => find(state, "GlobalFindAtomW", name, readWide),
         "kernel32!GlobalFindAtomA": (state, name) => find(state, "GlobalFindAtomA", name, readAnsi),
         "kernel32!GlobalDeleteAtom": (_state, atom) => {
-            atom &= 0xffff;
-            const found = entries.get(atom);
-            if (found && --found.references === 0) {
-                entries.delete(atom);
-                byKey.delete(found.name.toLowerCase());
-            }
+            releaseAtom(windows, atom);
             return 0;
         },
         "kernel32!GlobalGetAtomNameW": (state, atom, buffer, size) => getName(state, "GlobalGetAtomNameW", atom, buffer, size, true),

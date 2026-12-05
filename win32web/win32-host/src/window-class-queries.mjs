@@ -7,6 +7,8 @@
 // - GetClassLongW answers the fields createWindowClassState.classLong knows; any other index is a
 //   named error.
 
+import { propertyAtom, releaseAtom } from "./global-atoms.mjs";
+
 const invalidWindow = 1400;
 
 export function createWindowClassQueries(windows) {
@@ -56,7 +58,64 @@ export function createWindowClassQueries(windows) {
         }
         return 0;
     }
+    // Win32Web: window properties (SetProp, GetProp, RemoveProp; documented). A window keeps data by atom: a string
+    // name stands for its global atom (global-atoms.mjs; SetProp adds a reference when it creates the property,
+    // RemoveProp drops it), an integer atom (below 0x10000) for itself. An unknown window fails with
+    // ERROR_INVALID_WINDOW_HANDLE. The properties go with the window.
+    const properties = new Map(); // hwnd -> Map(atom -> data)
+    function propertyKey(state, entry, name, read, add) {
+        name >>>= 0;
+        if (name === 0) return 0;
+        if (name < 0x10000) return name;
+        return propertyAtom(windows, read(state, entry, name), add);
+    }
+    function propertiesOf(hwnd) {
+        for (const handle of properties.keys()) if (!windows.hasWindow(handle)) properties.delete(handle);
+        let map = properties.get(hwnd);
+        if (!map) properties.set(hwnd, map = new Map());
+        return map;
+    }
+    function setProp(state, entry, hwnd, name, data, read) {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) { state.system = invalidWindow; return 0; }
+        const map = propertiesOf(hwnd);
+        const existing = (name >>> 0) >= 0x10000 ? propertyKey(state, entry, name, read, false) : name >>> 0;
+        if (existing !== 0 && map.has(existing)) { map.set(existing, data >>> 0); return 1; }
+        const atom = propertyKey(state, entry, name, read, true);
+        if (atom === 0) { state.system = 87; return 0; }
+        map.set(atom, data >>> 0);
+        return 1;
+    }
+    function getProp(state, entry, hwnd, name, read) {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) { state.system = invalidWindow; return 0; }
+        const atom = propertyKey(state, entry, name, read, false);
+        return atom === 0 ? 0 : propertiesOf(hwnd).get(atom) ?? 0;
+    }
+    function removeProp(state, entry, hwnd, name, read) {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) { state.system = invalidWindow; return 0; }
+        const atom = propertyKey(state, entry, name, read, false);
+        const map = propertiesOf(hwnd);
+        if (atom === 0 || !map.has(atom)) return 0;
+        const data = map.get(atom);
+        map.delete(atom);
+        if ((name >>> 0) >= 0x10000) releaseAtom(windows, atom);
+        return data;
+    }
+    const utf8 = (state, entry, pointer) => {
+        const bytes = new Uint8Array(state.memory.buffer);
+        let end = pointer >>> 0;
+        while (end < bytes.length && bytes[end] !== 0) end++;
+        return new TextDecoder("utf-8").decode(bytes.subarray(pointer >>> 0, end));
+    };
     return {
+        "user32!SetPropW": (state, hwnd, name, data) => setProp(state, "SetPropW", hwnd, name, data, readWide),
+        "user32!SetPropA": (state, hwnd, name, data) => setProp(state, "SetPropA", hwnd, name, data, utf8),
+        "user32!GetPropW": (state, hwnd, name) => getProp(state, "GetPropW", hwnd, name, readWide),
+        "user32!GetPropA": (state, hwnd, name) => getProp(state, "GetPropA", hwnd, name, utf8),
+        "user32!RemovePropW": (state, hwnd, name) => removeProp(state, "RemovePropW", hwnd, name, readWide),
+        "user32!RemovePropA": (state, hwnd, name) => removeProp(state, "RemovePropA", hwnd, name, utf8),
         "user32!GetClassNameW"(state, hwnd, buffer, capacity) {
             const record = classOf(state, hwnd);
             if (!record) return 0;
