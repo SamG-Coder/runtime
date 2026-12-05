@@ -52,6 +52,9 @@ const { registerDesktopSystemModules, desktopSystemModules } = await import(base
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
 const { resolveDisplay, processView, taskbarHeightFor } = await import('./win32-display.mjs');
 const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
+const { createOpenGLHost } = await import(base + 'opengl-host.mjs');
+const { createGlfwHost } = await import(base + 'glfw-host.mjs');
+const { registerBareNameEntries } = await import(base + 'user32-bare-names.mjs');
 
 // desktop: the page element the app's windows appear in. display: { width, height, dpi, style }, the
 // virtual display the app runs on (win32-display.mjs; every field has a default). shell: the page
@@ -103,7 +106,12 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     };
     const slots = new Map();                 // host token -> table index
     const wasmType = t => /^(?:i|u|p)64$/.test(t) ? 0x7e : t === 'f32' ? 0x7d : t === 'f64' ? 0x7c : 0x7f;
-    function thunk(signature, call) {
+    // JavaScript frames between the app's wasm and the browser: a host call (call() below, a function-table
+    // thunk) is one while it runs, and app code it calls (a window procedure, a callback) runs above it.
+    // JSPI cannot suspend through them, so a wait (the swap barrier) is only taken at depth 0.
+    let hostDepth = 0;
+    function thunk(signature, hostCall) {
+        const call = (...args) => { hostDepth++; try { return hostCall(...args); } finally { hostDepth--; } };
         const m = /^[a-z]+:(\w+)\(([^)]*)\)$/.exec(signature);
         if (!m) throw Error('win32 bridge: unparsed signature ' + signature);
         const params = m[2] ? m[2].split(',').map(wasmType) : [];
@@ -149,6 +157,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     // Presenting: each visible top-level window's surface goes to a canvas in `desktop` (StandardWasm's
     // presenter, decision 0128). EndPaint and ReleaseDC are the paint completion points. The app runs on
     // the page's thread here, so the presenter's messages go straight to the view.
+    let presenterView = null;
+    let glfw = null;
     if (desktop) {
         // The screen at its logical size (width * 96 / dpi CSS pixels). A window surface is in device
         // pixels for a DPI-aware process (dpi / 96 of them per CSS pixel) and in 96-DPI pixels for an
@@ -156,7 +166,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         desktop.style.width = display.width * 96 / display.dpi + 'px';
         desktop.style.height = display.height * 96 / display.dpi + 'px';
         desktop.dataset.win32Display = `${display.width}x${display.height}@${display.dpi} ${display.style}`;
-        const view = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
+        const view = presenterView = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
         const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
         // Released surfaces are sent once per animation frame, not on every ReleaseDC/EndPaint: one
         // resize step paints the form and each control, and each paint used to send the whole window.
@@ -165,7 +175,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             presenter.surfaceReleased(surface);
             if (flushPending) return;
             flushPending = true;
-            requestAnimationFrame(() => { flushPending = false; presenter.flush(); });
+            // An OpenGL window's canvas follows its window when a parent moved or resized it (glfw-host.mjs).
+            requestAnimationFrame(() => { flushPending = false; presenter.flush(); glfw?.layoutAll(); });
         };
         gdi.onWindowDCReleased(released);
         // An UpdateLayeredWindow content replacement is presented like a released window DC.
@@ -366,6 +377,41 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     };
     Object.assign(registry, createPictureHost({ memory: () => memory, allocate: allocateGuest, makeFunction: thunk,
         callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args), registry }));
+    // OpenGL on WebGL2 (opengl-host.mjs) and glfw3.dll over it (glfw-host.mjs): OpenTK's GLControl and
+    // any app that makes a GLFW window. GL entry points are functions in the runtime's table that call
+    // WebGL2 directly, not host calls through the stubs. The bare-name user32 entries are how Windows
+    // libraries such as OpenTK import SetWindowLong (user32-bare-names.mjs).
+    registerBareNameEntries(registry);
+    const hostCall = (key, ...args) => {
+        const [module, entry] = key.split('!');
+        const f = resolve(module, entry);
+        if (!f) throw Error(`win32Host: ${key} is not implemented`);
+        errors.system = 0;
+        return f(...args);
+    };
+    const gl = createOpenGLHost({ memory, log, scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
+    glfw = createGlfwHost({ memory, gl, call: hostCall, windows, display, log,
+        elementOf: hwnd => presenterView?.windows.get(hwnd)?.element,
+        tableFunction: (signature, fn) => thunk(signature, fn),
+        callFunction: (pointer, ...args) => {
+            if (!managed(pointer)) throw Error('win32 bridge: call through unknown function pointer 0x' + (pointer >>> 0).toString(16));
+            return rt.table.get(pointer >>> 0)(...args);
+        },
+        registerProcedure: invoke => {
+            libraries.registerLibrary('win32web-glfw.dll', new Map([['GLFWWindowProcedure', { signature: 'stdcall:i32(p32,u32,u32,i32)', invoke }]]), true);
+            return libraries.getProcAddress(libraries.getModuleHandle('win32web-glfw.dll'), 'GLFWWindowProcedure');
+        } });
+    Object.assign(registry, glfw.registry);
+    // Frame rates of every OpenGL context, every two seconds while there is one (opengl-host.mjs stats()).
+    let lastStats = null, lastStatsTime = performance.now();
+    setInterval(() => {
+        const stats = gl.stats(), now = performance.now(), seconds = (now - lastStatsTime) / 1000;
+        if (stats.length && lastStats) stats.forEach((s, i) => {
+            const before = lastStats[i] ?? { frames: 0, presented: 0 };
+            log?.(`[gl] context ${i}: ${s.width}x${s.height}, ${((s.presented - before.presented) / seconds).toFixed(1)} fps presented, ${((s.frames - before.frames) / seconds).toFixed(1)} swaps/s, ${s.callsPerFrame} GL calls/frame`);
+        });
+        lastStats = stats; lastStatsTime = now;
+    }, 2000);
 
     const camel = entry => entry[0].toLowerCase() + entry.slice(1);
     const seen = new Map();
@@ -393,7 +439,9 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             throw Error(`win32Host: ${key} is not implemented`);
         }
         errors.system = 0;
-        const value = f(...args);
+        hostDepth++;
+        let value;
+        try { value = f(...args); } finally { hostDepth--; }
         // Only a suspending stub (callSuspending) can wait for a Promise; anywhere else it is a bug.
         if (value && typeof value.then === 'function')
             throw Error(`win32Host: ${module}!${entry} returned a Promise to a stub that cannot suspend`);
@@ -447,5 +495,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         if (direct) return { target: direct };
         return { result: call(module, entry, args) };
     }
-    return { call, callSuspending, target, missing, windows, gdi };
+    // native/win32-graphics.c: glfwSwapBuffers swaps, then waits for the browser's next animation frame when
+    // it may (no JavaScript frame under it): the presentation barrier that paces render loops which never
+    // wait for a message, as a vsync'd swap paces them on Windows.
+    const swapBuffers = window => { call('glfw3.dll', 'glfwSwapBuffers', [window]); return hostDepth === 0; };
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+    return { call, callSuspending, target, swapBuffers, nextFrame, missing, windows, gdi, gl, glfw };
 }

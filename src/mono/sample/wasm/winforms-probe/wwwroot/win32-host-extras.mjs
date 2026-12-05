@@ -192,10 +192,8 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     };
 
     // GetAncestor(hwnd, GA_PARENT 1 | GA_ROOT 2 | GA_ROOTOWNER 3). GA_ROOT follows parents (WS_CHILD) to the
-    // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent; for a top-level
-    // window Windows answers the desktop window. Win32Web: the desktop window is a handle of its own,
-    // GetDesktopWindow's (0x00010010, as Windows typically numbers it); the window manager does not model it
-    // as a window, so other calls with it behave as for any handle the launch did not create.
+    // top-level window; GA_ROOTOWNER then follows owners. GA_PARENT is a child's parent, and for a top-level
+    // window the desktop window.
     // Win32Web: the ANSI window-long entries (GetWindowLongA, SetWindowLongA and the Ptr forms), which an ANSI DllImport
     // of the bare name binds to (suites declare them so): the same values as the W entries, except GWLP_WNDPROC, whose
     // ANSI form is a different procedure handle on Windows and is not modelled.
@@ -219,16 +217,15 @@ export function applyHostExtras(registry, memory, { display, windows }) {
             return wideEntry(state, hwnd, index, ...rest);
         };
     }
-    const desktopWindow = 0x00010010;
     // Win32Web: GetTopWindow (documented): NULL (or the desktop window) gives the topmost top-level window of the z-order,
     // a window its topmost child; 0 when there is none (no error).
     registry["user32!GetTopWindow"] = (state, hwnd) => {
         hwnd >>>= 0;
-        if (hwnd === 0 || hwnd === desktopWindow) return windows.zOrder()[0] ?? 0;
+        if (hwnd === 0 || hwnd === windows.getDesktopWindow()) return windows.zOrder()[0] ?? 0;
         if (!windows.hasWindow(hwnd)) { state.system = 1400; return 0; }
         return windows.childWindows(hwnd)[0] ?? 0;
     };
-    registry["user32!GetDesktopWindow"] = () => desktopWindow;
+    registry["user32!GetDesktopWindow"] = () => windows.getDesktopWindow();
     registry["user32!GetAncestor"] = (state, hwnd, flags) => {
         let current = hwnd >>> 0;
         if (!windows.hasWindow(current)) { state.system = 1400; return 0; }
@@ -236,7 +233,10 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         const parent = handle => windows.getWindowAttributes(handle).parent >>> 0;
         switch (flags >>> 0) {
             case 1:
-                if (!isChild(current)) return desktopWindow;
+                // A top-level window's parent is the desktop window (window-state.mjs's getDesktopWindow); the desktop
+                // window itself has none.
+                if (current === windows.getDesktopWindow()) return 0;
+                if (!isChild(current)) return windows.getDesktopWindow();
                 return parent(current);
             case 2: case 3:
                 while (isChild(current) && parent(current)) current = parent(current);

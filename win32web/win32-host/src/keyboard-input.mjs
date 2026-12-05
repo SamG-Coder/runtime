@@ -79,7 +79,7 @@ export function createKeyboardInput(windows) {
         const message = down ? (system ? systemKeyDown : keyDown) : (system ? systemKeyUp : keyUp);
         const lParam = 1 | (scan << 16) | (extended ? 1 << 24 : 0) | (altDown && !controlDown ? 1 << 29 : 0) |
             (down ? (repeat || wasDown ? 1 << 30 : 0) : (1 << 30) | (1 << 31));
-        const target = windows.getFocus() || windows.getActiveWindow();
+        const target = windows.keyboardCapture?.() || windows.getFocus() || windows.getActiveWindow();
         if (!target) return null;
         queue.postInput(target, message, key, lParam | 0, () => apply(thread, down, key, side, toggles));
         return { hwnd: target, message, wParam: key, lParam: lParam | 0 };

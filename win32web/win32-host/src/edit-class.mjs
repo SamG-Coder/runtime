@@ -168,6 +168,47 @@ export function createEditClass(context) {
         return state;
     }
 
+    // The edit's own context menu (documented; Wine's EDIT_WM_ContextMenu; the English items Windows shows first,
+    // TO RECORD: Windows 11 also lists right-to-left reading order and the Unicode control character items, which this
+    // host does not offer): Undo, Cut, Copy, Paste, Delete and Select All, each enabled as the edit allows, at the
+    // point given, or for the keyboard's (-1, -1) at the client area's centre. The edit takes the focus first. A
+    // chosen item sends the edit WM_UNDO, WM_CUT, WM_COPY, WM_PASTE, WM_CLEAR or EM_SETSEL(0, -1).
+    function openContextMenu(hwnd, lparam) {
+        const menus = context.menus;
+        if (!menus) throw failEdit("the context menu needs the launch's menu host");
+        if (windows.getFocus?.() !== (hwnd >>> 0)) call("user32!SetFocus", hwnd);
+        const state = stateOf(hwnd, WM_CONTEXTMENU), editStyle = style(hwnd);
+        const [start, end] = selection(state), length = textOf(hwnd).length;
+        const readOnly = (editStyle & ES_READONLY) !== 0, password = (editStyle & ES_PASSWORD) !== 0, selected = end > start;
+        const canPaste = !readOnly && call("user32!IsClipboardFormatAvailable", 13) !== 0; // CF_UNICODETEXT
+        const items = [
+            ["&Undo", 0x0304, !readOnly && !!(state.undo && (state.undo.inserted || state.undo.text))],
+            null,
+            ["Cu&t", 0x0300, selected && !readOnly && !password],
+            ["&Copy", 0x0301, selected && !password],
+            ["&Paste", 0x0302, canPaste],
+            ["&Delete", 0x0303, selected && !readOnly],
+            null,
+            ["Select &All", 0x00b1, length > 0 && !(start === 0 && end === length)],
+        ];
+        const host = menus.host, handle = host.newMenu(true), menu = host.menuOf(handle);
+        menu.items = items.map(entry => entry === null
+            ? { type: 0x800, state: 0, id: 0, submenu: 0, data: 0, text: "" }
+            : { type: 0, state: entry[2] ? 0 : 0x3, id: entry[1], submenu: 0, data: 0, text: entry[0] });
+        let x = lparam << 16 >> 16, y = lparam >> 16;
+        const keyboard = (lparam | 0) === -1;
+        if (keyboard) {
+            const geometry = windows.getWindowGeometry(hwnd).client;
+            x = Math.floor((geometry[0] + geometry[2]) / 2); y = Math.floor((geometry[1] + geometry[3]) / 2);
+        }
+        menus.open(handle, x, y, hwnd, 0x0002 /* TPM_RIGHTBUTTON */, { keyboardCues: keyboard, onCommand: id => {
+            host.destroy(handle);
+            if (!windows.hasWindow(hwnd)) return;
+            if (id === 0x00b1) send(hwnd, EM_SETSEL, 0, -1);
+            else send(hwnd, id, 0, 0);
+        } });
+    }
+
     function notify(hwnd, code) {
         if (variant.notifies && !variant.notifies(hwnd, code)) return;
         const parent = parentOf(hwnd);
@@ -1481,7 +1522,7 @@ export function createEditClass(context) {
                 state.selecting = false;
                 return 0;
             }
-            case WM_CONTEXTMENU: throw failEdit("the edit's own context menu (WM_CONTEXTMENU) needs native popup menus, which are not implemented");
+            case WM_CONTEXTMENU: openContextMenu(hwnd, lparam); return 0;
             case WM_COPY: copy(hwnd); return 0;
             case WM_CUT: cut(hwnd); return 0;
             case WM_CLEAR: clear(hwnd); return 0;

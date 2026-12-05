@@ -21,6 +21,10 @@ const template = [0xf120, 0xf010, 0xf000, 0xf020, 0xf030, 0, 0xf060];
 
 // Menu handles: a range of their own, distinct from window, GDI and icon handles.
 let nextMenu = 0x00a00000;
+// A new menu handle (menu-host.mjs's CreateMenu / CreatePopupMenu share the range).
+export function allocateMenuHandle() { const handle = nextMenu; nextMenu += 4; return handle; }
+// The system menu's entries' text and the SC_* commands (Windows' English resource, TO RECORD).
+export const systemMenuText = { 0xf120: "&Restore", 0xf010: "&Move", 0xf000: "&Size", 0xf020: "Mi&nimize", 0xf030: "Ma&ximize", 0xf060: "&Close	Alt+F4" };
 const states = new WeakMap();
 
 export function systemMenuState(windows) {
@@ -40,34 +44,13 @@ export function createSystemMenuRegistry(windows) {
     const shared = systemMenuState(windows);
     const liveMenu = handle => {
         const menu = shared.menus.get(handle >>> 0);
-        if (menu && !windows.hasWindow(menu.hwnd)) {
+        if (menu && menu.system && !windows.hasWindow(menu.hwnd)) {
             shared.menus.delete(handle >>> 0);
             shared.byWindow.delete(menu.hwnd);
             return undefined;
         }
         return menu;
     };
-    function getMenuItemInfo(state, entry, handle, item, byPos, info) {
-        const menu = liveMenu(handle);
-        if (!menu) { state.system = invalidMenu; return 0; }
-        const found = byPos ? menu.items[item >>> 0] : menu.items.find(candidate => candidate.id === (item >>> 0));
-        if (!found) { state.system = 1456; return 0; }   // ERROR_MENU_ITEM_NOT_FOUND
-        if ((info >>> 0) === 0) { state.system = 87; return 0; }
-        const view = new DataView(state.memory.buffer, info >>> 0, 48);
-        const size = view.getUint32(0, true), mask = view.getUint32(4, true);
-        if (size !== 48) throw Error("Win32Web: user32!" + entry + " with a MENUITEMINFO of " + size + " bytes is not implemented");
-        if (mask & (0x10 | 0x40 | 0x80))
-            throw Error("Win32Web: user32!" + entry + " for a system menu item's text or bitmap (fMask 0x" + mask.toString(16) + ") is not implemented");
-        if (mask & ~(0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x100))
-            throw Error("Win32Web: user32!" + entry + " with fMask 0x" + mask.toString(16) + " is not implemented");
-        if (mask & 0x100) view.setUint32(8, found.id === 0 ? 0x800 : 0, true);
-        if (mask & 0x1) view.setUint32(12, found.state, true);
-        if (mask & 0x2) view.setUint32(16, found.id, true);
-        if (mask & 0x4) view.setUint32(20, 0, true);
-        if (mask & 0x8) { view.setUint32(24, 0, true); view.setUint32(28, 0, true); }
-        if (mask & 0x20) view.setUint32(32, 0, true);
-        return 1;
-    }
     return {
         "user32!GetSystemMenu"(state, hwnd, revert) {
             hwnd >>>= 0;
@@ -86,18 +69,12 @@ export function createSystemMenuRegistry(windows) {
             }
             if ((windows.getWindowLong(hwnd, -16, () => {}) & systemMenuStyle) === 0) return 0;
             if (existing) return existing.handle;
-            const menu = { handle: nextMenu, hwnd, items: template.map(id => ({ id, state: id === 0 ? 3 : 0 })) };
-            nextMenu += 4;
+            const menu = { handle: allocateMenuHandle(), hwnd, popup: true, system: true,
+                items: template.map(id => ({ id, state: id === 0 ? 3 : 0, type: id === 0 ? 0x800 : 0, text: systemMenuText[id] ?? "", submenu: 0, data: 0 })) };
             shared.menus.set(menu.handle, menu);
             shared.byWindow.set(hwnd, menu);
             return menu.handle;
         },
-        // Win32Web: GetMenuItemInfoW/A over the system menu copy (documented MENUITEMINFO, 48 bytes on wasm32): MIIM_STATE
-        // (the item's MF_GRAYED | MF_DISABLED bits), MIIM_ID, MIIM_SUBMENU (none), MIIM_CHECKMARKS (none), MIIM_DATA (0)
-        // and MIIM_FTYPE (MFT_SEPARATOR for the separator, else MFT_STRING). The items' strings and bitmaps are not
-        // recorded, so MIIM_TYPE, MIIM_STRING and MIIM_BITMAP are named errors.
-        "user32!GetMenuItemInfoW": (state, handle, item, byPos, info) => getMenuItemInfo(state, "GetMenuItemInfoW", handle, item, byPos, info),
-        "user32!GetMenuItemInfoA": (state, handle, item, byPos, info) => getMenuItemInfo(state, "GetMenuItemInfoA", handle, item, byPos, info),
         "user32!EnableMenuItem"(state, handle, item, flags) {
             const menu = liveMenu(handle);
             if (!menu) {

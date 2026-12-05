@@ -33,6 +33,7 @@ import { systemCursorHandle } from "./window-cursor.mjs";
 import { createEditClass } from "./edit-class.mjs";
 import { createProgressClass } from "./progress-class.mjs";
 import { createToolTipClass } from "./tooltip-class.mjs";
+import { createMenuClass, menuHostFor } from "./menu-host.mjs";
 import { createListBoxClass } from "./listbox-class.mjs";
 import { createScrollBarClass } from "./scrollbar-class.mjs";
 import { systemMetric } from "./system-metrics.mjs";
@@ -846,15 +847,23 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
     const arrow = systemCursorHandle(32512);
     const monthCalendar = createMonthCalendarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc,
         paintWindow, parentOf, idOf, style, clientSize, cursor: arrow });
+    // Win32Web: native popup menus' "#32768" windows and sessions (menu-host.mjs), which EDIT's context menu opens.
+    const menus = createMenuClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+        style, clientSize, createWindow, cursor: arrow }, menuHostFor(windows));
+    windows.setSystemMenuOpener?.((hwnd, x, y, keyboard) => {
+        const handle = call("user32!GetSystemMenu", hwnd, 0);
+        if (handle) menus.open(handle, x, y, hwnd, 0, { keyboardCues: keyboard });
+    });
     const classes = [
+        menus.cls,
         { name: "Button", style: 0x4000 | 0x0080 | 0x0008 | 0x0002 | 0x0001, extraBytes: 4, cursor: arrow, procedure: buttonProcedure },
         { name: "Static", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: arrow, procedure: staticProcedure },
         // Lane C3, decision 0167 (Stage 521).
         createEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, windowDC, drawBuffered, cursor: systemCursorHandle(32513) }),
+            parentOf, idOf, style, clientSize, windowDC, drawBuffered, menus, cursor: systemCursorHandle(32513) }),
         // Win32Web: msftedit's rich edit (richedit-class.mjs), on the EDIT engine.
         createRichEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, windowDC, drawBuffered, callFunction, cursor: systemCursorHandle(32513) }),
+            parentOf, idOf, style, clientSize, windowDC, drawBuffered, callFunction, menus, cursor: systemCursorHandle(32513) }),
         // Win32Web: comctl32's progress bar (progress-class.mjs).
         createProgressClass({ windows, call, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             style, clientSize, cursor: arrow }),
@@ -875,7 +884,7 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         createHeaderClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, cursor: arrow, sizeCursor: systemCursorHandle(32644) }),
         createListViewClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),
+            parentOf, idOf, style, clientSize, createWindow, callFunction, cursor: arrow }),
         // Win32Web: comctl32's tree view (treeview-class.mjs).
         createTreeViewClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),

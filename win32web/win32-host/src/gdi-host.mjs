@@ -1696,6 +1696,21 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             windowDCReleased?.(surface);
             return result;
         },
+        // Win32Web: a private window DC (CS_OWNDC, display-context.mjs) keeps its GDI state across
+        // GetDC/BeginPaint; each acquisition points it at the window's current surface, origin and
+        // visible region (as acquireWindowDC takes them).
+        retargetWindowDC(hdc, { surface, origin = [0, 0], visible, readable }) {
+            const dc = dcOf(hdc);
+            if (!dc || dc.memory) throw Error("StandardWasm GDI: retargetWindowDC on a handle that is not a window DC");
+            dc.surface = surface; dc.origin = [...origin]; dc.visible = visible.map(rect => [...rect]);
+            dc.readable = readable?.map(rect => [...rect]);
+            return hdc;
+        },
+        // Paint completion for a window DC that stays alive (a private DC's ReleaseDC or EndPaint).
+        windowDCDone(hdc) {
+            const dc = dcOf(hdc);
+            if (dc && !dc.memory) windowDCReleased?.(dc.surface);
+        },
         // Win32Web: an HRGN's rectangles ([l, t, r, b], canonical bands), or undefined for a handle that is not a
         // region (SetWindowRgn takes a region's shape this way).
         regionRects(hrgn) {

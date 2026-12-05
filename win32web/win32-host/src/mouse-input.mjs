@@ -496,7 +496,11 @@ function createMouseState(windows) {
                     if (present) beginButton(hwnd, hit);
                     return 0;
                 }
-                if (hit === 3) throw Error("StandardWasm: the system menu (WM_NCLBUTTONDOWN on HTSYSMENU) is not implemented by this host");
+                // The system menu box opens the system menu below the window's top-left corner (documented; TO RECORD).
+                if (hit === 3) {
+                    const geometry = windows.getWindowGeometry(hwnd);
+                    windows.openSystemMenu(hwnd, geometry.outer[0] + (geometry.client[0] - geometry.outer[0]), geometry.client[1], false);
+                }
                 return 0;
             case 0x00a3:
                 if (hit === 3) return closeEnabled(windows, hwnd) ? (send(hwnd, sysCommandMessage, 0xf060, lParam), 0) : 0;
@@ -631,6 +635,8 @@ function createMouseState(windows) {
                 const parent = parentOf(hwnd);
                 return parent !== 0 ? send(parent, message, wParam, lParam) : 0;
             }
+            // WM_NCRBUTTONUP asks for a context menu at the point, which a caption turns into the system menu.
+            case 0x00a5: send(hwnd, contextMenu, hwnd, lParam); return 0;
             case rightButtonUp: {
                 const [left, top] = geometry(hwnd).client;
                 send(hwnd, contextMenu, hwnd, pack(low(lParam) + left, high(lParam) + top));
@@ -643,8 +649,7 @@ function createMouseState(windows) {
                 // (documented; Wine's DefWindowProc hit-tests the point, so the keyboard's (-1, -1) does nothing).
                 if ((style(hwnd) & systemMenuStyle) !== 0 && (lParam | 0) !== -1) {
                     const hit = send(hwnd, ncHitTest, 0, lParam);
-                    if (hit === 2 || hit === 3)
-                        throw Error("StandardWasm: the system menu (DefWindowProcW(WM_CONTEXTMENU) on the caption) is not implemented by this host");
+                    if (hit === 2 || hit === 3) windows.openSystemMenu(hwnd, low(lParam), high(lParam), false);
                 }
                 return 0;
             }

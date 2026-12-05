@@ -4615,6 +4615,48 @@ bool InterpCompiler::DisallowTailCall(CORINFO_SIG_INFO* callerSig, CORINFO_SIG_I
     return false;
 }
 
+// Win32Web: on wasm32 a by-value bool argument is an i32 holding 0 or 1, both on the interpreter's stack and
+// natively, where the default marshaling (a 4-byte BOOL, nonzero true) and a one-byte bool widened by the C
+// ABI agree. So an unmanaged calli whose only marshaling is such arguments calls the target as it is, with no
+// stub. Every other element must be one that needs no marshaling: integers, floating point, pointers. A bool
+// return value (a BOOL may be any nonzero value) and char, string, class, struct or byref elements still need
+// a stub, which interpreted code does not support. OpenTK's GL bindings (glVertexAttribPointer's normalized,
+// glUniformMatrix4fv's transpose...) call through such function pointers.
+bool InterpCompiler::CalliMarshalsOnlyBoolArguments(CORINFO_SIG_INFO* sig)
+{
+#ifdef TARGET_WASM
+    auto plain = [](CorInfoType type) {
+        switch (type)
+        {
+            case CORINFO_TYPE_BYTE: case CORINFO_TYPE_UBYTE: case CORINFO_TYPE_SHORT: case CORINFO_TYPE_USHORT:
+            case CORINFO_TYPE_INT: case CORINFO_TYPE_UINT: case CORINFO_TYPE_LONG: case CORINFO_TYPE_ULONG:
+            case CORINFO_TYPE_NATIVEINT: case CORINFO_TYPE_NATIVEUINT: case CORINFO_TYPE_FLOAT: case CORINFO_TYPE_DOUBLE:
+            case CORINFO_TYPE_PTR:
+                return true;
+            default:
+                return false;
+        }
+    };
+    if (sig->retType != CORINFO_TYPE_VOID && !plain(sig->retType))
+        return false;
+    bool anyBool = false;
+    CORINFO_ARG_LIST_HANDLE arg = sig->args;
+    for (unsigned i = 0; i < sig->numArgs; i++, arg = m_compHnd->getArgNext(arg))
+    {
+        CORINFO_CLASS_HANDLE argClass;
+        CorInfoType type = strip(m_compHnd->getArgType(sig, arg, &argClass));
+        if (type == CORINFO_TYPE_BOOL)
+            anyBool = true;
+        else if (!plain(type))
+            return false;
+    }
+    return anyBool;
+#else
+    (void)sig;
+    return false;
+#endif
+}
+
 void InterpCompiler::EmitCalli(bool isTailCall, void* calliCookie, int callIFunctionPointerVar, CORINFO_SIG_INFO* callSiteSig)
 {
     AddIns(isTailCall ? INTOP_CALLI_TAIL : INTOP_CALLI);
@@ -4625,7 +4667,7 @@ void InterpCompiler::EmitCalli(bool isTailCall, void* calliCookie, int callIFunc
     bool isPInvoke = (callConv != CORINFO_CALLCONV_DEFAULT && callConv != CORINFO_CALLCONV_VARARG);
     if (isPInvoke)
     {
-        if (m_compHnd->pInvokeMarshalingRequired(NULL, callSiteSig))
+        if (m_compHnd->pInvokeMarshalingRequired(NULL, callSiteSig) && !CalliMarshalsOnlyBoolArguments(callSiteSig))
         {
             // If we remove this restriction, we should handle the track transitions scenario by forcing a 
             // p/invoke marshaling calli stub even when not needed.

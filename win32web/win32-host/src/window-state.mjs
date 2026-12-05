@@ -1,3 +1,4 @@
+import { keyboardState } from "./keyboard-layout.mjs";
 import { defaultActivationMessage } from "./window-activation.mjs";
 import { getNonClientInsets } from "./window-rect.mjs";
 import { defaultControlMessage } from "./control-colors.mjs";
@@ -42,6 +43,7 @@ export function createWindowState() {
     let focusedWindow = 0;
     let focusChange = 0;
     let messageRoot = 0;
+    let desktopRoot = 0; // the desktop window (GetDesktopWindow), registered when first asked for
     let destroyedWindows = 0;
     // Top-level windows, top first. A new window starts on top (decision 0128's presenter adapter,
     // window-adapter.mjs); activation and ShowWindow reorder and notify through the same list.
@@ -55,7 +57,7 @@ export function createWindowState() {
         zOrder.splice(0, zOrder.length, ...ordered);
     }
     const topLevelListeners = new Set();
-    const isTopLevel = (handle, window) => handle !== messageRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
+    const isTopLevel = (handle, window) => handle !== messageRoot && handle !== desktopRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
     // Listeners run synchronously after the change. One that throws does not stop the others; its
     // error is rethrown once every listener has run.
     function notifyTopLevel(handle, kind) {
@@ -77,6 +79,8 @@ export function createWindowState() {
     // Win32Web: listeners for every message sent to a window procedure (not DispatchMessage of a posted one), before
     // the procedure runs: WH_CALLWNDPROC hooks (window-hooks.mjs).
     const sentListeners = new Set(), retrieveListeners = new Set();
+    let keyboardCapture = 0; // a host menu's window while it holds the keyboard (setKeyboardCapture)
+    let systemMenuOpener = null;
     function notifyObservers(handle, message, wparam, lparam) {
         const observers = messageObservers.get(handle >>> 0);
         if (observers) for (const observe of [...observers]) observe(message >>> 0, wparam, lparam);
@@ -525,7 +529,7 @@ export function createWindowState() {
         topLevelWindows() {
             const handles = [];
             for (const [handle, window] of windows)
-                if (handle !== messageRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0) handles.push(handle);
+                if (handle !== messageRoot && handle !== desktopRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0) handles.push(handle);
             return handles;
         },
         isWindowVisible(handle) {
@@ -603,6 +607,19 @@ export function createWindowState() {
             for (const window of windows.values())
                 if ((window.style & childStyle) !== 0 && (window.attributes.parent >>> 0) === parent) return true;
             return false;
+        },
+        // Win32Web: the desktop window (documented: WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN over the
+        // screen), the parent GetAncestor(GA_PARENT) reports for a top-level window. It is not among the top-level
+        // windows, takes no input and paints nothing; messages to it go nowhere (TO RECORD: what Windows' desktop
+        // window procedure answers).
+        getDesktopWindow() {
+            if (desktopRoot === 0) {
+                desktopRoot = register(0x96000000 | 0, () => 0, { desktop: true });
+                const size = [displayCapabilities?.[8] ?? 0, displayCapabilities?.[10] ?? 0];
+                const rect = [0, 0, ...size];
+                windows.get(desktopRoot).geometry = { outer: rect, client: [...rect] };
+            }
+            return desktopRoot;
         },
         getMessageRoot() {
             // Windows resolves HWND_MESSAGE to a real hidden parent before
@@ -714,6 +731,16 @@ export function createWindowState() {
         notifyMessageObservers(handle, message, wparam, lparam) {
             notifyObservers(handle, message, wparam, lparam);
         },
+        // Win32Web: while a host menu is open (menu-host.mjs) the keyboard goes to its window, as Windows' menu
+        // loop takes every key without moving the focus. 0 when no menu holds the keyboard.
+        setKeyboardCapture(handle) { keyboardCapture = handle >>> 0; },
+        // Win32Web: opens a window's system menu at a screen point (system-classes.mjs supplies it; menu-host.mjs).
+        setSystemMenuOpener(open) { systemMenuOpener = open; },
+        openSystemMenu(handle, x, y, keyboard) {
+            if (!systemMenuOpener) throw new Error("StandardWasm: the system menu needs the launch's system classes");
+            systemMenuOpener(handle >>> 0, x, y, keyboard);
+        },
+        keyboardCapture() { return keyboardCapture && windows.has(keyboardCapture) ? keyboardCapture : 0; },
         // Adds an observer of hwnd's messages; returns the function that removes it.
         observeWindowMessages(handle, observer) {
             const key = handle >>> 0;
@@ -789,7 +816,11 @@ export function createWindowState() {
                 case -16: case -20: {
                     const isStyle = index === -16;
                     const previous = isStyle ? window.style | 0 : window.attributes.extendedStyle | 0;
-                    if (isStyle && ((previous ^ value) & childStyle) !== 0)
+                    // Win32Web: adding WS_CHILD to a hidden top-level window that SetParent gave a parent makes it
+                    // that parent's child (window-geometry.mjs SetParent). Every other WS_CHILD change is not implemented.
+                    const adopted = isStyle && (value & childStyle) !== 0 && (previous & childStyle) === 0 && (previous & 0x10000000) === 0 &&
+                        windows.has(window.attributes.parent >>> 0) && (window.attributes.parent >>> 0) !== messageRoot;
+                    if (isStyle && ((previous ^ value) & childStyle) !== 0 && !adopted)
                         throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) changing WS_CHILD is not implemented by this host");
                     if (!memory) throw new Error("StandardWasm: SetWindowLongW(GWL_STYLE) needs the guest memory");
                     // One scratch page for the STYLESTRUCT, kept; a nested style change inside the messages
@@ -804,6 +835,16 @@ export function createWindowState() {
                     if (!windows.has(handle >>> 0)) return previous;
                     const final = new DataView(memory.buffer).getInt32(at + 4, true);
                     if (isStyle) window.style = final; else window.attributes.extendedStyle = final;
+                    if (adopted && (final & childStyle) !== 0 && zOrder.includes(handle >>> 0)) {
+                        // It leaves the top-level z-order and goes to the top of its parent's children.
+                        zOrder.splice(zOrder.indexOf(handle >>> 0), 1);
+                        window.attributes.owner = 0;
+                        let top = 0;
+                        for (const other of windows.values())
+                            if (other !== window && (other.style & childStyle) !== 0 && other.attributes.parent === window.attributes.parent) top = Math.min(top, other.order);
+                        window.order = top - 1;
+                        notifyTopLevel(handle >>> 0, "destroy");
+                    }
                     new DataView(memory.buffer).setInt32(at + 4, final, true);
                     window.dispatch?.(0x007d, index >>> 0, at); // WM_STYLECHANGED
                     return previous;
@@ -1151,18 +1192,48 @@ export function createDefaultWindowProcedure(memory, windows) {
         const uiState = defaultUiStateMessage(windows, hwnd, message, wparam >>> 0, lparam | 0,
             (target, m, w, l) => windows.dispatchWindowMessage(target, m, w, l));
         if (uiState !== undefined) return uiState;
-        // Win32Web: WM_KEYDOWN, WM_KEYUP and WM_CHAR do nothing by default (the EDIT recording answers WM_KEYUP
-        // 0); F10 alone is DefWindowProc's menu key (SC_KEYMENU on its release), which is not implemented.
-        if (message === 0x0100 || message === 0x0101 || message === 0x0102) {
-            if (message !== 0x0102 && (wparam & 0xffff) === 0x79) throw new Error("StandardWasm: DefWindowProc's F10 menu key (SC_KEYMENU) is not implemented.");
+        // Win32Web: WM_KEYDOWN, WM_KEYUP and WM_CHAR do nothing by default (the EDIT recording answers WM_KEYUP 0),
+        // except that releasing the Menu key (VK_APPS) asks for a context menu: WM_CONTEXTMENU(hwnd, -1) (documented;
+        // Wine's DefWindowProc).
+        if (message === 0x0101 && (wparam & 0xffff) === 0x5d) { windows.dispatchWindowMessage(hwnd, 0x007b, hwnd, -1); return 0; }
+        if (message === 0x0100 || message === 0x0101 || message === 0x0102) return 0;
+        // Win32Web (documented; Wine's DefWindowProc, TO RECORD): the system keys. Alt+F4 sends the top-level window
+        // WM_SYSCOMMAND(SC_CLOSE). Alt+Space (WM_SYSCHAR ' ') sends WM_SYSCOMMAND(SC_KEYMENU, ' '), which opens the
+        // system menu. Releasing Alt or F10 alone, and Alt with another letter, would activate a menu bar's mnemonic
+        // (SC_KEYMENU); the host's windows have no menu bar (SetMenu with a menu is a named error), so nothing happens.
+        if (message === 0x0104) { // WM_SYSKEYDOWN
+            // Shift+F10 asks for a context menu, Shift+Escape opens the system menu (documented; Wine's DefWindowProc).
+            const shift = keyboardState(windows)[0x10] & 0x80;
+            if ((wparam & 0xffff) === 0x79 && shift) { windows.dispatchWindowMessage(hwnd, 0x007b, hwnd, -1); return 0; }
+            if ((wparam & 0xffff) === 0x73 && (lparam & (1 << 29))) {
+                let top = hwnd >>> 0;
+                while (windows.getWindowLong(top, -16, () => {}) & childStyle) top = windows.getWindowAttributes(top).parent >>> 0;
+                windows.dispatchWindowMessage(top, 0x0112, 0xf060, 0);
+            }
+            return 0;
+        }
+        if (message === 0x0105) return 0; // WM_SYSKEYUP
+        if (message === 0x0106) { // WM_SYSCHAR
+            if ((wparam & 0xffff) === 0x20) {
+                let top = hwnd >>> 0;
+                while (windows.getWindowLong(top, -16, () => {}) & childStyle) top = windows.getWindowAttributes(top).parent >>> 0;
+                windows.dispatchWindowMessage(top, 0x0112, 0xf100, 0x20);
+            }
             return 0;
         }
         // Win32Web: WM_HSCROLL and WM_VSCROLL are notifications to the window that owns the bar; DefWindowProc
         // does nothing with them and answers 0 (documented).
         if (message === 0x0114 || message === 0x0115) return 0;
+        // WM_GETDLGCODE (no special keys wanted) and the owner-draw messages a parent did not handle (WM_DRAWITEM,
+        // WM_MEASUREITEM, WM_DELETEITEM, WM_COMPAREITEM) answer 0 (documented).
+        if (message === 0x0087 || message === 0x002b || message === 0x002c || message === 0x002d || message === 0x0039) return 0;
         // The clipboard's notifications to its owner and listeners: WM_RENDERFORMAT, WM_RENDERALLFORMATS,
         // WM_DESTROYCLIPBOARD and WM_CLIPBOARDUPDATE do nothing by default and answer 0 (documented).
         if (message === 0x0305 || message === 0x0306 || message === 0x0307 || message === 0x031d) return 0;
+        // The menu loop's notifications (WM_INITMENU, WM_INITMENUPOPUP, WM_MENUSELECT, WM_MENUCHAR (MNC_IGNORE),
+        // WM_ENTERIDLE, WM_UNINITMENUPOPUP, WM_ENTERMENULOOP, WM_EXITMENULOOP) answer 0 (documented).
+        if (message === 0x0116 || message === 0x0117 || message === 0x011f || message === 0x0120 || message === 0x0121 ||
+            message === 0x0125 || message === 0x0211 || message === 0x0212) return 0;
         // Win32Web: WM_SETREDRAW (documented; Wine's DefWindowProc): FALSE clears WS_VISIBLE without hiding
         // the window, so nothing repaints it, and TRUE sets it again without a repaint (the caller
         // invalidates). TO RECORD: Windows also validates the window and its children on FALSE.
