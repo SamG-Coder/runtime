@@ -695,6 +695,21 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             const dc = dcOf(hdc);
             if (!dc) return clrInvalid;
             const target = dc.memory ? objectOf(dc.state.bitmap) : null;
+            // Win32Web: a monochrome (1-bpp) target has two colors, black and white; the nearest of them by RGB
+            // distance (WinForms asks this of a DC over a 1-bpp bitmap). TO RECORD: Windows' choice for a color
+            // equally far from both, and its handling of PALETTEINDEX here (this answers the indexed entry's nearest).
+            if (target && target.bitsPerPixel === 1) {
+                let rgb = color & 0xffffff;
+                if (color >>> 24 === 1) {
+                    const entries = objectOf(dc.state.palette)?.entries, index = color & 0xffff;
+                    if (!entries || index >= entries.length) throw Error("StandardWasm gdi32!GetNearestColor: palette index " + index + " is outside the DC palette");
+                    rgb = entries[index] & 0xffffff;
+                } else if (color >>> 24 !== 0 && color >>> 24 !== 2)
+                    throw Error("StandardWasm gdi32!GetNearestColor: COLORREF 0x" + (color >>> 0).toString(16) + " is not implemented");
+                const r = rgb & 0xff, g = rgb >>> 8 & 0xff, b = rgb >>> 16 & 0xff;
+                const toBlack = r * r + g * g + b * b, toWhite = (255 - r) ** 2 + (255 - g) ** 2 + (255 - b) ** 2;
+                return toWhite < toBlack ? 0xffffff : 0;
+            }
             if (target && target.bitsPerPixel !== 32)
                 throw Error("StandardWasm gdi32!GetNearestColor: a " + target.bitsPerPixel + "-bpp target is not implemented");
             const flags = color >>> 24;
