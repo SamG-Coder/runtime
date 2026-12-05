@@ -11,6 +11,8 @@
     <WinDesktop>$(RepoRoot).dotnet\shared\Microsoft.WindowsDesktop.App\12.0.0-alpha.1.26557.102\</WinDesktop>
   </PropertyGroup>
   <ItemGroup>
+    <!-- tools/Win32Recorder is a separate Windows program (records the host's reference values). -->
+    <Compile Remove="tools\**" />
     <Reference Include="System.Windows.Forms" HintPath="$(WinDesktop)System.Windows.Forms.dll" />
     <Reference Include="System.Windows.Forms.Primitives" HintPath="$(WinDesktop)System.Windows.Forms.Primitives.dll" />
     <Reference Include="System.Drawing.Common" HintPath="$(WinDesktop)System.Drawing.Common.dll" />

@@ -16,6 +16,16 @@ const { createWindowClassQueries } = await import(base + 'window-class-queries.m
 const { createGdiHost } = await import(base + 'gdi-host.mjs');
 const { createGdiPalettes } = await import(base + 'gdi-palettes.mjs');
 const { createUxThemeHost } = await import(base + 'uxtheme-host.mjs');
+const { createGdiplusHost } = await import(base + 'gdiplus-host.mjs');
+const { createGdiplusCodecs } = await import(base + 'gdiplus-codecs.mjs');
+const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
+const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
+const { createIconHost } = await import(base + 'icon-host.mjs');
+const { useIconImages } = await import(base + 'window-cursor.mjs');
+const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
+const { createPresenterSource } = await import(base + 'presenter.mjs');
+const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs');
+const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
 const { windowsScalars, windowsClock, normalizeDll } = await import('/sw/scripts/native-imports.mjs');
@@ -24,7 +34,7 @@ const { registerDesktopSystemModules } = await import(base + 'desktop-system-mod
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
 const { addSystemMetrics, systemMetric } = await import(base + 'system-metrics.mjs');
 
-export function createWin32Bridge({ log } = {}) {
+export function createWin32Bridge({ log, desktop } = {}) {
     const rt = globalThis.win32Runtime;
     if (!rt) throw Error('win32Runtime was not published (native/win32runtime.c)');
     // The hosts read memory.buffer and reserve space with memory.grow(pages). Give them the runtime's
@@ -99,9 +109,34 @@ export function createWin32Bridge({ log } = {}) {
     Object.assign(registry, gdi.registry);
     windows.useGdi(gdi);
     Object.assign(registry, createUxThemeHost({ gdi, appThemed: true, dpi: 96, windows }).registry);
+    // Presenting: each visible top-level window's surface goes to a canvas in `desktop` (StandardWasm's
+    // presenter, decision 0128). EndPaint and ReleaseDC are the paint completion points. The app runs on
+    // the page's thread here, so the presenter's messages go straight to the view.
+    if (desktop) {
+        const view = createPresenterView(desktop);
+        const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
+        gdi.onWindowDCReleased(surface => { presenter.surfaceReleased(surface); presenter.flush(); });
+    }
+    // Icons (LoadIconW, CreateIconFromResourceEx...) and memory streams. No module images yet: an
+    // hInstance-relative icon lookup fails with the host's named error.
+    const icons = createIconHost({ gdi, moduleImage: () => undefined });
+    useIconImages(windows, icons.iconImage);
+    Object.assign(registry, icons.registry);
+    Object.assign(registry, createMemoryStreams().registry);
+    // GDI+ on the same GDI host, with stage 74's extensions. No guest-callback bridge yet: calling a
+    // managed COM object's vtable from GDI+ (Image.FromStream's IStream) fails with the host's named error.
+    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage,
+        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { addSystemMetrics, systemMetric });
 
+    // user32.dll's exports through GetProcAddress are the same functions its P/Invokes reach, as on
+    // Windows: WinForms takes DefWindowProcW's address as every window's default procedure. (Without
+    // this, win32-host registers a creation-only default procedure for GetProcAddress.)
+    libraries.registerLibrary('user32.dll', new Map([['DefWindowProcW', {
+        signature: 'stdcall:i32(p32,u32,u32,i32)',
+        invoke: (hwnd, message, wParam, lParam) => registry['user32!DefWindowProcW'](errors, hwnd, message, wParam, lParam),
+    }]]), true);
     const win32 = createWin32Host(memory, 'C:\\StandardWasm\\App\\App.exe', [], windows, errors, libraries,
         undefined, undefined, true, undefined, undefined, gdi);
     win32.useNativeRegistry?.(registry);

@@ -21,11 +21,11 @@ try {
     await dotnet.withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
     log(`[startup] runtime ready after ${Math.round(performance.now() - t0)} ms`);
     const { createWin32Bridge } = await import('./win32-adapter.mjs');
-    bridge = createWin32Bridge({ log });
+    bridge = createWin32Bridge({ log, desktop: document.getElementById('desktop') });
     const code = await dotnet.run();
     log(`== exit ${code}`);
 } catch (err) { log('== threw: ' + (err?.stack ?? err)); }
 log(`host calls: ${calls.length}`);
-for (const c of calls.slice(-10)) log(`  ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
+for (const c of calls.slice(-90)) log(`  ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
 if (bridge) log('missing: ' + [...bridge.missing.keys()].join(', '));
 window.__probeDone = true;

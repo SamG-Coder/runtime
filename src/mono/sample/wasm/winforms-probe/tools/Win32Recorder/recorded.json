@@ -1,0 +1,92 @@
+{
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "dpiForSystem": 96,
+  "nonClientMetrics": {
+    "bytesBase64": "\u002BAEAAAEAAAARAAAAEQAAACQAAAAWAAAA9P///wAAAAAAAAAAAAAAAJABAAAAAAABAAAAAFMAZQBnAG8AZQAgAFUASQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWAAAAFgAAAPT///8AAAAAAAAAAAAAAACQAQAAAAAAAQAAAABTAGUAZwBvAGUAIABVAEkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEwAAABMAAAD0////AAAAAAAAAAAAAAAAkAEAAAAAAAEAAAAAUwBlAGcAbwBlACAAVQBJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPT///8AAAAAAAAAAAAAAACQAQAAAAAAAQAAAABTAGUAZwBvAGUAIABVAEkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9P///wAAAAAAAAAAAAAAAJABAAAAAAABAAAAAFMAZQBnAG8AZQAgAFUASQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAA",
+    "iBorderWidth": 1,
+    "iScrollWidth": 17,
+    "iScrollHeight": 17,
+    "iCaptionWidth": 36,
+    "iCaptionHeight": 22,
+    "lfCaptionFont": {
+      "lfHeight": -12,
+      "lfWidth": 0,
+      "lfWeight": 400,
+      "lfItalic": 0,
+      "lfCharSet": 1,
+      "lfQuality": 0,
+      "lfFaceName": "Segoe UI"
+    },
+    "iSmCaptionWidth": 22,
+    "iSmCaptionHeight": 22,
+    "lfSmCaptionFont": {
+      "lfHeight": -12,
+      "lfWidth": 0,
+      "lfWeight": 400,
+      "lfItalic": 0,
+      "lfCharSet": 1,
+      "lfQuality": 0,
+      "lfFaceName": "Segoe UI"
+    },
+    "iMenuWidth": 19,
+    "iMenuHeight": 19,
+    "lfMenuFont": {
+      "lfHeight": -12,
+      "lfWidth": 0,
+      "lfWeight": 400,
+      "lfItalic": 0,
+      "lfCharSet": 1,
+      "lfQuality": 0,
+      "lfFaceName": "Segoe UI"
+    },
+    "lfStatusFont": {
+      "lfHeight": -12,
+      "lfWidth": 0,
+      "lfWeight": 400,
+      "lfItalic": 0,
+      "lfCharSet": 1,
+      "lfQuality": 0,
+      "lfFaceName": "Segoe UI"
+    },
+    "lfMessageFont": {
+      "lfHeight": -12,
+      "lfWidth": 0,
+      "lfWeight": 400,
+      "lfItalic": 0,
+      "lfCharSet": 1,
+      "lfQuality": 0,
+      "lfFaceName": "Segoe UI"
+    },
+    "iPaddedBorderWidth": 4
+  },
+  "highContrastFlags": 126,
+  "singleValueParameters": {
+    "0x1042": 1,
+    "SPI_GETCLIENTAREAANIMATION": 1,
+    "0x100a": 0,
+    "SPI_GETKEYBOARDCUES": 0,
+    "0x2006": 1,
+    "SPI_GETCARETWIDTH": 1,
+    "0x200e": 1,
+    "SPI_GETFOCUSBORDERWIDTH": 1,
+    "0x2010": 1,
+    "SPI_GETFOCUSBORDERHEIGHT": 1
+  },
+  "systemMetrics": {
+    "0": 2560,
+    "1": 1440,
+    "59": 2580,
+    "60": 1460,
+    "5": 1,
+    "6": 1,
+    "7": 3,
+    "8": 3,
+    "32": 4,
+    "33": 4,
+    "92": 4,
+    "76": 0,
+    "77": 0,
+    "78": 2560,
+    "79": 1440
+  }
+}

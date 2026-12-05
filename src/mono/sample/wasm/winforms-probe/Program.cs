@@ -58,11 +58,19 @@ static class Program
             GC.KeepAlive(mixed);
             return $"{r} (expected {5000000000L / 1000000 + 1.5f + 2.25 + -7})";
         });
-        Step("non-blittable delegate is refused clearly", () => Marshal.GetFunctionPointerForDelegate(new Func<string, int>(s => s.Length)));
+        Step("non-blittable delegate is refused clearly", () =>
+        {
+            try { Marshal.GetFunctionPointerForDelegate(new Func<string, int>(s => s.Length)); }
+            catch (NotSupportedException e) { return "refused: " + e.Message; }
+            throw new InvalidOperationException("a non-blittable delegate became a function pointer");
+        });
         Step("load System.Windows.Forms", () => typeof(Form).Assembly.FullName);
         Step("Color/Rectangle (managed)", () => Rectangle.Inflate(new Rectangle(0, 0, 10, 10), 2, 2));
         Step("Application.EnableVisualStyles", () => { Application.EnableVisualStyles(); return "done"; });
         Step("Application.SetCompatibleTextRenderingDefault", () => { Application.SetCompatibleTextRenderingDefault(false); return "done"; });
+        // An exception in a window procedure goes to Application.ThreadException (WinForms' default would
+        // open ThreadExceptionDialog). Report it, so the probe shows the first failure rather than the dialog's.
+        Application.ThreadException += (_, e) => Console.WriteLine("ThreadException: " + e.Exception);
         Form form = null;
         Step("new Form()", () => { form = new Form { Text = "Hello from WinWAM", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
@@ -73,6 +81,9 @@ static class Program
         });
         Step("form.Handle (CreateWindowEx + WNDPROC)", () => $"0x{form.Handle:x}");
         Step("form.Show()", () => { form.Show(); return form.Visible; });
+        // One pass of the message loop: WM_PAINT for the form and its controls (Application.Run's loop
+        // would block the page's thread; this probe runs on it).
+        Step("Application.DoEvents (paint)", () => { Application.DoEvents(); return "done"; });
         return 0;
     }
 }
