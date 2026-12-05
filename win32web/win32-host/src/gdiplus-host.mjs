@@ -1568,6 +1568,15 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             writeUint(state, "GdipCreateRegionRect", out, mint({ kind: "region", shape: { rect: [x, y, width, height] } }));
             return Ok;
         }),
+        // Win32Web: GdipCreateRegionHrgn: a GDI region's rectangles (disjoint, integer) as the polygons transformed regions use;
+        // their pixel-centre membership is the GDI region's pixels. A handle that is not a region is InvalidParameter.
+        GdipCreateRegionHrgn: entry("GdipCreateRegionHrgn", (state, hrgn, out) => {
+            const rects = gdi?.regionRects(hrgn >>> 0);
+            if (!rects || (out >>> 0) === 0) return InvalidParameter;
+            const polygons = rects.map(([l, t, r, b]) => [[l, t], [r, t], [r, b], [l, b]]);
+            writeUint(state, "GdipCreateRegionHrgn", out, mint({ kind: "region", shape: { polygons } }));
+            return Ok;
+        }),
         // Win32Web: a region from a path: its figures, flattened (Bezier tolerance 1/4 pixel, as fills flatten them),
         // become polygons, the shape transformed regions already use, with their even-odd pixel membership. TO RECORD:
         // GDI+'s own scan conversion of a path region (curves, edge pixels) is not measured. A winding-fill path,

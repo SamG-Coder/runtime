@@ -260,6 +260,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
     }
 
     function visibleRegion(dc) {
+        // Win32Web: while a window prints itself (WM_PRINT, withDeviceOrigin) the DC reaches only that window's part.
+        if (dc.printBounds) return dc.printBounds;
         return dc.memory ? Region.rectRegion(...deviceBounds(dc)) : dc.visible;
     }
 
@@ -1696,6 +1698,19 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         acquireWindowDC({ surface, origin = [0, 0], visible, readable, screen }) {
             return createDc(false, { surface, origin: [...origin], visible: visible.map(rect => [...rect]),
                 readable: readable?.map(rect => [...rect]), screen: screen && [...screen] });
+        },
+        // Win32Web: runs body with hdc's device origin moved by [dx, dy] and its reach narrowed to bounds (in the moved
+        // device coordinates), then restores both; nests. The viewport and window origins the app reads are unchanged,
+        // as DefWindowProc's WM_PRINT leaves them (recorded: GetViewportOrgEx (0, 0), GetClipBox the client area).
+        withDeviceOrigin(hdc, [dx, dy], bounds, body) {
+            const dc = dcOf(hdc);
+            if (!dc) return body();
+            const saved = { origin: dc.origin, printBounds: dc.printBounds };
+            const [ox, oy] = dc.origin ?? [0, 0];
+            const reach = Region.offsetRegion(visibleRegion(dc), -dx, -dy);
+            dc.origin = [ox + dx, oy + dy];
+            dc.printBounds = Region.intersectRegions(reach, [bounds]);
+            try { return body(); } finally { dc.origin = saved.origin; dc.printBounds = saved.printBounds; }
         },
         releaseWindowDC(hdc) {
             const dc = dcOf(hdc);
