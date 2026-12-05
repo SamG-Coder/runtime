@@ -91,6 +91,153 @@ export function unpremultiplyArgb(pargb) {
     return pack(a, unpremultiplyChannel(pargb >>> 16 & 0xff, a), unpremultiplyChannel(pargb >>> 8 & 0xff, a), unpremultiplyChannel(pargb & 0xff, a));
 }
 
+// ---------------------------------------------------------------- HighQualityBilinear and HighQualityBicubic
+//
+// DrawImage with InterpolationMode HighQualityBilinear (6) and HighQualityBicubic (7), as 64-bit
+// gdiplus.dll 10.0.26100 draws them, measured with tools/GdiPlusRecorder (35430 recorded draws, every one
+// replayed bit for bit by tools/GdiPlusRecorder/verify-highquality.mjs). GdipGetInterpolationMode reads
+// Default and LowQuality back as Bilinear (3) and HighQuality as HighQualityBicubic (7); the managed
+// HighQualityBilinear and HighQualityBicubic values read back unchanged as 6 and 7. 32-bit gdiplus.dll
+// rounds some channels differently (1264 of the 35430 draws differ); 64-bit is the reference.
+//
+// Measured scope: whole-pixel device destinations (any whole-pixel position), whole source sizes, any
+// source offsets, no ImageAttributes; 32bppARGB, 32bppPARGB, 32bppRGB and 24bppRGB sources. drawImage
+// throws a named error outside it (PixelOffsetMode Half and HighQuality shift the destination by half a
+// pixel).
+//
+// The measured algorithm:
+// - Filtering runs on premultiplied pixels (ARGB sources are premultiplied as premultiplyArgb does).
+//   Pixels outside the source image read as transparent black, so edges fade; pixels outside the source
+//   rectangle but inside the image are read.
+// - It is separable: a horizontal pass over every source row into an intermediate of destination width,
+//   then a vertical pass. Each pass rounds half up to an integer and clamps alpha to 0..255 and each
+//   color to 0..alpha, so the intermediate is 8-bit premultiplied too.
+// - Coordinates are 16.16 fixed point. With scale s = source size / destination size, destination pixel
+//   x samples at u = round(offset * 65536) + x * round(s * 65536) (a stepped sum, so the rounding of the
+//   step accumulates), where source pixel j's center is j * 65536: centers map to centers with no
+//   half-pixel shift (PixelOffsetMode None).
+// - The kernel is K (a tent of radius 1 for HighQualityBilinear, the cubic convolution kernel with
+//   a = -1 and radius 2 for HighQualityBicubic) stretched by max(1, s) and integrated over each source
+//   pixel's one-pixel box: the weight of source pixel j is C(hi) - C(lo), where C is K's integral and lo,
+//   hi are the box edges in kernel units of 1/128, floor((j * 65536 - u -/+ 32768) * r / 2^25). r is the
+//   destination-per-source ratio in 16.16: 65536 when enlarging (s <= 1); when shrinking,
+//   round(2^32 / round(s * 65536)) for HighQualityBilinear and 2 * round(32768 * dst / src) for
+//   HighQualityBicubic. These roundings decide which 1/128 step an edge lands in when it falls on one
+//   exactly (offset sweeps over 17 downscale ratios pin them; nothing else fits all of them).
+// - Weights are 16.16 integers. The tent's integral is exact at 1/128 steps: C(n) = 2 (n + 128)^2 for
+//   -128 <= n <= 0 and 65536 - 2 (128 - n)^2 for 0 <= n <= 128. The cubic's is a running sum of kernel
+//   samples taken at the right end of each 1/128 step, round(65536 * sum(K(i / 128) / 128, i <= n)),
+//   which is not symmetric, and the drawings are not either.
+// - An unscaled draw whose source offsets are both within 1/64 of whole pixels is a plain copy at the
+//   rounded offsets (exactly 1/64 above a negative whole pixel is filtered, measured for offsets -2..2).
+//   Any other unscaled draw is filtered like the rest, so it blurs.
+const hqStep = 65536, hqHalf = 32768;
+function highQualityCubicKernel(t) {
+    const a = -1;
+    t = Math.abs(t);
+    return t < 1 ? (a + 2) * t ** 3 - (a + 3) * t * t + 1 : t < 2 ? a * t ** 3 - 5 * a * t * t + 8 * a * t - 4 * a : 0;
+}
+// The cubic's 16.16 running integral at n / 128 kernel units, n = -256..256 (index n + 256).
+const highQualityCubicIntegral = (() => {
+    const table = new Int32Array(513);
+    let sum = 0;
+    for (let i = -256; i < 256; i++) {
+        sum += highQualityCubicKernel((i + 1) / 128) / 128;
+        table[i + 257] = Math.round(sum * 65536);
+    }
+    return table;
+})();
+function highQualityIntegral(mode, n) {
+    if (mode === 6) {
+        if (n <= -128) return 0;
+        if (n >= 128) return 65536;
+        return n <= 0 ? 2 * (n + 128) * (n + 128) : 65536 - 2 * (128 - n) * (128 - n);
+    }
+    return highQualityCubicIntegral[Math.max(-256, Math.min(256, n)) + 256];
+}
+
+// The taps of one axis: for each destination pixel, the first source index and the 16.16 weights.
+function highQualityTaps(mode, offset, srcSize, dstSize) {
+    const step = Math.round(srcSize / dstSize * hqStep);
+    const shrinking = srcSize > dstSize;
+    const ratio = !shrinking ? hqStep : mode === 6 ? Math.round(2 ** 32 / step) : 2 * Math.round(32768 * dstSize / srcSize);
+    // The kernel's reach in source pixels, plus the half-pixel box and a margin.
+    const reach = Math.ceil((mode === 6 ? 1 : 2) * Math.max(1, srcSize / dstSize)) + 2;
+    const taps = [];
+    let u = Math.round(offset * hqStep);
+    for (let x = 0; x < dstSize; x++, u += step) {
+        const first = Math.floor(u / hqStep) - reach, weights = [];
+        for (let j = first; j <= first + 2 * reach; j++) {
+            const d = j * hqStep - u;
+            // Exact in doubles: |d * ratio| stays far below 2^53.
+            const lo = Math.floor((d - hqHalf) * ratio / 2 ** 25), hi = Math.floor((d + hqHalf) * ratio / 2 ** 25);
+            weights.push(highQualityIntegral(mode, hi) - highQualityIntegral(mode, lo));
+        }
+        taps.push({ first, weights });
+    }
+    return taps;
+}
+
+// Rounds a 16.16 premultiplied sum to a pixel: half up, alpha clamped to 0..255, colors to 0..alpha.
+function highQualityPixel(acc) {
+    const a = Math.min(255, Math.max(0, Math.floor((acc[0] + hqHalf) / hqStep)));
+    const channel = v => Math.min(a, Math.max(0, Math.floor((v + hqHalf) / hqStep)));
+    return pack(a, channel(acc[1]), channel(acc[2]), channel(acc[3]));
+}
+
+// Whether an unscaled HighQuality draw is a plain copy, and at which whole-pixel source offsets.
+export function highQualityCopyOffsets([sx, sy, sw, sh], dstWidth, dstHeight) {
+    if (sw !== dstWidth || sh !== dstHeight) return null;
+    const snap = offset => {
+        const n = Math.round(offset), d = offset - n;
+        return Math.abs(d) < 1 / 64 || d === -1 / 64 || (d === 1 / 64 && n >= 0) ? n : null;
+    };
+    const x = snap(sx), y = snap(sy);
+    return x === null || y === null ? null : [x, y];
+}
+
+// Resamples premultiplied 0xAARRGGBB pixels (width x height, row-major) from the source rectangle to
+// dstWidth x dstHeight with HighQualityBilinear (6) or HighQualityBicubic (7), as described above.
+export function highQualityResample(mode, pixels, width, height, [sx, sy, sw, sh], dstWidth, dstHeight) {
+    if (mode !== 6 && mode !== 7) throw Error("highQualityResample: InterpolationMode " + mode + " is not a HighQuality mode");
+    const across = highQualityTaps(mode, sx, sw, dstWidth), down = highQualityTaps(mode, sy, sh, dstHeight);
+    // Horizontal pass, only over the source rows the vertical taps reach (rows outside the image are
+    // transparent and need no pass).
+    const rows = new Map();
+    const rowOf = i => {
+        let row = rows.get(i);
+        if (row) return row;
+        row = new Uint32Array(dstWidth);
+        for (let x = 0; x < dstWidth; x++) {
+            const { first, weights } = across[x], acc = [0, 0, 0, 0];
+            for (let k = 0; k < weights.length; k++) {
+                const j = first + k, w = weights[k];
+                if (w === 0 || j < 0 || j >= width) continue;
+                const p = pixels[i * width + j];
+                acc[0] += w * (p >>> 24); acc[1] += w * (p >>> 16 & 0xff); acc[2] += w * (p >>> 8 & 0xff); acc[3] += w * (p & 0xff);
+            }
+            row[x] = highQualityPixel(acc);
+        }
+        rows.set(i, row);
+        return row;
+    };
+    const out = new Uint32Array(dstWidth * dstHeight);
+    for (let y = 0; y < dstHeight; y++) {
+        const { first, weights } = down[y];
+        for (let x = 0; x < dstWidth; x++) {
+            const acc = [0, 0, 0, 0];
+            for (let k = 0; k < weights.length; k++) {
+                const i = first + k, w = weights[k];
+                if (w === 0 || i < 0 || i >= height) continue;
+                const p = rowOf(i)[x];
+                acc[0] += w * (p >>> 24); acc[1] += w * (p >>> 16 & 0xff); acc[2] += w * (p >>> 8 & 0xff); acc[3] += w * (p & 0xff);
+            }
+            out[y * dstWidth + x] = highQualityPixel(acc);
+        }
+    }
+    return out;
+}
+
 export function createGdiplusImages(context) {
     const { entry, withGraphics, objectOf, mint, release, view, writeInt, writeUint, writeFloat, readInts, deviceMatrix,
         pixelShift, targetBounds, clipTest, gdi, Raster, status: { Ok, InvalidParameter, OutOfMemory, WrongState } } = context;
@@ -325,16 +472,45 @@ export function createGdiplusImages(context) {
         if (x1 < x0 || y1 < y0)
             throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing is not implemented");
         const scaleX = sw / (right - left), scaleY = sh / (bottom - top);
-        const identity = scaleX === 1 && scaleY === 1 && Number.isInteger(left) && Number.isInteger(top) && Number.isInteger(sx) && Number.isInteger(sy);
+        let identity = scaleX === 1 && scaleY === 1 && Number.isInteger(left) && Number.isInteger(top) && Number.isInteger(sx) && Number.isInteger(sy);
         const mode = graphics.interpolation;
         const nearest = mode === 5;
         const bilinear = mode === 3;   // Default, LowQuality and Bilinear read back as 3
-        if (!identity && !nearest && !bilinear)
+        const highQuality = mode === 6 || mode === 7;
+        if (highQuality && !identity && Number.isInteger(left) && Number.isInteger(top)) {
+            // An unscaled HighQuality draw within 1/64 pixel of whole source offsets is a plain copy (measured).
+            const copy = highQualityCopyOffsets([sx, sy, sw, sh], right - left, bottom - top);
+            if (copy) { [sx, sy] = copy; identity = true; }
+        }
+        const describe = () => " (source " + [sx, sy, sw, sh].join(",") + " to device " + [left, top, right - left, bottom - top].join(",") + ")";
+        if (highQuality && !identity) {
+            // The measured HighQuality filters (see highQualityResample) cover whole-pixel device
+            // destinations, whole source sizes and no ImageAttributes; anything else is unmeasured.
+            if (!Number.isInteger(left) || !Number.isInteger(top) || !Number.isInteger(right) || !Number.isInteger(bottom))
+                throw Error("StandardWasm gdiplus!" + entryName + ": InterpolationMode " + mode +
+                    " (HighQuality) drawing to a fractional device rectangle (PixelOffsetMode Half or a fractional transform) is not implemented" + describe());
+            if (!Number.isInteger(sw) || !Number.isInteger(sh))
+                throw Error("StandardWasm gdiplus!" + entryName + ": InterpolationMode " + mode + " (HighQuality) drawing from a fractional source size is not implemented" + describe());
+            if (attributes)
+                throw Error("StandardWasm gdiplus!" + entryName + ": InterpolationMode " + mode + " (HighQuality) drawing with ImageAttributes is not implemented" + describe());
+        } else if (!identity && !nearest && !bilinear)
             throw Error("StandardWasm gdiplus!" + entryName + ": scaled or fractional drawing with InterpolationMode " + mode +
-                " (prefiltered Bicubic/HighQuality) is not implemented");
+                " (Bicubic) is not implemented" + describe());
         const bounds = targetBounds(graphics, entryName);
         const mask = Raster.fillMask([[[left, top], [right, top], [right, bottom], [left, bottom]]], { clipBounds: bounds });
         const store = storeOf(image);
+        if (highQuality && !identity) {
+            const width = right - left, height = bottom - top;
+            const pixels = new Uint32Array(image.width * image.height);
+            for (let j = 0; j < image.height; j++)
+                for (let i = 0; i < image.width; i++) pixels[j * image.width + i] = sourceColor(image.format, store.get(i, j));
+            const drawn = highQualityResample(mode, pixels, image.width, image.height, [sx, sy, sw, sh], width, height);
+            Raster.compositeMask(graphics.target, mask, (x, y) => {
+                const p = drawn[(y - top) * width + (x - left)];
+                return [p >>> 24, p >>> 16 & 0xff, p >>> 8 & 0xff, p & 0xff, false];
+            }, clipTest(graphics), false);
+            return Ok;
+        }
         // As a source, 32bppRGB is opaque whatever its fourth byte holds.
         const recolor = attributes ? recolorOf(attributes) : null;
         const wrap = attributes?.wrap ?? null;
