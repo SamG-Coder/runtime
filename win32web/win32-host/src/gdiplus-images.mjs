@@ -493,7 +493,11 @@ export function createGdiplusImages(context) {
 
     function drawImage(state, graphics, image, entryName, [dx, dy, dw, dh], [sx, sy, sw, sh], attributes = null) {
         if (image.locked) return WrongState;
-        if (!(dw !== 0 && dh !== 0 && sw > 0 && sh > 0)) return InvalidParameter;
+        // Recorded (Windows 11 gdiplus.dll, GdipDrawImageRectRect): a zero destination or source width or height
+        // draws nothing and answers Ok; a negative one mirrors the image (a named error below, as for the destination).
+        if ([dw, dh, sw, sh].some(v => !Number.isFinite(v))) return InvalidParameter;
+        if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return Ok;
+        if (sw < 0 || sh < 0) throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing (a negative source size) is not implemented");
         const m = deviceMatrix(graphics);
         if (!Raster.isAxisAligned(m))
             throw Error("StandardWasm gdiplus!" + entryName + ": drawing images under rotation or shear is not implemented");
@@ -1183,6 +1187,29 @@ export function createGdiplusImages(context) {
             if ((attributes >>> 0) !== 0 && !imageAttributes) return InvalidParameter;
             if ((callback >>> 0) !== 0) throw Error("StandardWasm gdiplus!GdipDrawImageRectRect: abort callbacks are not implemented");
             return drawImage(state, graphics, image, "GdipDrawImageRectRect", [dx, dy, dw, dh], [sx, sy, sw, sh], imageAttributes);
-        })
+        }),
+        // Win32Web: GdipDrawImagePointsRect(I): the destination parallelogram's upper-left, upper-right and lower-left
+        // points. GDI+'s rectangle draws go through it (documented), so an axis-aligned rectangle (equal y for the first
+        // two points, equal x for the first and third) is GdipDrawImageRectRect at that rectangle; any other
+        // parallelogram (rotation, shear) is the named error drawImage gives for those.
+        ...drawImagePointsRect("GdipDrawImagePointsRect", 4, (view, at) => view.getFloat32(at, true)),
+        ...drawImagePointsRect("GdipDrawImagePointsRectI", 4, (view, at) => view.getInt32(at, true))
     };
+    function drawImagePointsRect(name, size, read) {
+        return { [name]: withGraphics(name, (state, graphics, handle, points, count, sx, sy, sw, sh, unit, attributes, callback) => {
+            const image = imageOf(handle);
+            if (!image || (points >>> 0) === 0 || count !== 3) return InvalidParameter;
+            if (unit !== 2) throw Error("StandardWasm gdiplus!" + name + ": source unit " + unit + " (only UnitPixel) is not implemented");
+            const imageAttributes = (attributes >>> 0) !== 0 ? objectOf(attributes, "imageattributes") : null;
+            if ((attributes >>> 0) !== 0 && !imageAttributes) return InvalidParameter;
+            if ((callback >>> 0) !== 0) throw Error("StandardWasm gdiplus!" + name + ": abort callbacks are not implemented");
+            const at = points >>> 0;
+            if (at + 6 * size > state.memory.buffer.byteLength) throw Error("StandardWasm: access violation at native address " + at + " in gdiplus!" + name);
+            const view = new DataView(state.memory.buffer);
+            const [x0, y0, x1, y1, x2, y2] = [0, 1, 2, 3, 4, 5].map(i => read(view, at + i * size));
+            if (y1 !== y0 || x2 !== x0)
+                throw Error("StandardWasm gdiplus!" + name + ": drawing an image to a rotated or sheared parallelogram is not implemented");
+            return drawImage(state, graphics, image, name, [x0, y0, x1 - x0, y2 - y0], [sx, sy, sw, sh], imageAttributes);
+        }) };
+    }
 }

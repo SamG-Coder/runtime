@@ -6,6 +6,7 @@ import { closeEnabled } from "./system-menu.mjs";
 import { createWindowFrame } from "./window-frame.mjs";
 import { doubleClickTime, systemMetric, systemParameter } from "./system-metrics.mjs";
 import { threadMessageQueue } from "./window-messages.mjs";
+import { keyboardState } from "./keyboard-layout.mjs";
 
 // Stage 440 (#329 lane C3, decision 0126): mouse input. Browser pointer events become the guest's
 // mouse messages, and the user32 entries that read or steer mouse input are typed registry entries
@@ -278,6 +279,15 @@ function createMouseState(windows) {
 
     // Runs as the message is removed: WM_MOUSEACTIVATE for a press, then WM_SETCURSOR.
     function deliver(entry) {
+        // The thread key state follows the button messages as they are retrieved (documented: GetKeyState reports
+        // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1/2 as of the input messages the thread has read), so a window
+        // handling WM_LBUTTONDOWN sees the button down (WinForms' Control.MouseButtons; DevExpress's grid starts a
+        // header click only then). The down bit only, as for keys other than the lock keys (keyboard-input.mjs).
+        if ((entry.kind === "down" || entry.kind === "up") && entry.button >= 0 && entry.button <= 4) {
+            const key = [0x01, 0x04, 0x02, 0x05, 0x06][entry.button];
+            const keys = keyboardState(windows);
+            if (entry.kind === "down") keys[key] |= 0x80; else keys[key] &= ~0x80;
+        }
         if (entry.kind === "wheel" || entry.captured || !live(entry.hwnd)) return true;
         const isPress = entry.kind === "down";
         if (isPress) {

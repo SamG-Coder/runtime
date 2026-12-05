@@ -1,5 +1,5 @@
 import { caretState } from "./window-caret.mjs";
-import { boundingBox, intersectRegions, offsetRegion, regionsEqual, subtractRegions, unionRegions } from "./gdi-region.mjs";
+import { boundingBox, complexity, intersectRegions, offsetRegion, regionsEqual, subtractRegions, unionRegions } from "./gdi-region.mjs";
 import { createWindowClipping } from "./window-clipping.mjs";
 
 // Win32 update regions and paint delivery for the launch's guest windows.
@@ -35,7 +35,7 @@ import { createWindowClipping } from "./window-clipping.mjs";
 //     erased in the same pass only below a WS_CLIPCHILDREN parent; otherwise they erase in their
 //     own BeginPaint, after the parent painted under them (RDW_ERASENOW's rule).
 
-export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect"];
+export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect", "scrollWindowEx"];
 
 const paintMessage = 0x000f; // WM_PAINT
 const eraseBackgroundMessage = 0x0014; // WM_ERASEBKGND
@@ -289,6 +289,61 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
         return 1;
     }
 
+    // Win32Web: ScrollWindowEx (hwnd, dx, dy, prcScroll, prcClip, hrgnUpdate, prcUpdate, flags). Recorded on Windows 11
+    // (a shown window without children, private desktop):
+    //   - S, the client area within prcScroll and prcClip (each NULL for the whole client area), is what moves: its
+    //     pixels shift by (dx, dy) and only S's own area changes. The exposed part is S less its shifted copy.
+    //   - The part of the existing update region within S is copied, shifted by (dx, dy), and added to the region
+    //     (the original stays). With SW_INVALIDATE the exposed part is added too, erased when SW_ERASE is given;
+    //     nothing is sent synchronously. Without it the update region is left as it was.
+    //   - The result is the region type of what was added (NULLREGION for a zero move); prcUpdate gets its
+    //     bounding box.
+    // SW_SCROLLCHILDREN, SW_SMOOTHSCROLL, hrgnUpdate and a scroll over visible children are named errors (not recorded).
+    function scrollWindowEx(hwnd, dx, dy, scrollPointer, clipPointer, updateRegion, updatePointer, flags) {
+        hwnd >>>= 0; dx |= 0; dy |= 0; flags >>>= 0;
+        if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
+        const invalidate = 0x2, eraseFlag = 0x4;
+        if ((flags & ~(invalidate | eraseFlag)) !== 0)
+            throw Error("StandardWasm user32!ScrollWindowEx: flags 0x" + flags.toString(16) + " (SW_SCROLLCHILDREN or SW_SMOOTHSCROLL) are not implemented");
+        if ((updateRegion >>> 0) !== 0) throw Error("StandardWasm user32!ScrollWindowEx: an update region handle (hrgnUpdate) is not implemented");
+        if (scrollPointer !== 0 && !inBounds(scrollPointer, rectBytes)) return fail(noAccess);
+        if (clipPointer !== 0 && !inBounds(clipPointer, rectBytes)) return fail(noAccess);
+        const client = clientBounds(hwnd);
+        if (!client) return fail(notSupported);
+        const area = intersectRegions(intersectRegions([scrollPointer === 0 ? client : readRect(scrollPointer)], [client]),
+            [clipPointer === 0 ? client : readRect(clipPointer)]);
+        const moved = intersectRegions(offsetRegion(area, dx, dy), area);
+        for (const child of clipping.visibleChildren(hwnd)) {
+            const g = windows.getWindowGeometry(child)?.outer;
+            if (g && intersectRegions(toClient(hwnd, [g]), area).length !== 0)
+                throw Error("StandardWasm user32!ScrollWindowEx: scrolling over a visible child window is not implemented");
+        }
+        // The pixels: each moved rectangle comes from (dx, dy) back. BitBlt copies within one DC as Windows' ScrollDC does.
+        if ((dx !== 0 || dy !== 0) && moved.length !== 0 && windows.isWindowVisible(hwnd)) {
+            const context = contexts.getDC(hwnd);
+            const gdiState = { memory, system: 0 };
+            try {
+                // Rectangles in the order that never reads an already overwritten source.
+                const ordered = [...moved].sort((a, b) => (dy > 0 ? b[1] - a[1] : a[1] - b[1]) || (dx > 0 ? b[0] - a[0] : a[0] - b[0]));
+                for (const [left, top, right, bottom] of ordered)
+                    gdi.registry["gdi32!BitBlt"](gdiState, context, left, top, right - left, bottom - top, context, left - dx, top - dy, 0x00cc0020);
+            } finally {
+                contexts.releaseDC(hwnd, context);
+            }
+        }
+        const exposed = dx === 0 && dy === 0 ? [] : subtractRegions(area, moved);
+        const state = stateOf(hwnd);
+        const shiftedUpdate = dx === 0 && dy === 0 ? [] : offsetRegion(intersectRegions(state.region, area), dx, dy);
+        const added = unionRegions(exposed, shiftedUpdate);
+        if ((flags & invalidate) !== 0 && added.length !== 0 && windows.isWindowVisible(hwnd) && (style(hwnd) & visibleStyle) !== 0)
+            invalidateTree(hwnd, toScreen(hwnd, added), { erase: (flags & eraseFlag) !== 0, frame: false, allChildren: false });
+        if (updatePointer !== 0) {
+            if (!inBounds(updatePointer, rectBytes)) return fail(noAccess);
+            writeWords(updatePointer >>> 0, added.length === 0 ? [0, 0, 0, 0] : boundingBox(added));
+        }
+        return complexity(added);
+    }
+
     // Win32Web: RedrawWindow over the same update regions as InvalidateRect and ValidateRect. WinForms'
     // Control.Invalidate(true) and Refresh() use it (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN, then
     // UpdateWindow), so a refused call left owner-drawn controls showing their previous state.
@@ -488,7 +543,7 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
     }
 
     return {
-        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint },
+        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint, scrollWindowEx },
         nextPaint,
         paintPending
     };

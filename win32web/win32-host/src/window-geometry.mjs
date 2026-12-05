@@ -209,6 +209,11 @@ export function createWindowGeometry(windows) {
     // (unless WS_EX_NOPARENTNOTIFY), WM_DESTROY down the tree, then WM_NCDESTROY children first.
     // Siblings go in creation order.
     let hideForDestroy;
+    // Win32Web: windows that have reached WM_NCDESTROY. Recorded (Windows 11, private desktop): when an owned window's
+    // WM_NCDESTROY handler destroys its owner (which is destroying it), the nested DestroyWindow runs in full but no
+    // longer reaches the owned window: it has left its owner's owned windows. From its WM_DESTROY handler the owned
+    // window is still reached, and gets WM_UAHDESTROYWINDOW and WM_DESTROY again. Both calls return TRUE.
+    const releasing = new Set();
     function destroyWindow(state, hwnd) {
         hwnd >>>= 0;
         if (!windows.hasWindow(hwnd)) {
@@ -217,7 +222,8 @@ export function createWindowGeometry(windows) {
         }
         windows.dispatchWindowMessage(hwnd, uahDestroyMessage, 0, 0);
         // Stage 449: the owned windows go first, each completely, top of the z-order first.
-        for (const owned of windows.ownedWindows(hwnd)) if (windows.hasWindow(owned)) destroyWindow(state, owned);
+        for (const owned of windows.ownedWindows(hwnd))
+            if (windows.hasWindow(owned) && !releasing.has(owned)) destroyWindow(state, owned);
         if (!windows.hasWindow(hwnd)) return 1;
         // Stage 441: destroying the active window deactivates the thread before WM_DESTROY. A shown one is
         // hidden first and its activation then released without deactivation messages (Stage 633).
@@ -241,9 +247,12 @@ export function createWindowGeometry(windows) {
             if (windows.hasWindow(window)) windows.dispatchWindowMessage(window, destroyMessage, 0, 0);
         (function release(window) {
             for (const child of windows.childWindows(window)) release(child);
-            if (windows.hasWindow(window)) windows.dispatchWindowMessage(window, ncDestroyMessage, 0, 0);
+            if (windows.hasWindow(window)) {
+                releasing.add(window);
+                windows.dispatchWindowMessage(window, ncDestroyMessage, 0, 0);
+            }
         })(hwnd);
-        for (const window of tree.reverse()) windows.unregister(window);
+        for (const window of tree.reverse()) { windows.unregister(window); releasing.delete(window); }
         return 1;
     }
 
