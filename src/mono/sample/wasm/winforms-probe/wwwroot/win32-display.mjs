@@ -10,9 +10,10 @@
 //   snapshot); "classic" runs it with visual styles off (IsAppThemed FALSE), as an app that never
 //   enabled them, and controls draw the classic way. Default "windows11".
 //
-// - taskbar: true (default) keeps a Windows 11-style taskbar strip along the bottom of the screen
-//   (win32-host/src/taskbar.mjs), 48 pixels at 96 DPI and scaled with the DPI like Windows'
-//   (48 * dpi / 96 device pixels). The work area the app sees (GetMonitorInfoW rcWork,
+// - taskbar: true (default) keeps a taskbar strip along the bottom of the screen
+//   (win32-host/src/taskbar.mjs) in the style's look: Windows 11's (48 pixels at 96 DPI) or the
+//   classic one (28 pixels at 96 DPI), scaled with the DPI like Windows' (height * dpi / 96 device
+//   pixels). The work area the app sees (GetMonitorInfoW rcWork,
 //   SPI_GETWORKAREA, the maximized rectangle) is the screen above it: processView().workArea.
 //   false: no taskbar, and the work area is the whole screen.
 //
@@ -25,8 +26,11 @@ export const styles = Object.freeze(["windows11", "classic"]);
 
 const bitsPixel = 12, planes = 14, horizontalResolution = 8, verticalResolution = 10, logPixelsX = 88, logPixelsY = 90;
 
-// The taskbar's height at 96 DPI, in pixels (and in CSS pixels of the page's screen at any DPI).
-export const taskbarHeight = 48;
+// The taskbar's height at 96 DPI, in pixels (and in CSS pixels of the page's screen at any DPI), by
+// style: Windows 11's taskbar, or the classic one (one row of 22-pixel buttons). Both are whole at
+// every recorded DPI (height * dpi / 96).
+export const taskbarHeights = Object.freeze({ windows11: 48, classic: 28 });
+export const taskbarHeightFor = display => taskbarHeights[display.style];
 
 export function resolveDisplay({ width = 1920, height = 1080, dpi = 96, style = "windows11", taskbar = true } = {}) {
     const size = (name, value) => {
@@ -69,9 +73,9 @@ export function processView(display, isAware) {
         [logPixelsY]: { get: dpi, enumerable: true },
     });
     // The work area [left, top, right, bottom] in the process's pixels: the screen less the taskbar,
-    // which is taskbarHeight CSS pixels, so taskbarHeight * dpi / 96 pixels of a DPI-aware process
-    // (whole at every recorded DPI) and taskbarHeight pixels of an unaware one.
-    const workArea = () => [0, 0, size(0), size(1) - (display.taskbar ? taskbarHeight * dpi() / 96 : 0)];
+    // which is taskbarHeightFor(display) CSS pixels, so that many * dpi / 96 pixels of a DPI-aware
+    // process (whole at every recorded DPI) and that many pixels of an unaware one.
+    const workArea = () => [0, 0, size(0), size(1) - (display.taskbar ? taskbarHeightFor(display) * dpi() / 96 : 0)];
     return { dpi, screenSize: size, workArea, capabilities };
 }
 

@@ -40,7 +40,7 @@ const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'nati
 const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
 const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
-const { resolveDisplay, processView, taskbarHeight } = await import('./win32-display.mjs');
+const { resolveDisplay, processView, taskbarHeightFor } = await import('./win32-display.mjs');
 const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
 
 // desktop: the page element the app's windows appear in. display: { width, height, dpi, style }, the
@@ -192,12 +192,12 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     const windowBars = applyWindowScrollBars(registry, memory, windows, { gdi, mouse: mouseState(windows),
         systemMetric: index => registry['user32!GetSystemMetrics'](errors, index), ...helpers });
     Object.assign(registry, createScrollApi(windows, windowBars));
-    // The Windows 11-style taskbar (win32-host/src/taskbar.mjs) along the bottom of the screen, part of
+    // The taskbar (win32-host/src/taskbar.mjs), in the style's look, along the bottom of the screen, part of
     // it: the work area the app sees (screen.workArea: GetMonitorInfoW rcWork, SPI_GETWORKAREA, the
     // maximized rectangle) ends above it. Its buttons post WM_SYSCOMMAND SC_RESTORE / SC_MINIMIZE or
     // activate through the window manager. Icons: the window class's icon (GCLP_HICON), if it has one.
     const taskbar = desktop && display.taskbar ? createTaskbar({
-        desktop, windows, height: taskbarHeight,
+        desktop, windows, height: taskbarHeightFor(display), theme: display.style,
         post: (hwnd, message, wParam, lParam) => threadMessageQueue(windows).post(hwnd, message, wParam, lParam),
         iconFor: hwnd => {
             const saved = errors.system;

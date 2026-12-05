@@ -37,7 +37,7 @@ below) or from its URL: `index.html?width=2560&height=1440&dpi=144&style=windows
 | `width`, `height` | 1920, 1080 | the screen in device pixels (320-16384) |
 | `dpi` | 96 | the display DPI; one of 72, 96, 120, 144, 168, 192, 240, 288 (the DPIs with recorded Windows metrics) |
 | `style` | `windows11` | `windows11`: visual styles on; `classic`: visual styles off (IsAppThemed FALSE) |
-| `taskbar` | `true` (`?taskbar=1`) | the Windows 11-style taskbar along the bottom; `false` (`?taskbar=0`): none, and the work area is the whole screen |
+| `taskbar` | `true` (`?taskbar=1`) | a taskbar along the bottom, in the style's look; `false` (`?taskbar=0`): none, and the work area is the whole screen |
 
 How the app sees it (`wwwroot/win32-display.mjs`, `win32-host-extras.mjs`):
 - A **DPI-aware** app (it called SetProcessDpiAwarenessContext, e.g. `Application.SetHighDpiMode`)
@@ -87,8 +87,15 @@ desktop:
   - `?fit=contain` scales (the default). `?fit=none` shows the screen unscaled at the top left. That
     is the default for an automated browser that skips the chooser, whose click coordinates are screen
     coordinates. Without the old 8-pixel body margin, those coordinates are now exactly screen pixels.
-- **Taskbar** (`win32-host/src/taskbar.mjs`). A 48-pixel strip (in CSS pixels at any scale) along
-  the bottom of the screen:
+- **Taskbar** (`win32-host/src/taskbar.mjs`). A strip along the bottom of the screen. Its look and
+  height follow `style`:
+  - `windows11`: 48 pixels, in CSS pixels at any scale. Described in the rest of this list.
+  - `classic`: 28 pixels, in the classic theme's look. A raised Start button on the left, raised task
+    buttons up to 160 pixels wide that sink (bold, dithered) while their window is active, and a
+    sunken clock area. The start menu is the classic raised menu with a vertical banner, and the
+    wallpaper is the classic plain blue (#3A6EA5).
+
+  The `windows11` taskbar has:
   - A centred start button, and one button per task window with its title and icon. The icon is the
     class icon when there is one, otherwise a generic window glyph.
   - The active window's button is highlighted with the accent indicator. Running windows get a
@@ -106,10 +113,16 @@ desktop:
     key input. Nothing is polled.
   - The start menu lists the open windows and has "Display settings...".
   - The taskbar's own pointer input never reaches the app.
+  - Window title bars do not follow `style` yet. `style=classic` turns the app's visual styles off, and
+    on Windows 11 such an app still gets the modern frame from DWM. A real classic frame (an 18-pixel
+    gradient caption, beveled caption buttons, different border metrics) belongs to the old Classic
+    theme and changes the metrics apps lay out with. It needs those metrics recorded on a Windows
+    version that has that theme (TO RECORD), and could then become a separate desktop-theme option.
 - **Work area.** The taskbar is part of the screen, so the app's work area excludes it. There is one
   definition, `processView(display).workArea()` in `win32-display.mjs`: the screen less
-  48 * dpi / 96 pixels for a DPI-aware process, and less 48 pixels for an unaware one, whose screen is
-  the 96-DPI virtualized one. Every consumer uses it:
+  h * dpi / 96 pixels for a DPI-aware process, and less h pixels for an unaware one, whose screen is the
+  96-DPI virtualized one. h is the style's taskbar height (`taskbarHeights`: 48 or 28), and both are
+  whole at every recorded DPI. Every consumer uses it:
   - `GetMonitorInfoW` rcWork (rcMonitor stays the whole screen) and `SystemParametersInfoW`
     SPI_GETWORKAREA, in `win32-host-extras.mjs`;
   - the maximized rectangle, in `window-states.mjs`. WM_GETMINMAXINFO still offers the procedure

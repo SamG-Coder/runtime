@@ -1,5 +1,7 @@
-// Win32Web: a Windows 11-style taskbar along the bottom of the virtual screen, drawn by the page (not by
-// the app). It is part of the screen: the work area the app sees (GetMonitorInfoW rcWork,
+// Win32Web: a taskbar along the bottom of the virtual screen, drawn by the page (not by the app), in
+// one of two looks (theme): "windows11", Windows 11's centred taskbar (48 pixels at 96 DPI), or
+// "classic", the classic theme's taskbar (28 pixels: a raised Start button on the left, raised task
+// buttons that sink while their window is active, a sunken clock area) over the classic start menu. It is part of the screen: the work area the app sees (GetMonitorInfoW rcWork,
 // SPI_GETWORKAREA, the maximized rectangle) excludes it; win32-display.mjs's processView().workArea is
 // the one place that size is decided, and `height` here must be the same strip in CSS pixels.
 //
@@ -47,6 +49,8 @@ const css = `
 .w32-taskbar-button.w32-active::after { width:16px; margin-left:-8px; background:#005fb8; }
 .w32-taskbar-button.w32-minimized .w32-taskbar-label { opacity:0.72; }
 .w32-taskbar-start { padding:0; width:40px; justify-content:center; }
+.w32-taskbar:not(.w32-classic) .w32-taskbar-start .w32-taskbar-label { display:none; }
+.w32-taskbar-side { flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; height:100%; }
 .w32-taskbar-start::after, .w32-taskbar-tray .w32-taskbar-button::after { display:none; }
 .w32-taskbar-tray { flex:none; display:flex; align-items:center; gap:2px; height:100%; padding-right:12px; }
 .w32-taskbar-tray .w32-taskbar-button { max-width:none; }
@@ -67,6 +71,48 @@ const css = `
 .w32-start-footer { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 28px; background:rgba(0,0,0,0.035);
   border-top:1px solid rgba(0,0,0,0.06); color:#3d3d3d; }
 .w32-start-footer .w32-start-item { height:32px; }
+/* The classic look: the classic theme's 3D face colours and bevels, Tahoma 8 pt. */
+.w32-taskbar.w32-classic { font:11px Tahoma,"Microsoft Sans Serif","Segoe UI",sans-serif; color:#000; background:#d4d0c8;
+  backdrop-filter:none; -webkit-backdrop-filter:none; border:0; box-shadow:inset 0 1px #d4d0c8, inset 0 2px #fff; padding:4px 2px 2px; }
+.w32-classic .w32-taskbar-side:first-child { display:none; }
+.w32-classic .w32-taskbar-side { flex:none; }
+.w32-classic .w32-taskbar-apps { justify-content:flex-start; gap:3px; padding:0; }
+.w32-classic .w32-taskbar-button { height:22px; min-width:0; gap:4px; padding:0 5px 0 4px; border:0; border-radius:0; background:#d4d0c8; transition:none;
+  box-shadow:inset -1px -1px #404040, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #d4d0c8; }
+.w32-classic .w32-taskbar-apps > .w32-taskbar-button:not(.w32-taskbar-start) { flex:0 1 160px; }
+.w32-classic .w32-taskbar-button:hover { background:#d4d0c8; border:0; }
+.w32-classic .w32-taskbar-button::after { display:none; }
+.w32-classic .w32-taskbar-button.w32-active, .w32-classic .w32-taskbar-button:active {
+  background:repeating-conic-gradient(#fff 0 25%, #d4d0c8 0 50%) 0 0/2px 2px; font-weight:bold; padding:1px 4px 0 5px;
+  box-shadow:inset 1px 1px #404040, inset -1px -1px #fff, inset 2px 2px #808080, inset -2px -2px #d4d0c8; }
+.w32-classic .w32-taskbar-button:active .w32-taskbar-icon { transform:none; }
+.w32-classic .w32-taskbar-button:focus-visible { outline:1px dotted #000; outline-offset:-4px; box-shadow:inset -1px -1px #404040, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #d4d0c8; }
+.w32-classic .w32-taskbar-icon, .w32-classic .w32-taskbar-icon > * { width:16px; height:16px; }
+.w32-classic .w32-taskbar-start { width:auto; padding:0 6px 0 3px; margin-right:3px; font-weight:bold; }
+.w32-classic .w32-taskbar-start.w32-active { background:#d4d0c8; padding:1px 5px 0 4px; }
+.w32-classic .w32-taskbar-tray { height:22px; gap:4px; padding:0 8px 0 4px;
+  box-shadow:inset 1px 1px #808080, inset -1px -1px #fff; }
+.w32-classic .w32-taskbar-tray .w32-taskbar-button, .w32-classic .w32-taskbar-tray .w32-taskbar-button:active {
+  height:18px; padding:0; background:transparent; box-shadow:none; font-weight:normal; }
+.w32-classic .w32-taskbar-tray .w32-taskbar-button:not(.w32-taskbar-clock) { width:18px; justify-content:center; }
+.w32-classic .w32-taskbar-clock { flex-direction:row; line-height:18px; }
+.w32-classic .w32-taskbar-clock > :last-child { display:none; }
+.w32-start-menu.w32-classic { left:2px; width:240px; transform:none; transition:none; border:0; border-radius:0; padding:2px 2px 2px 26px;
+  font:11px Tahoma,"Microsoft Sans Serif","Segoe UI",sans-serif; color:#000; background:#d4d0c8; backdrop-filter:none; -webkit-backdrop-filter:none;
+  box-shadow:inset -1px -1px #404040, inset 1px 1px #d4d0c8, inset -2px -2px #808080, inset 2px 2px #fff, 2px 2px 0 rgba(0,0,0,0.15); }
+.w32-start-menu.w32-classic.w32-open { transform:none; }
+.w32-start-menu.w32-classic::before { content:"Win32Web"; position:absolute; left:3px; top:3px; bottom:3px; width:21px; box-sizing:border-box; padding:6px 0; overflow:hidden; white-space:nowrap;
+  writing-mode:vertical-rl; transform:rotate(180deg); display:flex; align-items:center; justify-content:flex-start;
+  font:bold 13px Tahoma,"Segoe UI",sans-serif; color:#d4d0c8; background:linear-gradient(0deg, #0a246a, #a6caf0); }
+.w32-classic h2 { padding:6px 8px 4px; font-size:11px; font-weight:bold; color:#000; }
+.w32-classic .w32-start-list { padding:0; gap:0; }
+.w32-classic .w32-start-item { height:24px; gap:8px; padding:0 8px; border-radius:0; }
+.w32-classic .w32-start-item:hover { background:#0a246a; color:#fff; }
+.w32-classic .w32-start-item .w32-taskbar-icon > * { width:16px; height:16px; }
+.w32-classic .w32-start-empty { padding:4px 8px; color:#808080; }
+.w32-classic .w32-start-footer { padding:4px 0 0; margin-top:3px; background:transparent; border-top:1px solid #808080; box-shadow:inset 0 1px #fff; color:#000; }
+.w32-classic .w32-start-footer > span { display:none; }
+.w32-classic .w32-start-footer .w32-start-item { flex:1; }
 `;
 
 // A start glyph of Win32Web's own (four rounded panes in the accent colour), not any vendor's logo.
@@ -106,16 +152,20 @@ function iconCanvas(documentRef, image) {
 
 // desktop: the virtual screen element (the taskbar is placed inside it, at the bottom).
 // windows: the window state (window-state.mjs).
-// height: the strip in CSS pixels of the screen (48 for Windows 11 at any scale).
+// height: the strip in CSS pixels of the screen (win32-display.mjs taskbarHeights: 48 for Windows 11,
+// 28 for classic, at any scale).
+// theme: "windows11" (default) or "classic", the look.
 // post(hwnd, message, wParam, lParam): posts to the window's thread queue.
 // iconFor(hwnd): an icon-host image for the window, or undefined (a generic glyph is drawn).
 // onConsole(): the tray's console button (optional; no button without it).
 // onDisplaySettings(): the start menu's "Display settings" entry (optional).
-export function createTaskbar({ desktop, windows, height = 48, post, iconFor = () => undefined, onConsole, onDisplaySettings, now = () => new Date() }) {
+export function createTaskbar({ desktop, windows, height = 48, theme = "windows11", post, iconFor = () => undefined, onConsole, onDisplaySettings, now = () => new Date() }) {
     const doc = desktop.ownerDocument;
+    if (theme !== "windows11" && theme !== "classic") throw RangeError(`Win32Web taskbar: theme ${JSON.stringify(theme)} is not windows11 or classic`);
+    const classic = theme === "classic";
     injectStyle(doc);
     const bar = doc.createElement("div");
-    bar.className = "w32-taskbar";
+    bar.className = "w32-taskbar" + (classic ? " w32-classic" : "");
     bar.dataset.win32Taskbar = "";
     bar.style.height = height + "px";
     bar.setAttribute("role", "toolbar");
@@ -126,20 +176,19 @@ export function createTaskbar({ desktop, windows, height = 48, post, iconFor = (
         bar.addEventListener(type, event => { event.stopPropagation(); if (type === "contextmenu") event.preventDefault(); });
 
     const left = doc.createElement("div");
-    left.style.cssText = "flex:1 1 0;min-width:0";
+    left.className = "w32-taskbar-side";
     const apps = doc.createElement("div");
     apps.className = "w32-taskbar-apps";
     const tray = doc.createElement("div");
     tray.className = "w32-taskbar-tray";
     const right = doc.createElement("div");
-    right.style.cssText = "flex:1 1 0;min-width:0;display:flex;justify-content:flex-end;height:100%";
+    right.className = "w32-taskbar-side";
     right.append(tray);
     bar.append(left, apps, right);
 
     const start = button("Start", startGlyph);
     start.classList.add("w32-taskbar-start");
     start.dataset.win32Start = "";
-    start.querySelector(".w32-taskbar-label").remove();
 
     if (onConsole) {
         const consoleButton = button("Console (`)", consoleGlyph);
@@ -167,9 +216,10 @@ export function createTaskbar({ desktop, windows, height = 48, post, iconFor = (
 
     // Start menu: the open app windows and the shell's own entries.
     const menu = doc.createElement("div");
-    menu.className = "w32-start-menu";
+    menu.className = "w32-start-menu" + (classic ? " w32-classic" : "");
     menu.dataset.win32StartMenu = "";
-    menu.style.bottom = height + 12 + "px";
+    // Windows 11's flyout floats 12 pixels above the taskbar; the classic menu sits on the Start button.
+    menu.style.bottom = (classic ? height - 2 : height + 12) + "px";
     for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "mousemove", "click", "dblclick", "wheel", "contextmenu"])
         menu.addEventListener(type, event => event.stopPropagation());
     const setMenu = open => {
