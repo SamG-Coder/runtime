@@ -2,7 +2,8 @@ import fontMargins from "./edit-font-margins.json" with { type: "json" };
 
 // The EDIT system class for the browser host (lane C3 of #329, decision 0167, Stage 521): a single-line
 // edit as WinForms' TextBox creates it inside the Common Controls 6 context, on lane D2's system-class
-// seam (system-classes.mjs registers it beside BUTTON and STATIC).
+// seam (system-classes.mjs registers it beside BUTTON and STATIC). richedit-class.mjs builds RICHEDIT50W on
+// this engine (see `variant` below).
 //
 // Measured on Windows 11 x86 (Stage 521: hidden edits under a hidden form, and a shown one on a private
 // desktop, subclassed so the edit's own messages are logged):
@@ -38,7 +39,7 @@ import fontMargins from "./edit-font-margins.json" with { type: "json" };
 // - WM_NCPAINT of the themed WS_EX_CLIENTEDGE border: WM_CTLCOLOREDIT, the parent's background
 //   (DrawThemeParentBackground), WM_CTLCOLORSTATIC, then the EDIT theme's EP_EDITBORDER_NOSCROLL part over
 //   the window rectangle. It answers 1.
-// Win32Web, TO RECORD (Wine's edit.c, not yet measured against Windows):
+// Win32Web, TO RECORD (Microsoft's edit control reference, and Wine's edit.c where it is silent; not yet measured):
 // - Multiline (ES_MULTILINE): the text breaks into lines at CR LF (and a lone CR or LF); without
 //   ES_AUTOHSCROLL or WS_HSCROLL each line wraps at the format rectangle's width after the last space that
 //   fits (trailing spaces stay on their line; a word wider than the line breaks between characters). The
@@ -46,37 +47,77 @@ import fontMargins from "./edit-font-margins.json" with { type: "json" };
 //   line scrolls (EM_LINESCROLL, EM_SCROLL, WM_VSCROLL, the wheel's SPI_GETWHEELSCROLLLINES lines per notch);
 //   WS_VSCROLL / WS_HSCROLL bars get SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL: lines 0 to
 //   count - 1, a page of the visible lines; pixels 0 to the widest line - 1, a page of the format width.
+//   Scroll bars and the wheel send EN_VSCROLL / EN_HSCROLL first.
+// - Measuring: a character's advance is GetTextExtentPoint32W's, plus the kerning pair with the next character
+//   (DrawTextW of the pair less both advances), so a boundary is where DrawTextW's kerned run puts it (recorded:
+//   "Te" is a pixel tighter). Without WM_SETFONT the edit measures and draws in the stock SYSTEM_FONT, with no
+//   font margins. Control characters other than tab (a lone CR or LF in one line, for instance) are zero-width
+//   and not drawn, as Uniscribe treats them.
+// - Tabs (multiline): a tab advances to the next tab stop from the line's start. EM_SETTABSTOPS sets them in
+//   dialog units of GdiGetCharDimensions' average width / 4: none means every 32, one means every n, several
+//   are those stops and then every 32 (Uniscribe's SCRIPT_TABDEF). EM_SETTABSTOPS answers FALSE for one line and
+//   does not redraw. Tabs in a single-line edit (drawn without SSA_TAB) are a named error.
+// - ES_CENTER / ES_RIGHT: a line narrower than the format rectangle starts (width - line) / 2 or width - line
+//   in (truncating); a wider one starts at the left.
 // - Keeping the caret in view: one line scrolls by whole characters, so that a caret past the left edge
 //   ends a third of the width in and one past the right edge a third of the width before it; a multiline
-//   edit scrolls by pixels by the same thirds, and by lines.
+//   edit scrolls by pixels by the same thirds, and by lines. This happens with or without ES_AUTOHSCROLL /
+//   ES_AUTOVSCROLL, which instead limit insertions: an insertion that would make one line wider than the format
+//   rectangle (no ES_AUTOHSCROLL) or a multiline edit's lines more than fit (no ES_AUTOVSCROLL) is cut, from its
+//   end, until it fits, and EN_MAXTEXT is sent. An insertion past the text limit sends EN_MAXTEXT first and is
+//   cut to the room left (the selection is still replaced).
+// - Undo: one level, as Wine keeps it: { position, inserted count, removed text }. A deletion next to the last
+//   deletion extends it, an insertion at its position or just after the last insertion extends the
+//   insertion; anything else starts a new record. EM_UNDO selects the inserted text and replaces it with the
+//   removed text, recording the reverse (so a second EM_UNDO redoes). With nothing to undo, or read-only,
+//   EM_UNDO answers TRUE for one line and FALSE for multiline (documented), changing nothing.
 // - Keys: arrows (Up/Down to the nearest boundary on the neighbouring line), Home/End (the line's ends;
-//   with Ctrl the text's), Page Up/Down (a page of lines), Ctrl+Left/Right (word starts), Shift extends
-//   the selection from the anchor. An arrow with a selection and no Shift moves from the caret.
-//   Enter in a multiline edit inserts CR LF; Tab inserts a tab only through WinForms (tabs in the text
-//   are a named error: tab stops are not implemented).
+//   with Ctrl the text's), Page Up/Down (a page of lines), Ctrl+Left/Right (Wine's word breaks: WB_LEFT /
+//   WB_RIGHT on spaces, within the line), Shift extends the selection from the anchor. An arrow with a
+//   selection and no Shift moves from the caret. Delete removes the selection or the next character;
+//   Shift+Delete cuts the selection (or deletes the previous character); Ctrl+Delete deletes to the line's end;
+//   Shift+Insert pastes, Ctrl+Insert copies. Characters: Ctrl+C copies (not under ES_PASSWORD), Ctrl+X cuts
+//   (not under ES_PASSWORD or ES_READONLY), Ctrl+V pastes and Ctrl+Z undoes (not under ES_READONLY), Ctrl+A
+//   selects all; backspace removes the selection or the previous character; 0x7F (Ctrl+Backspace, which
+//   WinForms handles itself first) inserts nothing; Enter in a multiline edit inserts CR LF (read-only: moves to
+//   the next line's start); Tab inserts a tab in a multiline edit. ES_UPPERCASE / ES_LOWERCASE convert every
+//   insertion (EM_REPLACESEL and WM_SETTEXT included). A non-digit typed into ES_NUMBER is a named error
+//   (Windows shows a balloon tip, not implemented).
+// - Clipboard: WM_COPY puts the selection as CF_UNICODETEXT (OpenClipboard(edit), EmptyClipboard,
+//   SetClipboardData, CloseClipboard; nothing under ES_PASSWORD); WM_CUT copies and clears; WM_CLEAR deletes the
+//   selection (undoable; not read-only); WM_PASTE replaces the selection with CF_UNICODETEXT up to its NUL, a
+//   single-line edit keeping only the text before the first line break (not read-only).
 // - Mouse: a press focuses the edit, places the caret at the nearest boundary (Shift extends) and
-//   captures the mouse; moving with the button down extends the selection; a double click selects the
-//   word. WM_CONTEXTMENU (the edit's own menu) is a named error.
-// The clipboard and anything else unrecorded are named errors.
+//   captures the mouse; moving with the button down extends the selection; while the pointer is outside the
+//   format rectangle a 100 ms timer keeps extending one character (left/right) or line (up/down). A double click
+//   selects the word and its trailing spaces (WB_LEFT / WB_RIGHT). WM_CONTEXTMENU (the edit's own menu) is a named
+//   error: native popup menus do not exist yet.
+// - EM_SETCUEBANNER (single-line only): with no text, unfocused (or with fDrawFocused), the banner is drawn in
+//   COLOR_GRAYTEXT at the format rectangle's corner. Restyling a shown edit (EM_SETREADONLY, EM_SETPASSWORDCHAR),
+//   EM_SETMARGINS and WM_SETFONT with a redraw invalidate it; WM_SETFONT re-creates a focused edit's caret.
+// Anything else unrecorded is a named error.
 
 const WM_CREATE = 0x0001, WM_SETFOCUS = 0x0007, WM_KILLFOCUS = 0x0008, WM_SETTEXT = 0x000c, WM_GETTEXT = 0x000d,
     WM_GETTEXTLENGTH = 0x000e, WM_PAINT = 0x000f, WM_ERASEBKGND = 0x0014, WM_SETFONT = 0x0030, WM_GETFONT = 0x0031,
     WM_NOTIFYFORMAT = 0x0055, WM_STYLECHANGING = 0x007c, WM_STYLECHANGED = 0x007d, WM_NCDESTROY = 0x0082,
     WM_NCPAINT = 0x0085, WM_GETDLGCODE = 0x0087, WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102,
-    WM_COMMAND = 0x0111, WM_QUERYUISTATE = 0x0129, WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORSTATIC = 0x0138,
+    WM_COMMAND = 0x0111, WM_TIMER = 0x0113, WM_QUERYUISTATE = 0x0129, WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORSTATIC = 0x0138,
     WM_PRINTCLIENT = 0x0318, WM_CUT = 0x0300, WM_COPY = 0x0301, WM_PASTE = 0x0302, WM_CLEAR = 0x0303, WM_UNDO = 0x0304;
 const EM_GETSEL = 0x00b0, EM_SETSEL = 0x00b1, EM_GETMODIFY = 0x00b8, EM_SETMODIFY = 0x00b9, EM_GETLINECOUNT = 0x00ba,
     EM_LINELENGTH = 0x00c1, EM_REPLACESEL = 0x00c2, EM_LIMITTEXT = 0x00c5, EM_CANUNDO = 0x00c6, EM_UNDO = 0x00c7,
-    EM_SETPASSWORDCHAR = 0x00cc, EM_EMPTYUNDOBUFFER = 0x00cd, EM_GETFIRSTVISIBLELINE = 0x00ce, EM_SETREADONLY = 0x00cf,
-    EM_GETPASSWORDCHAR = 0x00d2, EM_SETMARGINS = 0x00d3, EM_GETMARGINS = 0x00d4, EM_GETLIMITTEXT = 0x00d5,
+    EM_SETTABSTOPS = 0x00cb, EM_SETPASSWORDCHAR = 0x00cc, EM_EMPTYUNDOBUFFER = 0x00cd, EM_GETFIRSTVISIBLELINE = 0x00ce,
+    EM_SETREADONLY = 0x00cf, EM_GETPASSWORDCHAR = 0x00d2, EM_SETMARGINS = 0x00d3, EM_GETMARGINS = 0x00d4, EM_GETLIMITTEXT = 0x00d5,
     EM_POSFROMCHAR = 0x00d6, EM_CHARFROMPOS = 0x00d7, EM_GETRECT = 0x00b2, EM_SCROLL = 0x00b5, EM_LINESCROLL = 0x00b6,
-    EM_SCROLLCARET = 0x00b7, EM_LINEINDEX = 0x00bb, EM_GETLINE = 0x00c4, EM_LINEFROMCHAR = 0x00c9;
+    EM_SCROLLCARET = 0x00b7, EM_LINEINDEX = 0x00bb, EM_GETLINE = 0x00c4, EM_LINEFROMCHAR = 0x00c9,
+    EM_SETCUEBANNER = 0x1501, EM_GETCUEBANNER = 0x1502;
 const WM_SIZE = 0x0005, WM_VSCROLL = 0x0115, WM_HSCROLL = 0x0114, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201,
     WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_MOUSEWHEEL = 0x020a, WM_CONTEXTMENU = 0x007b, WM_CAPTURECHANGED = 0x0215;
-const ES_AUTOHSCROLL = 0x80, WS_VSCROLL = 0x00200000, WS_HSCROLL = 0x00100000, MK_LBUTTON = 0x1, MK_SHIFT = 0x4;
-const VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_UP = 0x26, VK_DOWN = 0x28;
-const EN_SETFOCUS = 0x0100, EN_KILLFOCUS = 0x0200, EN_CHANGE = 0x0300, EN_UPDATE = 0x0400, EN_MAXTEXT = 0x0501;
-const ES_MULTILINE = 0x4, ES_PASSWORD = 0x20, ES_NOHIDESEL = 0x100, ES_READONLY = 0x800, ES_ALIGNMENT = 0x3;
+const ES_AUTOVSCROLL = 0x40, ES_AUTOHSCROLL = 0x80, WS_VSCROLL = 0x00200000, WS_HSCROLL = 0x00100000, MK_LBUTTON = 0x1, MK_SHIFT = 0x4;
+const VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_UP = 0x26, VK_DOWN = 0x28, VK_INSERT = 0x2d;
+const EN_SETFOCUS = 0x0100, EN_KILLFOCUS = 0x0200, EN_CHANGE = 0x0300, EN_UPDATE = 0x0400, EN_MAXTEXT = 0x0501,
+    EN_HSCROLL = 0x0601, EN_VSCROLL = 0x0602;
+const ES_CENTER = 0x1, ES_RIGHT = 0x2, ES_MULTILINE = 0x4, ES_UPPERCASE = 0x8, ES_LOWERCASE = 0x10, ES_PASSWORD = 0x20,
+    ES_NOHIDESEL = 0x100, ES_READONLY = 0x800, ES_NUMBER = 0x2000;
 const WS_EX_CLIENTEDGE = 0x200, GWL_STYLE = -16, GWL_EXSTYLE = -20;
 const EC_LEFTMARGIN = 1, EC_RIGHTMARGIN = 2, EC_USEFONTINFO = 0xffff;
 const DLGC_WANTARROWS = 0x1, DLGC_HASSETSEL = 0x8, DLGC_WANTCHARS = 0x80;
@@ -86,7 +127,10 @@ const ETO_OPAQUE = 2, ETO_CLIPPED = 4, TRANSPARENT = 1;
 const EP_EDITBORDER_NOSCROLL = 6, EPSN_NORMAL = 1, EPSN_FOCUSED = 3, EPSN_DISABLED = 4;
 const EP_EDITTEXT = 1, ETS_NORMAL = 1, TMT_FILLCOLOR = 3802, COLOR_WINDOW = 5;
 const DT_SINGLELINE = 0x20, DT_CALCRECT = 0x400, DT_NOPREFIX = 0x800;
+const SYSTEM_FONT = 13, CF_UNICODETEXT = 13, GMEM_MOVEABLE = 0x2;
 const defaultLimit = 30000, unlimited = 0x7ffffffe, defaultPasswordChar = 0x25cf;
+const autoScrollTimer = 0x45444954; // "EDIT": the drag-selection timer's id (Wine uses 0; any id the edit owns)
+const drawChunk = 4000;             // characters per ExtTextOutW, so a string and its advances fit one scratch page
 
 const marginsByFont = new Map(fontMargins.margins.map(({ face, weight, italic, height, left, right }) =>
     [face + "|" + weight + "|" + italic + "|" + height, [left, right]]));
@@ -98,82 +142,127 @@ export function createEditClass(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
         parentOf, idOf, style, clientSize } = context;
     const edits = new Map();
-    // A control built on this engine (richedit-class.mjs) changes what EDIT records: { formatRect(width, height,
-    // lineHeight), noFontMargins, colors(hwnd) -> { background, text } COLORREFs drawn without WM_CTLCOLOR*,
-    // classicBorder (DefWindowProc paints WS_EX_CLIENTEDGE), plainRedraw (changes and focus draw straight onto
-    // the window). Absent, EDIT's recorded behaviour applies.
+    // A control built on this engine (richedit-class.mjs) changes what EDIT records:
+    //   formatRect(width, height, lineHeight), noFontMargins, colors(hwnd) -> { background, text } COLORREFs drawn
+    //   without WM_CTLCOLOR*, classicBorder (DefWindowProc paints WS_EX_CLIENTEDGE), plainRedraw (changes and focus
+    //   draw straight onto the window), wraps(hwnd), autoScrollBars(hwnd);
+    //   styles(hwnd) -> { at(index) -> style, fallback: style, uniform } where a style is { font, color (COLORREF or
+    //   null for the DC's), back (COLORREF or null) } and equal formats share one object;
+    //   paragraph(hwnd, start) -> { align (0 left, 1 centre, 2 right), first, rest, right (indents, pixels),
+    //   tabs: { stops: [pixels], interval }, bullet: { text, x } or null } for the paragraph starting at `start`;
+    //   newline: the text Enter inserts; notifies(hwnd, code): whether EN_* `code` is sent; mayChange(hwnd, start,
+    //   end): whether a change of [start, end) may go ahead; replaced(hwnd, start, end, count): the text's
+    //   [start, end) became `count` new characters; selectionChanged(hwnd); copy(hwnd, start, end) and
+    //   paste(hwnd) take over the clipboard's formats (return true when handled).
+    // Absent, EDIT's recorded behaviour applies.
     const variant = context.variant ?? {};
     const exStyle = hwnd => windows.getWindowLong(hwnd, GWL_EXSTYLE, () => {}) >>> 0;
     const textOf = hwnd => windows.getWindowTitle(hwnd) ?? "";
     const pack = (low, high) => ((low & 0xffff) | ((high & 0xffff) << 16)) | 0;
-    const failEdit = problem => fail("EDIT", problem);
+    const failEdit = problem => fail(context.className === "RICHEDIT50W" ? "RICHEDIT50W" : "EDIT", problem);
 
-    function stateOf(hwnd) {
+    function stateOf(hwnd, message) {
         const state = edits.get(hwnd >>> 0);
-        if (!state) throw failEdit("a message before WM_NCCREATE");
+        if (!state) throw failEdit("message 0x" + (message ?? 0).toString(16) + " to window 0x" + (hwnd >>> 0).toString(16) +
+            " outside its WM_NCCREATE .. WM_NCDESTROY lifetime");
         return state;
     }
 
     function notify(hwnd, code) {
+        if (variant.notifies && !variant.notifies(hwnd, code)) return;
         const parent = parentOf(hwnd);
         if (parent) send(parent, WM_COMMAND, (code << 16) | (idOf(hwnd) & 0xffff), hwnd);
     }
 
-    // ------------------------------------------------------------------ fonts and layout
-    // The font's line height and average character width (TEXTMETRIC), cached per font.
-    function fontMetrics(hwnd) {
-        const state = stateOf(hwnd);
-        if (!state.font) throw failEdit("measuring text in the system font (no WM_SETFONT) is not implemented");
-        if (state.metrics?.font !== state.font) state.metrics = withFrame(frame => {
-            const dc = call("gdi32!CreateCompatibleDC", 0);
-            try {
-                call("gdi32!SelectObject", dc, state.font);
-                call("gdi32!GetTextMetricsW", dc, frame);
-                return { font: state.font, lineHeight: view().getInt32(frame, true), aveCharWidth: view().getInt32(frame + 20, true), runs: new Map() };
-            } finally {
-                call("gdi32!DeleteDC", dc);
-            }
-        });
-        return state.metrics;
+    // ------------------------------------------------------------------ fonts and measuring
+    // One memory DC measures every font; the font selected into it is remembered so it is selected only on change.
+    let measuringDC = 0, measuringFont = 0;
+    function measureWith(font) {
+        if (!measuringDC) measuringDC = call("gdi32!CreateCompatibleDC", 0);
+        if (measuringFont !== font) { call("gdi32!SelectObject", measuringDC, font); measuringFont = font; }
+        return measuringDC;
     }
-
-    // The character boundaries of one run of displayed text (a line or a paragraph): positions[i] is the x
-    // of boundary i from the run's start, with the font's kerning pairs, as comctl32 (Uniscribe) places
-    // them (recorded: "Te" is a pixel tighter). A pair shortens its first character's advance, so
-    // character i starts at the kerned width of the first i + 1 characters less character i's own advance;
-    // the end is the kerned width of the whole run. DrawTextW kerns; GetTextExtentPoint32W measures one
-    // character's plain advance. Cached per font and run.
-    function runPositions(hwnd, run) {
-        const metrics = fontMetrics(hwnd);
-        const cached = metrics.runs.get(run);
-        if (cached) return cached;
-        if (run.includes("\t")) throw failEdit("tab characters (tab stops) are not implemented");
-        if (run.length > 8000) throw failEdit("lines longer than 8000 characters are not implemented");
-        const positions = withFrame(frame => {
-            const dc = call("gdi32!CreateCompatibleDC", 0);
-            try {
-                call("gdi32!SelectObject", dc, stateOf(hwnd).font);
-                const kernedWidth = count => {
-                    writeRect(frame + 32, [0, 0, 0, 0]);
-                    call("user32!DrawTextW", dc, writeString(frame + 64, run.slice(0, count)), count, frame + 32,
-                        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
-                    return view().getInt32(frame + 40, true);
-                };
-                const advance = index => {
-                    call("gdi32!GetTextExtentPoint32W", dc, writeString(frame + 64, run[index]), 1, frame + 48);
-                    return view().getInt32(frame + 48, true);
-                };
-                const positions = [0];
-                for (let i = 1; i < run.length; i++) positions.push(kernedWidth(i + 1) - advance(i));
-                if (run.length) positions.push(kernedWidth(run.length));
-                return positions;
-            } finally {
-                call("gdi32!DeleteDC", dc);
-            }
+    const fontOf = hwnd => stateOf(hwnd).font || call("gdi32!GetStockObject", SYSTEM_FONT);
+    // A font's TEXTMETRIC (line height, ascent, average width) and its measured advances and kerning pairs, cached
+    // per font on the edit (a font handle can be reused after DeleteObject, so the cache is dropped with the font).
+    function metricsOf(hwnd, font) {
+        const cache = stateOf(hwnd).fonts;
+        let metrics = cache.get(font);
+        if (!metrics) {
+            metrics = withFrame(frame => {
+                const dc = measureWith(font);
+                call("gdi32!GetTextMetricsW", dc, frame);
+                return { font, lineHeight: view().getInt32(frame, true), ascent: view().getInt32(frame + 4, true),
+                    aveCharWidth: view().getInt32(frame + 20, true), dialogUnit: 0, advances: new Map(), kerning: new Map() };
+            });
+            cache.set(font, metrics);
+        }
+        return metrics;
+    }
+    function advanceOf(metrics, unit) {
+        let advance = metrics.advances.get(unit);
+        if (advance === undefined) advance = withFrame(frame => {
+            const dc = measureWith(metrics.font);
+            view().setUint16(frame + 64, unit, true);
+            call("gdi32!GetTextExtentPoint32W", dc, frame + 64, 1, frame + 48);
+            const width = view().getInt32(frame + 48, true);
+            metrics.advances.set(unit, width);
+            return width;
         });
-        if (metrics.runs.size > 256) metrics.runs.clear();
-        metrics.runs.set(run, positions);
-        return positions;
+        return advance;
+    }
+    // The kerning pair's adjustment: DrawTextW's kerned width of the two characters less their plain advances.
+    function kerningOf(metrics, first, second) {
+        const key = first << 16 | second;
+        let kerning = metrics.kerning.get(key);
+        if (kerning === undefined) kerning = withFrame(frame => {
+            const dc = measureWith(metrics.font);
+            writeRect(frame + 32, [0, 0, 0, 0]);
+            view().setUint16(frame + 64, first, true);
+            view().setUint16(frame + 66, second, true);
+            view().setUint16(frame + 68, 0, true);
+            call("user32!DrawTextW", dc, frame + 64, 2, frame + 32, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            const value = view().getInt32(frame + 40, true) - advanceOf(metrics, first) - advanceOf(metrics, second);
+            metrics.kerning.set(key, value);
+            return value;
+        });
+        return kerning;
+    }
+    // GdiGetCharDimensions' average width: the 52 letters' extent / 26, rounded half up, / 2 (the dialog unit base).
+    function dialogUnitOf(metrics) {
+        if (!metrics.dialogUnit) metrics.dialogUnit = withFrame(frame => {
+            const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            call("gdi32!GetTextExtentPoint32W", measureWith(metrics.font), writeString(frame + 64, letters), letters.length, frame + 48);
+            return Math.trunc((Math.trunc(view().getInt32(frame + 48, true) / 26) + 1) / 2);
+        });
+        return metrics.dialogUnit;
+    }
+    const isControl = unit => unit < 0x20;
+
+    // The styles characters are drawn in: EDIT's one font, or the variant's per-character formats.
+    function stylesOf(hwnd) {
+        if (variant.styles) return variant.styles(hwnd);
+        const state = stateOf(hwnd), font = fontOf(hwnd);
+        if (state.plainStyle?.font !== font) state.plainStyle = { font, color: null, back: null };
+        const plain = state.plainStyle;
+        return { at: () => plain, fallback: plain, uniform: true };
+    }
+    // EDIT's paragraphs: the style's alignment, no indents, the EM_SETTABSTOPS stops.
+    function paragraphOf(hwnd, start) {
+        if (variant.paragraph) return variant.paragraph(hwnd, start);
+        const state = stateOf(hwnd), editStyle = style(hwnd);
+        const unit = dialogUnitOf(metricsOf(hwnd, fontOf(hwnd)));
+        const toPixels = units => Math.trunc(units * unit / 4);
+        const tabs = state.tabs.length === 0 ? { stops: [], interval: toPixels(32) }
+            : state.tabs.length === 1 ? { stops: [], interval: toPixels(state.tabs[0]) }
+            : { stops: state.tabs.map(toPixels), interval: toPixels(32) };
+        return { align: editStyle & ES_RIGHT ? 2 : editStyle & ES_CENTER ? 1 : 0, first: 0, rest: 0, right: 0, tabs, bullet: null };
+    }
+    // The next tab stop after x (pixels from the line's start).
+    function nextTab(tabs, x) {
+        for (const stop of tabs.stops) if (stop > x) return stop;
+        const interval = Math.max(1, tabs.interval);
+        return (Math.floor(x / interval) + 1) * interval;
     }
 
     // The text as displayed: the password character for each character under ES_PASSWORD.
@@ -185,7 +274,7 @@ export function createEditClass(context) {
     // The format rectangle: [left, top, right, bottom] in client coordinates, before the margins.
     function formatRect(hwnd, lineHeight) {
         const [width, height] = clientSize(hwnd);
-        if (variant.formatRect) return variant.formatRect(width, height, lineHeight);
+        if (variant.formatRect) return variant.formatRect(width, height, lineHeight, hwnd);
         if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) {
             // Win32Web, TO RECORD: Wine's EDIT_SetRectNP, which agrees with the client-edge case Stage 521
             // records below. With WS_BORDER (drawn by the edit) the rectangle comes in SM_CXBORDER + 1
@@ -208,55 +297,126 @@ export function createEditClass(context) {
         return { index: text.length, length: 0 };
     }
 
-    // Wraps one paragraph (positions from its start) into [start, end) pieces no wider than `width`.
-    function wrap(paragraph, positions, width) {
+    // A paragraph's measurer: step(i, x) is x after character i (from the paragraph's start), with the kerning
+    // pair to the next character of the same style; a tab goes to the next stop, a control character is zero-width.
+    function paragraphMeasurer(hwnd, paragraph, at, styles, tabs, singleLine) {
+        return (i, x) => {
+            const unit = paragraph.charCodeAt(i);
+            if (unit === 9) {
+                if (singleLine) throw failEdit("tab characters in a single-line edit (drawn without tab stops) are not implemented");
+                return nextTab(tabs, x);
+            }
+            if (isControl(unit)) return x;
+            const style = styles.at(at + i), metrics = metricsOf(hwnd, style.font);
+            let advance = advanceOf(metrics, unit);
+            if (i + 1 < paragraph.length) {
+                const next = paragraph.charCodeAt(i + 1);
+                if (!isControl(next) && (styles.uniform || styles.at(at + i + 1) === style)) advance += kerningOf(metrics, unit, next);
+            }
+            return x + advance;
+        };
+    }
+
+    // Wraps one paragraph into [start, end) pieces, each measured from its own start: as many characters as fit
+    // `widthOf(piece)`, then back to after the last space (trailing spaces stay on the line; a word wider than the
+    // line breaks between characters). Without wrapping, one piece.
+    function wrap(paragraph, step, widthOf, wraps) {
         const pieces = [];
         let s = 0;
         do {
-            let e = s;
-            while (e < paragraph.length && positions[e + 1] - positions[s] <= width) e++;
-            if (e >= paragraph.length) { pieces.push([s, paragraph.length]); break; }
+            const offsets = [0], width = widthOf(pieces.length);
+            let e = s, x = 0;
+            if (!wraps) {
+                for (; e < paragraph.length; e++) offsets.push(x = step(e, x));
+                pieces.push({ start: s, end: e, offsets });
+                break;
+            }
+            for (; e < paragraph.length; e++) {
+                const next = step(e, x);
+                if (next > width) break;
+                offsets.push(x = next);
+            }
+            if (e >= paragraph.length) { pieces.push({ start: s, end: e, offsets }); break; }
             let b;
             if (paragraph[e] === " ") { b = e; while (b < paragraph.length && paragraph[b] === " ") b++; }
             else { b = e; while (b > s && paragraph[b - 1] !== " ") b--; if (b === s) b = Math.max(e, s + 1); }
-            pieces.push([s, b]);
+            while (offsets.length < b - s + 1) offsets.push(x = step(s + offsets.length - 1, x));
+            offsets.length = b - s + 1;
+            pieces.push({ start: s, end: b, offsets });
             s = b;
         } while (s < paragraph.length);
-        if (!pieces.length) pieces.push([0, 0]);
+        if (!pieces.length) pieces.push({ start: 0, end: 0, offsets: [0] });
         return pieces;
     }
 
-    // The layout: the format rectangle, the line height, the lines ({ start, end, next: the next line's
-    // start, offsets: boundary x from the line's start }), the whole lines visible, and the text's
+    // The layout: the format rectangle, the lines ({ start, end, next: the next line's start, offsets: boundary x
+    // from the line's text origin, x: that origin from the left margin, top and height (pixels from the first line's
+    // top), ascent, bullet }), the whole lines visible from the first visible line, and the single line's
     // horizontal shift (pixels scrolled out on the left).
     function layout(hwnd) {
         const state = stateOf(hwnd), editStyle = style(hwnd);
-        const { lineHeight, aveCharWidth } = fontMetrics(hwnd);
+        const styles = stylesOf(hwnd), fallback = metricsOf(hwnd, styles.fallback.font);
         const multiline = (editStyle & ES_MULTILINE) !== 0;
-        const format = formatRect(hwnd, lineHeight);
-        const left = format[0] + state.margins[0], right = format[2] - state.margins[1];
+        const format = formatRect(hwnd, fallback.lineHeight);
+        const left = format[0] + state.margins[0], right = format[2] - state.margins[1], width = right - left;
         const shown = displayed(hwnd);
+        const wraps = multiline && (variant.wraps ? variant.wraps(hwnd) : (editStyle & (ES_AUTOHSCROLL | WS_HSCROLL)) === 0);
         const lines = [];
-        if (!multiline) lines.push({ start: 0, end: shown.length, next: shown.length, offsets: runPositions(hwnd, shown) });
-        else {
-            const wraps = variant.wraps ? variant.wraps(hwnd) : (editStyle & (ES_AUTOHSCROLL | WS_HSCROLL)) === 0;
-            for (let at = 0; ;) {
-                const eol = lineBreak(shown, at), paragraph = shown.slice(at, eol.index);
-                const positions = runPositions(hwnd, paragraph);
-                const pieces = wraps ? wrap(paragraph, positions, right - left) : [[0, paragraph.length]];
-                pieces.forEach(([s, e], i) => lines.push({ start: at + s, end: at + e,
-                    next: i + 1 < pieces.length ? at + pieces[i + 1][0] : eol.index + eol.length,
-                    offsets: positions.slice(s, e + 1).map(x => x - positions[s]) }));
-                if (!eol.length) break;
-                at = eol.index + eol.length;
-            }
+        let y = 0;
+        for (let at = 0; ;) {
+            const eol = multiline ? lineBreak(shown, at) : { index: shown.length, length: 0 };
+            const paragraph = shown.slice(at, eol.index), info = paragraphOf(hwnd, at);
+            const step = paragraphMeasurer(hwnd, paragraph, at, styles, info.tabs, !multiline);
+            const pieces = wrap(paragraph, step, piece => width - info.right - (piece ? info.rest : info.first), wraps);
+            pieces.forEach((piece, i) => {
+                const start = at + piece.start, end = at + piece.end;
+                const indent = i ? info.rest : info.first, room = width - info.right - indent;
+                const lineWidth = piece.offsets[piece.offsets.length - 1];
+                const align = lineWidth < room ? (info.align === 2 ? room - lineWidth : info.align === 1 ? Math.trunc((room - lineWidth) / 2) : 0) : 0;
+                // The line's height and ascent: its tallest style (the style at its start when empty).
+                let height = fallback.lineHeight, ascent = fallback.ascent;
+                if (!styles.uniform) {
+                    height = 0; ascent = 0;
+                    let descent = 0;
+                    const last = Math.max(end, start + 1);
+                    for (let k = start; k < last; k++) {
+                        const metrics = metricsOf(hwnd, styles.at(Math.min(k, shown.length)).font);
+                        ascent = Math.max(ascent, metrics.ascent);
+                        descent = Math.max(descent, metrics.lineHeight - metrics.ascent);
+                    }
+                    height = ascent + descent;
+                }
+                lines.push({ start, end, next: i + 1 < pieces.length ? at + pieces[i + 1].start : eol.index + eol.length,
+                    offsets: piece.offsets, x: indent + align, top: y, height, ascent, bullet: i === 0 ? info.bullet : null });
+                y += height;
+            });
+            if (!eol.length) break;
+            at = eol.index + eol.length;
         }
-        const visible = multiline ? Math.max(1, Math.floor((format[3] - format[1]) / lineHeight)) : 1;
-        const widest = Math.max(...lines.map(line => line.offsets[line.offsets.length - 1]));
+        const top = format[1], formatHeight = format[3] - format[1];
+        const first = multiline ? Math.min(state.firstLine, lines.length - 1) : 0;
+        // Whole lines that fit from `from` (past the text, lines of the fallback height), at least one.
+        const visibleFrom = from => {
+            let count = 0, used = 0;
+            for (let i = from; ; i++) {
+                if (i >= lines.length) { count += Math.max(0, Math.floor((formatHeight - used) / fallback.lineHeight)); break; }
+                if (used + lines[i].height > formatHeight) break;
+                used += lines[i].height;
+                count++;
+            }
+            return Math.max(1, count);
+        };
+        const visible = multiline ? visibleFrom(first) : 1;
+        // The last first line that still fills the view.
+        let maxFirst = lines.length - 1;
+        for (let used = lines[maxFirst].height; maxFirst > 0 && used + lines[maxFirst - 1].height <= formatHeight; ) used += lines[--maxFirst].height;
+        const widest = Math.max(...lines.map(line => line.x + line.offsets[line.offsets.length - 1]));
         const shift = multiline ? state.scrollX : lines[0].offsets[Math.min(state.scrollChar, shown.length)];
-        const bottom = format[1] + (multiline ? visible : 1) * lineHeight;
-        return { format: [format[0], format[1], format[2], multiline ? Math.min(bottom, format[3]) : format[3]], lineHeight,
-            aveCharWidth, left, right, lines, visible, multiline, widest, shift, top: format[1] };
+        const shownHeight = lines.slice(first, first + visible).reduce((sum, line) => sum + line.height, 0) +
+            Math.max(0, first + visible - lines.length) * fallback.lineHeight;
+        return { format: [format[0], format[1], format[2], multiline ? Math.min(top + shownHeight, format[3]) : format[3]],
+            lineHeight: fallback.lineHeight, aveCharWidth: fallback.aveCharWidth, left, right, lines, visible, maxFirst,
+            multiline, widest, shift, top, firstTop: lines[first].top, first, styles };
     }
 
     // The line holding character index `index`: at a wrapped line's end the caret is on the next line.
@@ -265,18 +425,23 @@ export function createEditClass(context) {
         for (let i = 0; i < lines.length; i++) if (index < lines[i].next || i === lines.length - 1) return i;
         return lines.length - 1;
     }
+    const lineX = (lay, line) => lay.left - lay.shift + line.x;
+    const lineTop = (lay, line) => lay.top + line.top - lay.firstTop;
     // The client point of boundary `index` (its x, the top of its line).
     function pointOf(hwnd, lay, index) {
-        const state = stateOf(hwnd), i = lineIndexOf(lay, index), line = lay.lines[i];
+        const line = lay.lines[lineIndexOf(lay, index)];
         const at = Math.min(Math.max(index, line.start), line.end) - line.start;
-        return [lay.left - lay.shift + line.offsets[at], lay.top + (i - (lay.multiline ? state.firstLine : 0)) * lay.lineHeight];
+        return [lineX(lay, line) + line.offsets[at], lineTop(lay, line)];
     }
     // The nearest boundary to a client point: its line from y (clamped to the text), then the nearest x.
     function boundaryAt(hwnd, lay, x, y) {
-        const state = stateOf(hwnd);
-        const row = lay.multiline ? state.firstLine + Math.floor((y - lay.top) / lay.lineHeight) : 0;
-        const i = Math.min(Math.max(row, 0), lay.lines.length - 1), line = lay.lines[i];
-        const xs = line.offsets.map(offset => lay.left - lay.shift + offset);
+        let i = 0;
+        if (lay.multiline) {
+            const offset = y - lay.top + lay.firstTop;
+            while (i + 1 < lay.lines.length && lay.lines[i + 1].top <= offset) i++;
+        }
+        const line = lay.lines[i], origin = lineX(lay, line);
+        const xs = line.offsets.map(offset => origin + offset);
         let at = 0;
         while (at + 1 < xs.length && x - xs[at] >= xs[at + 1] - x) at++;
         return { index: line.start + at, line: i };
@@ -314,9 +479,6 @@ export function createEditClass(context) {
             const length = lay.lines[0].end;
             state.scrollChar = Math.min(state.scrollChar, length);
             let x = pointOf(hwnd, lay, state.caret)[0];
-            // Without ES_AUTOHSCROLL Windows refuses text past the edit's width instead (not implemented).
-            if ((x < lay.left || x > lay.right) && !(style(hwnd) & ES_AUTOHSCROLL))
-                throw failEdit("text wider than an edit without ES_AUTOHSCROLL is not implemented");
             if (x < lay.left) {
                 const goal = lay.left + third;
                 do { state.scrollChar--; lay = layout(hwnd); x = pointOf(hwnd, lay, state.caret)[0]; } while (x < goal && state.scrollChar > 0);
@@ -325,16 +487,18 @@ export function createEditClass(context) {
                 let last;
                 do {
                     state.scrollChar++; lay = layout(hwnd);
-                    x = pointOf(hwnd, lay, state.caret)[0]; last = lay.left - lay.shift + lay.lines[0].offsets[length];
+                    x = pointOf(hwnd, lay, state.caret)[0]; last = lineX(lay, lay.lines[0]) + lay.lines[0].offsets[length];
                 } while (x > goal && last > lay.right && state.scrollChar < length);
             }
         } else {
             const line = lineIndexOf(lay, state.caret);
-            // Without ES_AUTOVSCROLL Windows refuses lines past the visible ones instead (not implemented).
-            if ((line < state.firstLine || line >= state.firstLine + lay.visible) && !(style(hwnd) & 0x40))
-                throw failEdit("more lines than fit in an edit without ES_AUTOVSCROLL is not implemented");
             if (line < state.firstLine) state.firstLine = line;
-            else if (line >= state.firstLine + lay.visible) state.firstLine = line - lay.visible + 1;
+            else {
+                // Down until the caret's line ends inside the format rectangle.
+                const formatHeight = formatRect(hwnd, lay.lineHeight);
+                const room = formatHeight[3] - formatHeight[1];
+                while (state.firstLine < line && lay.lines[line].top + lay.lines[line].height - lay.lines[state.firstLine].top > room) state.firstLine++;
+            }
             const x = pointOf(hwnd, lay, state.caret)[0];
             let dx = x < lay.left ? x - lay.left - third : x > lay.right ? x - lay.right + third : 0;
             const maxShift = Math.max(0, lay.widest - width);
@@ -365,7 +529,7 @@ export function createEditClass(context) {
     // Scrolls a multiline edit by lines and pixels (clamped), repainting a shown edit. Returns the lines moved.
     function scrollBy(hwnd, lines, pixels) {
         const state = stateOf(hwnd), lay = layout(hwnd);
-        const firstLine = Math.max(0, Math.min(state.firstLine + lines, lay.lines.length - lay.visible, lay.lines.length - 1));
+        const firstLine = Math.max(0, Math.min(state.firstLine + lines, lay.maxFirst, lay.lines.length - 1));
         const scrollX = Math.max(0, Math.min(state.scrollX + pixels, Math.max(0, lay.widest - (lay.right - lay.left))));
         const moved = firstLine - state.firstLine;
         if (moved === 0 && scrollX === state.scrollX) return 0;
@@ -379,24 +543,83 @@ export function createEditClass(context) {
 
     // ------------------------------------------------------------------ editing
     const selection = state => [Math.min(state.anchor, state.caret), Math.max(state.anchor, state.caret)];
+    function selectionUpdated(hwnd) { variant.selectionChanged?.(hwnd); }
 
-    // Replaces [start, end) with `inserted`, leaving the caret after it. undo: "replace" (EM_REPLACESEL
-    // with wParam TRUE, EM_UNDO), "typing", or null for none. Returns false, after EN_MAXTEXT, when the
-    // result would pass the limit.
-    function replace(hwnd, start, end, inserted, undo) {
-        const state = stateOf(hwnd), text = textOf(hwnd);
-        if (text.length - (end - start) + inserted.length > state.limit) {
-            if (inserted.length > 1) throw failEdit("truncating a replacement at the text limit is not implemented");
-            notify(hwnd, EN_MAXTEXT);
-            return false;
+    // The single-level undo record (see the header): a deletion of `removed` at `start`, then an insertion of `count`.
+    function recordUndo(state, start, removed, count) {
+        const undo = state.undo ?? { position: 0, inserted: 0, text: "" };
+        if (removed) {
+            if (!undo.inserted && undo.text && start === undo.position) undo.text += removed;
+            else if (!undo.inserted && undo.text && start + removed.length === undo.position) { undo.text = removed + undo.text; undo.position = start; }
+            else { undo.text = removed; undo.position = start; }
+            undo.inserted = 0;
         }
-        const removed = text.slice(start, end);
+        if (count) {
+            if (start === undo.position || (undo.inserted && start === undo.position + undo.inserted)) undo.inserted += count;
+            else { undo.position = start; undo.inserted = count; undo.text = ""; }
+        }
+        state.undo = undo;
+    }
+    // The one place the text changes: [start, end) becomes `inserted`, recorded for undo or emptying it.
+    function mutate(hwnd, start, end, inserted, undoable) {
+        const state = stateOf(hwnd), text = textOf(hwnd);
+        if (undoable) recordUndo(state, start, text.slice(start, end), inserted.length);
+        else state.undo = null;
         windows.setWindowTitle(hwnd, text.slice(0, start) + inserted + text.slice(end));
+        variant.replaced?.(hwnd, start, end, inserted.length);
+    }
+    const cased = (hwnd, text) => style(hwnd) & ES_UPPERCASE ? text.toUpperCase() : style(hwnd) & ES_LOWERCASE ? text.toLowerCase() : text;
+
+    // Replaces [start, end) with `inserted`, leaving the caret after it, honouring the limits (see the header).
+    // Returns false when nothing changed.
+    function replace(hwnd, start, end, inserted, undoable) {
+        const state = stateOf(hwnd), text = textOf(hwnd);
+        if (variant.mayChange && !variant.mayChange(hwnd, start, end)) return false;
+        inserted = cased(hwnd, inserted);
+        const room = state.limit - (text.length - (end - start));
+        if (inserted.length > room) {
+            notify(hwnd, EN_MAXTEXT);
+            inserted = room > 0 ? inserted.slice(0, room) : "";
+            if (!inserted && start === end) return false;
+        }
+        const undoBefore = state.undo && { ...state.undo };
+        mutate(hwnd, start, end, inserted, undoable);
+        const editStyle = style(hwnd);
+        const fits = () => {
+            const lay = layout(hwnd);
+            if (!lay.multiline) return lay.lines[0].x + lay.lines[0].offsets[lay.lines[0].offsets.length - 1] <= lay.right - lay.left;
+            return lay.lines.length <= lay.visible;
+        };
+        const limited = (editStyle & ES_MULTILINE) ? !(editStyle & ES_AUTOVSCROLL) : !(editStyle & ES_AUTOHSCROLL);
+        if (limited && inserted.length && !fits()) {
+            // The longest prefix of the insertion that fits (the width and line count only grow with it).
+            // Each trial shortens the text (and a variant's per-character records) and then restores it.
+            const base = textOf(hwnd);
+            let kept = inserted.length;
+            const keep = length => {
+                if (length < kept) {
+                    windows.setWindowTitle(hwnd, base.slice(0, start + length) + base.slice(start + inserted.length));
+                    variant.replaced?.(hwnd, start + length, start + kept, 0);
+                } else if (length > kept) {
+                    windows.setWindowTitle(hwnd, base.slice(0, start + length) + base.slice(start + inserted.length));
+                    variant.replaced?.(hwnd, start + kept, start + kept, length - kept);
+                }
+                kept = length;
+            };
+            let low = 0, high = inserted.length - 1;
+            while (low < high) { const middle = (low + high + 1) >> 1; keep(middle); if (fits()) low = middle; else high = middle - 1; }
+            keep(low);
+            state.undo = undoBefore;
+            if (undoable) recordUndo(state, start, text.slice(start, end), low);
+            inserted = inserted.slice(0, low);
+            notify(hwnd, EN_MAXTEXT);
+            if (!inserted && start === end) return false;
+        }
         state.anchor = state.caret = start + inserted.length;
         state.modified = true;
-        state.undo = undo === null ? null : { kind: undo, start, length: inserted.length, text: removed };
-        if (state.font) scrollCaret(hwnd);
+        scrollCaret(hwnd);
         changed(hwnd);
+        selectionUpdated(hwnd);
         return true;
     }
 
@@ -405,6 +628,7 @@ export function createEditClass(context) {
         notify(hwnd, EN_UPDATE);
         if (windows.isWindowVisible(hwnd)) redraw(hwnd);
         notify(hwnd, EN_CHANGE);
+        variant.afterChange?.(hwnd);
     }
 
     // Draws the client area at once through the edit's own DC. Recorded (Stage 521, a shown TextBox):
@@ -443,18 +667,18 @@ export function createEditClass(context) {
     // The focus redraw's pass: the client drawn through a buffer with the brush's plain fill, of which only
     // the line's rectangle (the format rectangle's width, the line's height) is copied onto hdc.
     function drawFocusedLine(hwnd, hdc) {
-        const { format, top, lineHeight, multiline } = stateOf(hwnd).font ? layout(hwnd) : { format: [0, 0, 0, 0], top: 0, lineHeight: 0 };
+        const { format, top, lineHeight, multiline } = layout(hwnd);
         // A multiline edit copies its whole format rectangle (Win32Web, TO RECORD).
         context.drawBuffered(hwnd, hdc, buffer => draw(hwnd, buffer, { themedFill: false }),
             multiline ? format : [format[0], top, format[2], top + lineHeight]);
     }
 
     // Applies a style change as SetWindowLong(GWL_STYLE) does, which EM_SETREADONLY and EM_SETPASSWORDCHAR
-    // use: WM_STYLECHANGING with a STYLESTRUCT (old, new), the change, then WM_STYLECHANGED (recorded).
+    // use: WM_STYLECHANGING with a STYLESTRUCT (old, new), the change, then WM_STYLECHANGED (recorded). A shown
+    // edit whose style changed is invalidated (Wine; TO RECORD).
     function setStyle(hwnd, value) {
-        if (windows.isWindowVisible(hwnd)) throw failEdit("restyling a shown edit (its repaint) is not recorded yet");
+        const old = style(hwnd);
         withFrame(frame => {
-            const old = style(hwnd);
             view().setUint32(frame, old, true);
             view().setUint32(frame + 4, value >>> 0, true);
             send(hwnd, WM_STYLECHANGING, GWL_STYLE, frame);
@@ -462,12 +686,37 @@ export function createEditClass(context) {
             view().setUint32(frame, old, true);
             send(hwnd, WM_STYLECHANGED, GWL_STYLE, frame);
         });
+        if (style(hwnd) !== old && windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
     }
 
-    // Word starts for Ctrl+Left/Right: a word starts after spaces or a line break (Wine's default word break).
-    const isSpace = ch => ch === " " || ch === "\r" || ch === "\n";
-    function wordLeft(text, at) { while (at > 0 && isSpace(text[at - 1])) at--; while (at > 0 && !isSpace(text[at - 1])) at--; return at; }
-    function wordRight(text, at) { while (at < text.length && !isSpace(text[at])) at++; while (at < text.length && isSpace(text[at])) at++; return at; }
+    // Wine's default word-break procedure (WB_LEFT, WB_RIGHT) on one line's text: words are separated by spaces.
+    function wordBreak(line, index, right) {
+        const count = line.length;
+        if (!count) return 0;
+        if (index) index--;
+        if (!right) {
+            if (line[index] === " ") {
+                while (index && line[index] === " ") index--;
+                if (index) { while (index && line[index] !== " ") index--; if (line[index] === " ") index++; }
+            } else { while (index && line[index] !== " ") index--; if (line[index] === " ") index++; }
+            return index;
+        }
+        if (line[index] === " ") { while (index < count && line[index] === " ") index++; }
+        else { while (index < count && line[index] !== " ") index++; while (index < count && line[index] === " ") index++; }
+        return index;
+    }
+    // Ctrl+Left / Ctrl+Right (Wine's EDIT_MoveWordBackward / Forward): within the line, or to the neighbouring line.
+    function wordLeft(hwnd, lay, at) {
+        const i = lineIndexOf(lay, at), line = lay.lines[i];
+        if (at === 0) return 0;
+        if (at === line.start) return i ? lay.lines[i - 1].end : at;
+        return line.start + wordBreak(textOf(hwnd).slice(line.start, line.end), at - line.start, false);
+    }
+    function wordRight(hwnd, lay, at) {
+        const i = lineIndexOf(lay, at), line = lay.lines[i];
+        if (at >= line.end) return lay.multiline && i + 1 < lay.lines.length ? lay.lines[i + 1].start : at;
+        return line.start + wordBreak(textOf(hwnd).slice(line.start, line.end), at - line.start + 1, true);
+    }
 
     // Moves the caret to `target`; Shift keeps the anchor (extending the selection), otherwise the
     // selection collapses at the caret. Repaints a changed selection and keeps the caret in view.
@@ -478,10 +727,11 @@ export function createEditClass(context) {
         const scrolled = scrollCaret(hwnd);
         if ((scrolled || hadSelection || state.anchor !== state.caret) && windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
         moveCaret(hwnd);
+        selectionUpdated(hwnd);
     }
 
     function keyDown(hwnd, key) {
-        const state = stateOf(hwnd), text = textOf(hwnd);
+        const state = stateOf(hwnd), text = textOf(hwnd), editStyle = style(hwnd);
         const shift = call("user32!GetKeyState", VK_SHIFT) < 0, control = call("user32!GetKeyState", VK_CONTROL) < 0;
         const [start, end] = selection(state);
         const lay = layout(hwnd), line = lineIndexOf(lay, state.caret);
@@ -490,32 +740,35 @@ export function createEditClass(context) {
             if (!lay.multiline) return state.caret;
             const row = Math.max(0, Math.min(target, lay.lines.length - 1));
             const [x] = pointOf(hwnd, lay, state.caret);
-            const y = lay.top + (row - state.firstLine) * lay.lineHeight;
-            return boundaryAt(hwnd, lay, x, y).index;
+            return boundaryAt(hwnd, lay, x, lineTop(lay, lay.lines[row])).index;
         };
-        // A line's end is before its break; at a wrapped line's end the boundary is the next line's start.
-        const lineEnd = i => lay.lines[i].end;
+        const readOnly = (editStyle & ES_READONLY) !== 0;
         switch (key) {
             case VK_LEFT:
-                moveTo(hwnd, control ? wordLeft(text, state.caret) : stepLeft(text, state.caret), shift); break;
+                moveTo(hwnd, control ? wordLeft(hwnd, lay, state.caret) : stepLeft(text, state.caret), shift); break;
             case VK_RIGHT:
-                moveTo(hwnd, control ? wordRight(text, state.caret) : stepRight(text, state.caret), shift); break;
+                moveTo(hwnd, control ? wordRight(hwnd, lay, state.caret) : stepRight(text, state.caret), shift); break;
             case VK_UP: moveTo(hwnd, toLine(line - 1), shift); break;
             case VK_DOWN: moveTo(hwnd, toLine(line + 1), shift); break;
             case VK_PRIOR: if (lay.multiline) { scrollBy(hwnd, -lay.visible, 0); moveTo(hwnd, toLine(line - lay.visible), shift); } break;
             case VK_NEXT: if (lay.multiline) { scrollBy(hwnd, lay.visible, 0); moveTo(hwnd, toLine(line + lay.visible), shift); } break;
             case VK_HOME: moveTo(hwnd, control || !lay.multiline ? 0 : lay.lines[line].start, shift); break;
-            case VK_END: moveTo(hwnd, control || !lay.multiline ? text.length : lineEnd(line), shift); break;
+            case VK_END: moveTo(hwnd, control || !lay.multiline ? text.length : lay.lines[line].end, shift); break;
             case VK_DELETE:
-                if (style(hwnd) & ES_READONLY) break;
-                if (shift) throw failEdit("Shift+Delete (cut) needs the clipboard, which is not implemented");
-                if (start !== end) replace(hwnd, start, end, "", "typing");
-                else if (start < text.length) replace(hwnd, start, stepRight(text, start), "", "typing");
+                if (readOnly || (shift && control)) break;
+                if (start !== end) { if (shift) cut(hwnd); else clear(hwnd); }
+                else if (shift) { if (start > 0) replace(hwnd, stepLeft(text, start), start, "", true); }
+                else if (control) replace(hwnd, start, lay.lines[line].end, "", true);
+                else if (start < text.length) replace(hwnd, start, stepRight(text, start), "", true);
                 moveCaret(hwnd);
+                break;
+            case VK_INSERT:
+                if (shift && !control) { if (!readOnly) paste(hwnd); }
+                else if (control && !shift) copy(hwnd);
                 break;
             case VK_SHIFT: case VK_CONTROL: break;
             default:
-                // Other keys (function keys, Insert, letters arriving as WM_CHAR) do nothing in an edit.
+                // Other keys (function keys, letters arriving as WM_CHAR) do nothing in an edit.
                 return 0;
         }
         return 1;
@@ -525,40 +778,141 @@ export function createEditClass(context) {
     const stepRight = (text, at) => text[at] === "\r" && text[at + 1] === "\n" ? at + 2 : Math.min(text.length, at + 1);
 
     function character(hwnd, code) {
-        const state = stateOf(hwnd), [start, end] = selection(state), text = textOf(hwnd);
-        const multiline = (style(hwnd) & ES_MULTILINE) !== 0;
-        // Ctrl+key characters: undo, select all, and the clipboard's (named errors until it exists).
-        if (code === 0x1a) return editProcedure(hwnd, EM_UNDO, 0, 0);
-        if (code === 0x01) { state.anchor = 0; moveTo(hwnd, text.length, true); return 1; }
-        if (code === 0x03 || code === 0x16 || code === 0x18) throw failEdit("the clipboard (Ctrl+C, Ctrl+V, Ctrl+X) is not implemented");
-        if (style(hwnd) & ES_READONLY) return 1;
-        if (code === 8) {
-            if (start !== end) replace(hwnd, start, end, "", "typing");
-            else if (start > 0) replace(hwnd, stepLeft(text, start), start, "", "typing");
-        } else if (code === 0x0d) {
+        const state = stateOf(hwnd), [start, end] = selection(state), text = textOf(hwnd), editStyle = style(hwnd);
+        const multiline = (editStyle & ES_MULTILINE) !== 0, readOnly = (editStyle & ES_READONLY) !== 0;
+        switch (code) {
+            case 0x01: state.anchor = 0; moveTo(hwnd, text.length, true); return 1;      // Ctrl+A
+            case 0x03: if (!(editStyle & ES_PASSWORD)) send(hwnd, WM_COPY, 0, 0); return 1;
+            case 0x16: if (!readOnly) send(hwnd, WM_PASTE, 0, 0); return 1;
+            case 0x18: if (!readOnly && !(editStyle & ES_PASSWORD)) send(hwnd, WM_CUT, 0, 0); return 1;
+            case 0x1a: if (!readOnly) send(hwnd, WM_UNDO, 0, 0); return 1;
+        }
+        if (code === 0x0d || code === 0x0a) {
             if (!multiline) return 1;
-            replace(hwnd, start, end, "\r\n", "typing");
+            if (readOnly) {
+                const lay = layout(hwnd), line = lineIndexOf(lay, state.caret);
+                moveTo(hwnd, lay.lines[Math.min(line + 1, lay.lines.length - 1)].start, false);
+            } else replace(hwnd, start, end, variant.newline ?? "\r\n", true);
+            moveCaret(hwnd);
+            return 1;
+        }
+        if (readOnly) return 1;
+        if (code === 8) {
+            if (start !== end) replace(hwnd, start, end, "", true);
+            else if (start > 0) replace(hwnd, stepLeft(text, start), start, "", true);
         } else if (code === 0x09) {
             if (!multiline) return 1;
-            replace(hwnd, start, end, "\t", "typing");
-        } else if (code >= 0x20) replace(hwnd, start, end, String.fromCharCode(code), "typing");
-        else return 1; // other control characters insert nothing
+            replace(hwnd, start, end, "\t", true);
+        } else if (code >= 0x20 && code !== 0x7f) {
+            if ((editStyle & ES_NUMBER) && !(code >= 0x30 && code <= 0x39))
+                throw failEdit("a non-digit typed into an ES_NUMBER edit (Windows' balloon tip) is not implemented");
+            replace(hwnd, start, end, String.fromCharCode(code), true);
+        } else return 1; // other control characters insert nothing
         moveCaret(hwnd);
         return 1;
     }
 
-    // ------------------------------------------------------------------ caret
-    function caretPoint(hwnd) {
-        return pointOf(hwnd, layout(hwnd), stateOf(hwnd).caret);
+    // ------------------------------------------------------------------ clipboard
+    function copy(hwnd) {
+        const state = stateOf(hwnd), [start, end] = selection(state);
+        if (start === end || (style(hwnd) & ES_PASSWORD)) return;
+        if (variant.copy?.(hwnd, start, end)) return;
+        const text = textOf(hwnd).slice(start, end);
+        const handle = call("kernel32!GlobalAlloc", GMEM_MOVEABLE, 2 * text.length + 2);
+        writeString(call("kernel32!GlobalLock", handle), text);
+        call("kernel32!GlobalUnlock", handle);
+        if (!call("user32!OpenClipboard", hwnd)) { call("kernel32!GlobalFree", handle); return; }
+        try {
+            call("user32!EmptyClipboard");
+            call("user32!SetClipboardData", CF_UNICODETEXT, handle);
+        } finally {
+            call("user32!CloseClipboard");
+        }
     }
+    function clear(hwnd) {
+        if (style(hwnd) & ES_READONLY) return;
+        const [start, end] = selection(stateOf(hwnd));
+        if (start !== end) replace(hwnd, start, end, "", true);
+        moveCaret(hwnd);
+    }
+    function cut(hwnd) {
+        if (style(hwnd) & ES_PASSWORD) return;
+        copy(hwnd);
+        clear(hwnd);
+    }
+    // The clipboard's CF_UNICODETEXT up to its NUL (and the block's end), or null.
+    function clipboardText(hwnd) {
+        if (!call("user32!OpenClipboard", hwnd)) return null;
+        try {
+            const handle = call("user32!GetClipboardData", CF_UNICODETEXT);
+            if (!handle) return null;
+            const at = call("kernel32!GlobalLock", handle) >>> 0, units = Math.floor(call("kernel32!GlobalSize", handle) / 2);
+            let text = "";
+            for (let i = 0; i < units; i++) {
+                const unit = view().getUint16(at + 2 * i, true);
+                if (!unit) break;
+                text += String.fromCharCode(unit);
+            }
+            call("kernel32!GlobalUnlock", handle);
+            return text;
+        } finally {
+            call("user32!CloseClipboard");
+        }
+    }
+    function paste(hwnd) {
+        if (style(hwnd) & ES_READONLY) return;
+        if (variant.paste?.(hwnd)) return;
+        let text = clipboardText(hwnd);
+        if (text === null) return;
+        if (!(style(hwnd) & ES_MULTILINE)) {
+            const newline = text.indexOf("\n");
+            if (newline >= 0) text = text.slice(0, newline > 0 && text[newline - 1] === "\r" ? newline - 1 : newline);
+        }
+        const [start, end] = selection(stateOf(hwnd));
+        replace(hwnd, start, end, text, true);
+        moveCaret(hwnd);
+    }
+
+    // ------------------------------------------------------------------ caret
     function moveCaret(hwnd) {
         const state = stateOf(hwnd);
         if (!state.focused) return;
-        const [x, y] = caretPoint(hwnd);
+        const lay = layout(hwnd), [x, y] = pointOf(hwnd, lay, state.caret);
+        const height = lay.lines[lineIndexOf(lay, state.caret)].height;
+        // A line of another height (a variant's formats) gets a caret of its own height.
+        if (height !== state.caretHeight) {
+            call("user32!DestroyCaret");
+            call("user32!CreateCaret", hwnd, 0, 1, height);
+            state.caretHeight = height;
+            call("user32!SetCaretPos", x, y);
+            call("user32!ShowCaret", hwnd);
+            return;
+        }
         call("user32!SetCaretPos", x, y);
+    }
+    function createCaret(hwnd) {
+        const state = stateOf(hwnd), lay = layout(hwnd);
+        state.caretHeight = lay.lines[lineIndexOf(lay, state.caret)].height;
+        call("user32!CreateCaret", hwnd, 0, 1, state.caretHeight);
+        moveCaret(hwnd);
+        call("user32!ShowCaret", hwnd);
     }
 
     // ------------------------------------------------------------------ painting
+    // One line's drawable spans: runs of one style without tabs or control characters, at most drawChunk long.
+    function spansOf(lay, line, shown) {
+        const spans = [];
+        let from = -1;
+        for (let k = line.start; k <= line.end; k++) {
+            const unit = k < line.end ? shown.charCodeAt(k) : 0;
+            const breaks = k === line.end || isControl(unit) || (from >= 0 && (k - from >= drawChunk ||
+                (!lay.styles.uniform && lay.styles.at(k) !== lay.styles.at(from))));
+            if (breaks && from >= 0) { spans.push([from, k]); from = -1; }
+            if (k < line.end && !isControl(unit) && from < 0) from = k;
+        }
+        return spans;
+    }
+
     function draw(hwnd, hdc, { themedFill: themed = true } = {}) {
         const state = stateOf(hwnd), parent = parentOf(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
@@ -579,52 +933,110 @@ export function createEditClass(context) {
                 else if (brush) call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), brush);
             }
             const shown = displayed(hwnd);
-            if (!shown) return;
-            const lay = layout(hwnd), { format, lineHeight } = lay;
+            if (!shown) { drawCueBanner(hwnd, hdc, frame); return; }
+            const lay = layout(hwnd), { format } = lay;
             const saved = call("gdi32!SaveDC", hdc);
             try {
                 call("gdi32!IntersectClipRect", hdc, ...format);
-                call("gdi32!SelectObject", hdc, state.font);
+                let selectedFont = lay.styles.fallback.font;
+                call("gdi32!SelectObject", hdc, selectedFont);
+                const useFont = font => { if (font !== selectedFont) { call("gdi32!SelectObject", hdc, font); selectedFont = font; } };
                 // The parent's WM_CTLCOLOR* answer set the DC's text colour; a disabled edit draws in
                 // COLOR_GRAYTEXT.
                 const textColor = enabled ? call("gdi32!GetTextColor", hdc) : call("user32!GetSysColor", COLOR_GRAYTEXT);
                 const [start, end] = selection(state);
-                const showSelection = start !== end && (state.focused || (style(hwnd) & ES_NOHIDESEL) !== 0);
+                const showSelection = start !== end && (state.focused || (style(hwnd) & ES_NOHIDESEL) !== 0) && !variant.selectionHidden?.(hwnd);
                 call("gdi32!SetBkMode", hdc, TRANSPARENT);
-                const first = lay.multiline ? state.firstLine : 0;
-                for (let i = first; i < lay.lines.length && i < first + lay.visible + 1; i++) {
-                    const line = lay.lines[i], run = shown.slice(line.start, line.end);
-                    const top = lay.top + (i - first) * lineHeight;
+                for (let i = lay.first; i < lay.lines.length; i++) {
+                    const line = lay.lines[i], top = lineTop(lay, line);
                     if (top >= format[3]) break;
-                    if (!run.length) continue;
-                    const xs = line.offsets.map(offset => lay.left - lay.shift + offset);
-                    const text = writeString(frame + 32, run);
-                    // The kerned advances, so the glyphs land on the character boundaries.
-                    const dx = frame + 32 + 2 * run.length + 2 + ((2 * run.length + 2) % 4 ? 2 : 0);
-                    for (let k = 0; k < run.length; k++) view().setInt32(dx + 4 * k, xs[k + 1] - xs[k], true);
+                    const origin = lineX(lay, line);
+                    if (line.bullet) {
+                        const style = lay.styles.at(line.start);
+                        useFont(style.font);
+                        call("gdi32!SetTextColor", hdc, enabled && style.color !== null ? style.color : textColor);
+                        const bullet = writeString(frame + 32, line.bullet.text);
+                        call("gdi32!ExtTextOutW", hdc, lay.left - lay.shift + line.bullet.x, top + line.ascent - metricsOf(hwnd, style.font).ascent,
+                            0, 0, bullet, line.bullet.text.length, 0);
+                    }
+                    if (line.end === line.start) continue;
+                    const xs = line.offsets.map(offset => origin + offset);
+                    const spans = spansOf(lay, line, shown);
+                    // A span: its style, its text and kerned advances written to the scratch page, its origin.
+                    const prepare = ([from, to]) => {
+                        const style = lay.styles.at(from), run = shown.slice(from, to);
+                        const text = writeString(frame + 32, run);
+                        // The kerned advances, so the glyphs land on the character boundaries.
+                        const dx = frame + 32 + 2 * run.length + 2 + ((2 * run.length + 2) % 4 ? 2 : 0);
+                        for (let k = 0; k < run.length; k++) view().setInt32(dx + 4 * k, xs[from + k + 1 - line.start] - xs[from + k - line.start], true);
+                        useFont(style.font);
+                        return { style, text, dx, count: run.length, x: xs[from - line.start],
+                            y: top + line.ascent - metricsOf(hwnd, style.font).ascent };
+                    };
+                    // Formatted backgrounds (a variant's back colour) under their spans.
+                    for (const [from, to] of spans) {
+                        const back = lay.styles.at(from).back;
+                        if (back === null || back === undefined) continue;
+                        const brush = call("gdi32!CreateSolidBrush", back);
+                        call("user32!FillRect", hdc, writeRect(frame + 16, [xs[from - line.start], top, xs[to - line.start], top + line.height]), brush);
+                        call("gdi32!DeleteObject", brush);
+                    }
                     // The line in the text colour, then, with a shown selection, the whole line again in
                     // COLOR_HIGHLIGHTTEXT on COLOR_HIGHLIGHT clipped to the highlight (ETO_OPAQUE | ETO_CLIPPED),
                     // after the unselected spans clipped to themselves. The highlight runs the line's height from
                     // the selection's first character boundary to one pixel past its last; a neighbouring glyph's
                     // edge inside it takes the highlight's colours (recorded for six ranges, on one line).
                     const from = Math.max(start, line.start), to = Math.min(end, line.end);
-                    call("gdi32!SetTextColor", hdc, textColor);
-                    if (!showSelection || from >= to) call("gdi32!ExtTextOutW", hdc, xs[0], top, 0, 0, text, run.length, dx);
-                    else {
-                        const highlight = [xs[from - line.start], top, xs[to - line.start] + 1, top + lineHeight];
-                        for (const span of [[format[0], highlight[0]], [highlight[2], format[2]]])
-                            if (span[0] < span[1]) call("gdi32!ExtTextOutW", hdc, xs[0], top, ETO_CLIPPED,
-                                writeRect(frame + 16, [span[0], top, span[1], top + lineHeight]), text, run.length, dx);
-                        call("gdi32!SetBkColor", hdc, call("user32!GetSysColor", COLOR_HIGHLIGHT));
-                        // A disabled edit keeps COLOR_GRAYTEXT on the highlight (recorded).
-                        call("gdi32!SetTextColor", hdc, enabled ? call("user32!GetSysColor", COLOR_HIGHLIGHTTEXT) : textColor);
-                        call("gdi32!ExtTextOutW", hdc, xs[0], top, ETO_OPAQUE | ETO_CLIPPED, writeRect(frame + 16, highlight), text, run.length, dx);
+                    const colorOf = style => enabled && style.color !== null ? style.color : textColor;
+                    if (!showSelection || from >= to) {
+                        for (const span of spans) {
+                            const s = prepare(span);
+                            call("gdi32!SetTextColor", hdc, colorOf(s.style));
+                            call("gdi32!ExtTextOutW", hdc, s.x, s.y, 0, 0, s.text, s.count, s.dx);
+                        }
+                        continue;
                     }
+                    const highlight = [xs[from - line.start], top, xs[to - line.start] + 1, top + line.height];
+                    for (const clip of [[format[0], highlight[0]], [highlight[2], format[2]]]) {
+                        if (clip[0] >= clip[1]) continue;
+                        for (const span of spans) {
+                            const s = prepare(span);
+                            call("gdi32!SetTextColor", hdc, colorOf(s.style));
+                            call("gdi32!ExtTextOutW", hdc, s.x, s.y, ETO_CLIPPED, writeRect(frame + 16, [clip[0], top, clip[1], top + line.height]), s.text, s.count, s.dx);
+                        }
+                    }
+                    call("gdi32!SetBkColor", hdc, call("user32!GetSysColor", COLOR_HIGHLIGHT));
+                    // A disabled edit keeps COLOR_GRAYTEXT on the highlight (recorded).
+                    if (!spans.length) {
+                        call("user32!FillRect", hdc, writeRect(frame + 16, highlight), call("user32!GetSysColorBrush", COLOR_HIGHLIGHT));
+                        continue;
+                    }
+                    spans.forEach((span, k) => {
+                        const s = prepare(span);
+                        call("gdi32!SetTextColor", hdc, enabled ? call("user32!GetSysColor", COLOR_HIGHLIGHTTEXT) : textColor);
+                        call("gdi32!ExtTextOutW", hdc, s.x, s.y, (k === 0 ? ETO_OPAQUE : 0) | ETO_CLIPPED, writeRect(frame + 16, highlight), s.text, s.count, s.dx);
+                    });
                 }
             } finally {
                 call("gdi32!RestoreDC", hdc, saved);
             }
         });
+    }
+    // EM_SETCUEBANNER's text, drawn on an empty edit (see the header).
+    function drawCueBanner(hwnd, hdc, frame) {
+        const state = stateOf(hwnd);
+        if (!state.cue || (state.focused && !state.cue.drawFocused)) return;
+        const lay = layout(hwnd), saved = call("gdi32!SaveDC", hdc);
+        try {
+            call("gdi32!IntersectClipRect", hdc, ...lay.format);
+            call("gdi32!SelectObject", hdc, lay.styles.fallback.font);
+            call("gdi32!SetBkMode", hdc, TRANSPARENT);
+            call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", COLOR_GRAYTEXT));
+            const text = state.cue.text.slice(0, drawChunk);
+            call("gdi32!ExtTextOutW", hdc, lay.left, lay.top, 0, 0, writeString(frame + 32, text), text.length, 0);
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
     }
 
     // Recorded (Stage 521): with the default WM_CTLCOLOREDIT brush (COLOR_WINDOW's), comctl32 fills the
@@ -717,16 +1129,41 @@ export function createEditClass(context) {
         }
         return text;
     }
+    // The drag selection's direction outside the format rectangle: [-1, 0, 1] horizontally and vertically.
+    function outsideOf(hwnd, x, y) {
+        const { format } = layout(hwnd);
+        return [x < format[0] ? -1 : x >= format[2] ? 1 : 0, y < format[1] ? -1 : y >= format[3] ? 1 : 0];
+    }
+
+    // WM_SETTEXT: the whole text, nothing selected at 0, unmodified, with no undo (recorded).
+    function setText(hwnd, text, message = WM_SETTEXT) {
+        const state = stateOf(hwnd, message), old = textOf(hwnd);
+        windows.setWindowTitle(hwnd, cased(hwnd, text));
+        variant.replaced?.(hwnd, 0, old.length, textOf(hwnd).length);
+        state.anchor = state.caret = 0;
+        state.firstLine = state.scrollX = state.scrollChar = 0;
+        updateScrollBars(hwnd);
+        state.modified = false;
+        state.undo = null;
+        changed(hwnd);
+        moveCaret(hwnd);
+        selectionUpdated(hwnd);
+        return 1;
+    }
 
     function editProcedure(hwnd, message, wparam, lparam) {
         hwnd >>>= 0;
         switch (message) {
             case 0x0081: { // WM_NCCREATE: the default stores the CREATESTRUCT text as the window text.
-                if (style(hwnd) & ES_ALIGNMENT) throw failEdit("centred and right-aligned edits are not implemented");
                 edits.set(hwnd, { anchor: 0, caret: 0, limit: defaultLimit, modified: false, undo: null, margins: [0, 0],
                     font: 0, focused: false, passwordChar: style(hwnd) & ES_PASSWORD && !(style(hwnd) & ES_MULTILINE) ? defaultPasswordChar : 0,
-                    firstLine: 0, scrollX: 0, scrollChar: 0, metrics: null, selecting: false });
-                return defWindowProc(hwnd, message, wparam, lparam);
+                    firstLine: 0, scrollX: 0, scrollChar: 0, fonts: new Map(), plainStyle: null, selecting: false, drag: [0, 0],
+                    tabs: [], cue: null, caretHeight: 0 });
+                const result = defWindowProc(hwnd, message, wparam, lparam);
+                // ES_UPPERCASE / ES_LOWERCASE apply to the creation text too.
+                const text = textOf(hwnd), converted = cased(hwnd, text);
+                if (converted !== text) windows.setWindowTitle(hwnd, converted);
+                return result;
             }
             case WM_CREATE: {
                 // The creation text counts as a change; an edit created without text sends nothing (recorded).
@@ -740,19 +1177,9 @@ export function createEditClass(context) {
             }
             case 0x0002: defWindowProc(hwnd, message, wparam, lparam); return 1; // WM_DESTROY, recorded
             case WM_NCDESTROY: edits.delete(hwnd); return defWindowProc(hwnd, message, wparam, lparam);
-            case WM_SETTEXT: {
-                const state = stateOf(hwnd);
-                windows.setWindowTitle(hwnd, readText(lparam));
-                state.anchor = state.caret = 0;
-                state.firstLine = state.scrollX = state.scrollChar = 0;
-                if (state.font) updateScrollBars(hwnd);
-                state.modified = false;
-                state.undo = null;
-                changed(hwnd);
-                moveCaret(hwnd);
-                return 1;
-            }
+            case WM_SETTEXT: return setText(hwnd, readText(lparam), message);
             case WM_GETTEXT: {
+
                 const text = textOf(hwnd), capacity = wparam >>> 0, at = lparam >>> 0;
                 if (capacity === 0 || at === 0) return 0;
                 const count = Math.min(text.length, capacity - 1);
@@ -761,22 +1188,25 @@ export function createEditClass(context) {
             }
             case WM_GETTEXTLENGTH: return textOf(hwnd).length;
             case WM_SETFONT: {
-                if (lparam !== 0 && windows.isWindowVisible(hwnd)) throw failEdit("WM_SETFONT with a redraw on a shown edit is not recorded yet");
-                const state = stateOf(hwnd);
+                const state = stateOf(hwnd, message);
                 state.font = wparam >>> 0;
-                state.metrics = null;
+                state.fonts.clear();
+                measuringFont = 0;
                 state.margins = variant.noFontMargins ? [0, 0] : fontMarginsOf(hwnd);
-                if (state.font) updateScrollBars(hwnd);
+                updateScrollBars(hwnd);
+                // Wine's EDIT_WM_SetFont: a focused edit's caret is made again in the new line height.
+                if (state.focused) { call("user32!DestroyCaret"); createCaret(hwnd); }
+                if (lparam !== 0 && windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
                 return 1; // recorded
             }
-            case WM_GETFONT: return stateOf(hwnd).font;
+            case WM_GETFONT: return stateOf(hwnd, message).font;
             // A multiline edit also wants Enter and Tab (DLGC_WANTALLKEYS; Wine, TO RECORD).
             case WM_GETDLGCODE: return DLGC_WANTCHARS | DLGC_HASSETSEL | DLGC_WANTARROWS | (style(hwnd) & ES_MULTILINE ? 0x4 : 0);
             case WM_SIZE: {
-                const state = stateOf(hwnd);
-                if (state.font && style(hwnd) & ES_MULTILINE) {
+                const state = stateOf(hwnd, message);
+                if (style(hwnd) & ES_MULTILINE) {
                     const lay = layout(hwnd);
-                    state.firstLine = Math.max(0, Math.min(state.firstLine, lay.lines.length - lay.visible));
+                    state.firstLine = Math.max(0, Math.min(state.firstLine, lay.maxFirst));
                     updateScrollBars(hwnd);
                     if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
                 }
@@ -785,21 +1215,19 @@ export function createEditClass(context) {
             case WM_STYLECHANGING: return 0;
             case WM_STYLECHANGED: return 1;
             case WM_SETFOCUS: {
-                const state = stateOf(hwnd);
+                const state = stateOf(hwnd, message);
                 state.focused = true;
                 redraw(hwnd, true);
-                const { lineHeight } = fontMetrics(hwnd);
-                call("user32!CreateCaret", hwnd, 0, 1, lineHeight);
-                moveCaret(hwnd);
-                call("user32!ShowCaret", hwnd);
+                createCaret(hwnd);
                 notify(hwnd, EN_SETFOCUS);
                 return 1;
             }
             case WM_KILLFOCUS: {
-                const state = stateOf(hwnd), [start, end] = selection(state);
+                const state = stateOf(hwnd, message);
                 // A selection without ES_NOHIDESEL stops showing: the invalidation below repaints the edit unfocused,
                 // which draws no highlight (Win32Web, TO RECORD: Windows invalidates just the selected range).
                 state.focused = false;
+                state.caretHeight = 0;
                 notify(hwnd, EN_KILLFOCUS);
                 call("user32!DestroyCaret");
                 // Stage 632: a shown edit that loses the focus repaints its client unfocused (a WM_PAINT
@@ -811,20 +1239,20 @@ export function createEditClass(context) {
             case WM_NCPAINT: return variant.classicBorder ? defWindowProc(hwnd, message, wparam, lparam) : paintBorder(hwnd);
             // A focused edit's WM_PAINT ends with the focus redraw's line pass, so its line keeps alpha 0
             // over the plain fill (Stage 631: ReferenceForm's TextBox is focused before its first paint).
-            case WM_PAINT: paintWindow(hwnd, hdc => draw(hwnd, hdc), stateOf(hwnd).focused && !variant.plainRedraw ? hdc => drawFocusedLine(hwnd, hdc) : undefined); return 1; // recorded
+            case WM_PAINT: paintWindow(hwnd, hdc => draw(hwnd, hdc), stateOf(hwnd, message).focused && !variant.plainRedraw ? hdc => drawFocusedLine(hwnd, hdc) : undefined); return 1; // recorded
             case WM_PRINTCLIENT: draw(hwnd, wparam >>> 0); return 1; // recorded
             case WM_CHAR: return character(hwnd, wparam & 0xffff);
             case WM_KEYDOWN: return keyDown(hwnd, wparam & 0xffff);
             // DefWindowProc does nothing with WM_KEYUP (only WM_SYSKEYUP reaches the menu); recorded 0.
             case WM_KEYUP: return 0;
             case EM_GETSEL: {
-                const [start, end] = selection(stateOf(hwnd));
+                const [start, end] = selection(stateOf(hwnd, message));
                 if ((wparam >>> 0) !== 0) view().setUint32(wparam >>> 0, start, true);
                 if ((lparam >>> 0) !== 0) view().setUint32(lparam >>> 0, end, true);
                 return pack(start, end);
             }
             case EM_SETSEL: {
-                const state = stateOf(hwnd), length = textOf(hwnd).length;
+                const state = stateOf(hwnd, message), length = textOf(hwnd).length;
                 let start = wparam | 0, end = lparam | 0;
                 if (start === -1) state.anchor = state.caret;
                 else {
@@ -839,72 +1267,101 @@ export function createEditClass(context) {
                 if (windows.isWindowVisible(hwnd) && (state.focused || style(hwnd) & ES_NOHIDESEL))
                     windows.invalidateShownWindow(hwnd);
                 moveCaret(hwnd);
+                selectionUpdated(hwnd);
                 return 1;
             }
             case EM_REPLACESEL: {
-                const state = stateOf(hwnd), [start, end] = selection(state);
-                if (style(hwnd) & ES_READONLY) throw failEdit("EM_REPLACESEL on a read-only edit is not recorded yet");
-                replace(hwnd, start, end, readText(lparam), wparam ? "replace" : null);
+                const state = stateOf(hwnd, message), [start, end] = selection(state);
+                replace(hwnd, start, end, readText(lparam), wparam !== 0);
                 moveCaret(hwnd);
                 return 1;
             }
             case EM_UNDO: case WM_UNDO: {
-                const state = stateOf(hwnd), undo = state.undo;
-                if (!undo) return 0;
-                if (undo.kind !== "replace") throw failEdit("undoing typing (how Windows groups keystrokes) is not recorded yet");
-                const text = textOf(hwnd), restored = undo.text;
-                const removed = text.slice(undo.start, undo.start + undo.length);
-                windows.setWindowTitle(hwnd, text.slice(0, undo.start) + restored + text.slice(undo.start + undo.length));
-                state.anchor = undo.start;
-                state.caret = undo.start + restored.length;
+                const state = stateOf(hwnd, message), undo = state.undo, multiline = (style(hwnd) & ES_MULTILINE) !== 0;
+                if ((style(hwnd) & ES_READONLY) || !undo || (!undo.inserted && !undo.text)) return multiline ? 0 : 1;
+                if (variant.mayChange && !variant.mayChange(hwnd, undo.position, undo.position + undo.inserted)) return 0;
+                state.undo = null;
+                mutate(hwnd, undo.position, undo.position + undo.inserted, undo.text, true);
+                state.anchor = state.undo.position;
+                state.caret = state.undo.position + state.undo.inserted;
                 state.modified = true;
-                state.undo = { kind: "replace", start: undo.start, length: restored.length, text: removed };
+                scrollCaret(hwnd);
                 changed(hwnd);
                 moveCaret(hwnd);
+                selectionUpdated(hwnd);
                 return 1;
             }
-            case EM_CANUNDO: return stateOf(hwnd).undo ? 1 : 0;
-            case EM_EMPTYUNDOBUFFER: stateOf(hwnd).undo = null; return 0;
-            case EM_GETMODIFY: return stateOf(hwnd).modified ? 1 : 0;
-            case EM_SETMODIFY: stateOf(hwnd).modified = wparam !== 0; return 1;
-            case EM_LIMITTEXT: stateOf(hwnd).limit = (wparam >>> 0) === 0 ? unlimited : wparam >>> 0; return 1;
-            case EM_GETLIMITTEXT: return stateOf(hwnd).limit;
+            case EM_CANUNDO: { const undo = stateOf(hwnd, message).undo; return undo && (undo.inserted || undo.text) ? 1 : 0; }
+            case EM_EMPTYUNDOBUFFER: stateOf(hwnd, message).undo = null; return 0;
+            case EM_GETMODIFY: return stateOf(hwnd, message).modified ? 1 : 0;
+            case EM_SETMODIFY: stateOf(hwnd, message).modified = wparam !== 0; return 1;
+            case EM_LIMITTEXT: stateOf(hwnd, message).limit = (wparam >>> 0) === 0 ? unlimited : wparam >>> 0; return 1;
+            case EM_GETLIMITTEXT: return stateOf(hwnd, message).limit;
             case EM_SETREADONLY: {
                 setStyle(hwnd, wparam ? style(hwnd) | ES_READONLY : style(hwnd) & ~ES_READONLY);
                 return 1;
             }
             case EM_SETPASSWORDCHAR: {
-                const state = stateOf(hwnd);
+                const state = stateOf(hwnd, message), before = state.passwordChar;
                 state.passwordChar = wparam & 0xffff;
                 setStyle(hwnd, state.passwordChar ? style(hwnd) | ES_PASSWORD : style(hwnd) & ~ES_PASSWORD);
+                // Wine's EDIT_EM_SetPasswordChar redraws for a new character even when the style stays.
+                if (before !== state.passwordChar && windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
                 return 1;
             }
-            case EM_GETPASSWORDCHAR: return stateOf(hwnd).passwordChar;
+            case EM_GETPASSWORDCHAR: return stateOf(hwnd, message).passwordChar;
+            case EM_SETTABSTOPS: {
+                if (!(style(hwnd) & ES_MULTILINE)) return 0;
+                const state = stateOf(hwnd, message), count = wparam | 0;
+                if (count < 0) return 0;
+                state.tabs = Array.from({ length: count }, (_, i) => view().getInt32((lparam >>> 0) + 4 * i, true));
+                return 1;
+            }
+            case EM_SETCUEBANNER: {
+                if (style(hwnd) & ES_MULTILINE) return 0;
+                const state = stateOf(hwnd, message);
+                state.cue = (lparam >>> 0) ? { text: readText(lparam), drawFocused: wparam !== 0 } : null;
+                if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
+                return 1;
+            }
+            case EM_GETCUEBANNER: {
+                if (style(hwnd) & ES_MULTILINE) return 0;
+                const cue = stateOf(hwnd, message).cue, size = lparam | 0;
+                if (!cue) { if ((wparam >>> 0) && size > 0) view().setUint16(wparam >>> 0, 0, true); return 0; }
+                if ((wparam >>> 0) && size > 0) writeString(wparam >>> 0, cue.text.slice(0, size - 1));
+                return 1;
+            }
             case EM_SETMARGINS: {
-                const state = stateOf(hwnd);
-                if (windows.isWindowVisible(hwnd)) throw failEdit("EM_SETMARGINS on a shown edit (its repaint) is not recorded yet");
+                const state = stateOf(hwnd, message);
                 const font = (wparam & (EC_LEFTMARGIN | EC_RIGHTMARGIN)) && ((lparam & 0xffff) === EC_USEFONTINFO || (lparam >>> 16) === EC_USEFONTINFO)
                     ? fontMarginsOf(hwnd) : null;
                 if (wparam & EC_LEFTMARGIN) state.margins[0] = (lparam & 0xffff) === EC_USEFONTINFO ? font[0] : lparam & 0xffff;
                 if (wparam & EC_RIGHTMARGIN) state.margins[1] = (lparam >>> 16) === EC_USEFONTINFO ? font[1] : lparam >>> 16;
+                if (windows.isWindowVisible(hwnd)) { windows.invalidateShownWindow(hwnd); moveCaret(hwnd); }
                 return 0;
             }
-            case EM_GETMARGINS: { const [left, right] = stateOf(hwnd).margins; return pack(left, right); }
+            case EM_GETMARGINS: { const [left, right] = stateOf(hwnd, message).margins; return pack(left, right); }
             case EM_GETLINECOUNT: return style(hwnd) & ES_MULTILINE ? layout(hwnd).lines.length : 1;
             case EM_LINELENGTH: {
-                if ((wparam | 0) === -1) throw failEdit("EM_LINELENGTH(-1) is not recorded yet");
                 if (!(style(hwnd) & ES_MULTILINE)) return textOf(hwnd).length;
-                const lay = layout(hwnd), line = lay.lines[lineIndexOf(lay, Math.min(wparam >>> 0, textOf(hwnd).length))];
+                const lay = layout(hwnd), state = stateOf(hwnd, message);
+                if ((wparam | 0) === -1) {
+                    // The unselected characters on the lines the selection touches (Wine's EDIT_EM_LineLength).
+                    const [start, end] = selection(state), first = lay.lines[lineIndexOf(lay, start)], last = lay.lines[lineIndexOf(lay, end)];
+                    return start - first.start + last.end - end;
+                }
+                if ((wparam >>> 0) > textOf(hwnd).length) return 0;
+                const line = lay.lines[lineIndexOf(lay, wparam >>> 0)];
                 return line.end - line.start;
             }
             case EM_LINEINDEX: {
-                const lay = layout(hwnd), state = stateOf(hwnd);
+                const lay = layout(hwnd), state = stateOf(hwnd, message);
                 const index = (wparam | 0) === -1 ? lineIndexOf(lay, state.caret) : wparam | 0;
                 return index >= 0 && index < lay.lines.length ? lay.lines[index].start : -1;
             }
             case EM_LINEFROMCHAR: {
                 if (!(style(hwnd) & ES_MULTILINE)) return 0;
-                const lay = layout(hwnd), state = stateOf(hwnd);
+                const lay = layout(hwnd), state = stateOf(hwnd, message);
                 const index = (wparam | 0) === -1 ? selection(state)[0] : Math.min(wparam >>> 0, textOf(hwnd).length);
                 return lineIndexOf(lay, index);
             }
@@ -916,7 +1373,7 @@ export function createEditClass(context) {
                 for (let i = 0; i < text.length; i++) view().setUint16((lparam >>> 0) + 2 * i, text.charCodeAt(i), true);
                 return text.length; // not terminated
             }
-            case EM_GETFIRSTVISIBLELINE: return style(hwnd) & ES_MULTILINE ? stateOf(hwnd).firstLine : stateOf(hwnd).scrollChar;
+            case EM_GETFIRSTVISIBLELINE: return style(hwnd) & ES_MULTILINE ? stateOf(hwnd, message).firstLine : stateOf(hwnd, message).scrollChar;
             case EM_GETRECT: {
                 const lay = layout(hwnd);
                 writeRect(lparam >>> 0, [lay.left, lay.top, lay.right, lay.multiline ? lay.format[3] : lay.top + lay.lineHeight]);
@@ -929,7 +1386,7 @@ export function createEditClass(context) {
             }
             case EM_LINESCROLL: {
                 if (!(style(hwnd) & ES_MULTILINE)) return 0;
-                scrollBy(hwnd, lparam | 0, (wparam | 0) * fontMetrics(hwnd).aveCharWidth);
+                scrollBy(hwnd, lparam | 0, (wparam | 0) * layout(hwnd).aveCharWidth);
                 return 1;
             }
             case EM_SCROLL: {
@@ -940,13 +1397,14 @@ export function createEditClass(context) {
             }
             case WM_VSCROLL: case WM_HSCROLL: {
                 if (!(style(hwnd) & ES_MULTILINE)) return 0;
-                const lay = layout(hwnd), state = stateOf(hwnd), code = wparam & 0xffff, track = wparam >>> 16;
+                const lay = layout(hwnd), state = stateOf(hwnd, message), code = wparam & 0xffff, track = wparam >>> 16;
+                if (code !== 8) notify(hwnd, message === WM_VSCROLL ? EN_VSCROLL : EN_HSCROLL); // not for SB_ENDSCROLL
                 if (message === WM_VSCROLL) {
                     const target = { 0: state.firstLine - 1, 1: state.firstLine + 1, 2: state.firstLine - lay.visible, 3: state.firstLine + lay.visible,
                         4: track, 5: track, 6: 0, 7: lay.lines.length }[code];
                     if (target !== undefined) scrollBy(hwnd, target - state.firstLine, 0);
                 } else {
-                    const width = lay.right - lay.left, step = fontMetrics(hwnd).aveCharWidth;
+                    const width = lay.right - lay.left, step = lay.aveCharWidth;
                     const target = { 0: state.scrollX - step, 1: state.scrollX + step, 2: state.scrollX - width, 3: state.scrollX + width,
                         4: track, 5: track, 6: 0, 7: lay.widest }[code];
                     if (target !== undefined) scrollBy(hwnd, 0, target - state.scrollX);
@@ -955,6 +1413,7 @@ export function createEditClass(context) {
             }
             case WM_MOUSEWHEEL: {
                 if (!(style(hwnd) & ES_MULTILINE)) return defWindowProc(hwnd, message, wparam, lparam);
+                notify(hwnd, EN_VSCROLL);
                 // SPI_GETWHEELSCROLLLINES (3, recorded) lines per notch.
                 scrollBy(hwnd, -Math.trunc(((wparam >> 16) / 120) * 3), 0);
                 return 0;
@@ -972,44 +1431,86 @@ export function createEditClass(context) {
                 return pack(index, line);
             }
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
-                const state = stateOf(hwnd), x = (lparam << 16) >> 16, y = lparam >> 16;
+                const state = stateOf(hwnd, message), x = (lparam << 16) >> 16, y = lparam >> 16;
                 if (windows.getFocus?.() !== hwnd) call("user32!SetFocus", hwnd);
-                const { index } = boundaryAt(hwnd, layout(hwnd), x, y);
+                const lay = layout(hwnd), { index, line } = boundaryAt(hwnd, lay, x, y);
                 if (message === WM_LBUTTONDBLCLK) {
-                    // The word under the pointer (Wine's default word break, TO RECORD).
-                    const text = textOf(hwnd);
-                    const from = index > 0 && !isSpace(text[index - 1]) ? wordLeft(text, index) : index;
-                    let to = from; while (to < text.length && !isSpace(text[to])) to++;
-                    state.anchor = from;
-                    moveTo(hwnd, to, true);
+                    // The word under the pointer and its trailing spaces (Wine's EDIT_WM_LButtonDblClk).
+                    const row = lay.lines[line], text = textOf(hwnd).slice(row.start, row.end);
+                    state.anchor = row.start + wordBreak(text, index - row.start, false);
+                    moveTo(hwnd, row.start + wordBreak(text, index - row.start, true), true);
                     return 0;
                 }
                 state.selecting = true;
+                state.drag = [0, 0];
                 call("user32!SetCapture", hwnd);
+                call("user32!SetTimer", hwnd, autoScrollTimer, 100, 0);
                 moveTo(hwnd, index, (wparam & MK_SHIFT) !== 0);
                 return 0;
             }
             case WM_MOUSEMOVE: {
-                const state = stateOf(hwnd);
+                const state = stateOf(hwnd, message);
                 if (!state.selecting || !(wparam & MK_LBUTTON)) return 0;
                 const x = (lparam << 16) >> 16, y = lparam >> 16;
+                state.drag = outsideOf(hwnd, x, y);
                 const { index } = boundaryAt(hwnd, layout(hwnd), x, y);
                 if (index !== state.caret) moveTo(hwnd, index, true);
                 return 0;
             }
-            case WM_LBUTTONUP: {
-                const state = stateOf(hwnd);
-                if (state.selecting) { state.selecting = false; call("user32!ReleaseCapture"); }
+            case WM_TIMER: {
+                if ((wparam >>> 0) !== autoScrollTimer) return defWindowProc(hwnd, message, wparam, lparam);
+                const state = stateOf(hwnd, message), [dx, dy] = state.drag;
+                if (!state.selecting || (!dx && !dy)) return 0;
+                const text = textOf(hwnd), lay = layout(hwnd), line = lineIndexOf(lay, state.caret);
+                let target = dx < 0 ? stepLeft(text, state.caret) : dx > 0 ? stepRight(text, state.caret) : state.caret;
+                if (dy && lay.multiline) {
+                    const row = Math.max(0, Math.min(line + dy, lay.lines.length - 1));
+                    target = boundaryAt(hwnd, lay, pointOf(hwnd, lay, target)[0], lineTop(lay, lay.lines[row])).index;
+                }
+                if (target !== state.caret) moveTo(hwnd, target, true);
                 return 0;
             }
-            case WM_CAPTURECHANGED: stateOf(hwnd).selecting = false; return 0;
-            case WM_CONTEXTMENU: throw failEdit("the edit's own context menu (WM_CONTEXTMENU) is not implemented");
-            case WM_CUT: case WM_COPY: case WM_PASTE: case WM_CLEAR:
-                throw failEdit("the clipboard (WM_CUT, WM_COPY, WM_PASTE, WM_CLEAR) is not implemented");
+            case WM_LBUTTONUP: {
+                const state = stateOf(hwnd, message);
+                if (state.selecting) { state.selecting = false; call("user32!KillTimer", hwnd, autoScrollTimer); call("user32!ReleaseCapture"); }
+                return 0;
+            }
+            case WM_CAPTURECHANGED: {
+                const state = stateOf(hwnd, message);
+                if (state.selecting) call("user32!KillTimer", hwnd, autoScrollTimer);
+                state.selecting = false;
+                return 0;
+            }
+            case WM_CONTEXTMENU: throw failEdit("the edit's own context menu (WM_CONTEXTMENU) needs native popup menus, which are not implemented");
+            case WM_COPY: copy(hwnd); return 0;
+            case WM_CUT: cut(hwnd); return 0;
+            case WM_CLEAR: clear(hwnd); return 0;
+            case WM_PASTE: paste(hwnd); return 0;
+            // The edit owns the clipboard after a copy; it keeps nothing to free, so it answers as DefWindowProc does.
+            case 0x0307: return 0; // WM_DESTROYCLIPBOARD
         }
         if (message >= 0x00b0 && message <= 0x00da) throw failEdit("EM message 0x" + message.toString(16) + " is not implemented");
         return defWindowProc(hwnd, message, wparam, lparam);
     }
 
-    return { name: context.className ?? "Edit", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: context.cursor, procedure: editProcedure };
+    // The engine's internals a variant drives (richedit-class.mjs): the layout and hit test, the clipboard text,
+    // text replacement with the edit's rules, the caret and the font cache.
+    const engine = {
+        layout, boundaryAt, pointOf, lineIndexOf, selection: hwnd => selection(stateOf(hwnd)), clipboardText,
+        replace: (hwnd, start, end, text, undoable) => { const done = replace(hwnd, start, end, text, undoable); moveCaret(hwnd); return done; },
+        forgetFonts: hwnd => { stateOf(hwnd).fonts.clear(); measuringFont = 0; },
+        refresh: hwnd => { scrollCaret(hwnd); if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd); moveCaret(hwnd); },
+        metricsOf, fontOf, displayed, advance: (hwnd, font, unit) => advanceOf(metricsOf(hwnd, font), unit), setText: (hwnd, text) => setText(hwnd, text),
+        // A multiline edit's scroll position: [x pixels, the first visible line's top in pixels], and moving it.
+        scrollPosition: hwnd => { const lay = layout(hwnd); return [stateOf(hwnd).scrollX, lay.firstTop]; },
+        scrollTo: (hwnd, x, y) => {
+            const lay = layout(hwnd), state = stateOf(hwnd);
+            let line = 0;
+            while (line + 1 < lay.lines.length && lay.lines[line + 1].top <= y) line++;
+            scrollBy(hwnd, line - state.firstLine, x - state.scrollX);
+        },
+        invalidate: hwnd => { if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd); },
+        notify,
+    };
+    return { name: context.className ?? "Edit", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: context.cursor, procedure: editProcedure, engine };
 }

@@ -107,7 +107,8 @@ export function createWindowSurfaces(windows, backend = createCanvasBackend()) {
         // (EDIT's themed border). Empty for a window that is not visible.
         childFrameDC(hwnd) {
             hwnd >>>= 0;
-            if ((style(hwnd) & childStyle) === 0) throw Error("StandardWasm: childFrameDC is for child windows");
+            // Win32Web: also an edge-only popup's frame (its own surface, origin 0).
+            if ((style(hwnd) & childStyle) === 0 && (style(hwnd) & 0x80000000) === 0) throw Error("StandardWasm: childFrameDC is for child windows and popups");
             const top = topLevel(hwnd);
             const topGeometry = windows.getWindowGeometry(top), geometry = windows.getWindowGeometry(hwnd);
             if (!topGeometry || !geometry) throw Error("StandardWasm: a window DC for a window without geometry is not implemented");

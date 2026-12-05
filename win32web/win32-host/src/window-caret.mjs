@@ -91,7 +91,13 @@ function createCaretState(windows) {
         const [ox, oy] = target.origin;
         const [x, y] = position;
         const rects = [];
-        for (const [left, top, right, bottom] of target.visible) {
+        // Win32Web: the caret stays inside its owner's client area. A CS_PARENTDC class (EDIT) has a client DC
+        // clipped to its parent, which would let a caret scrolled out of the edit show over the parent
+        // (documented: the caret belongs to the window's client area; TO RECORD against Windows).
+        const geometry = windows.getWindowGeometry(owner);
+        const clientWidth = geometry ? geometry.client[2] - geometry.client[0] : 0, clientHeight = geometry ? geometry.client[3] - geometry.client[1] : 0;
+        for (const [visibleLeft, visibleTop, visibleRight, visibleBottom] of target.visible) {
+            const left = Math.max(visibleLeft, 0), top = Math.max(visibleTop, 0), right = Math.min(visibleRight, clientWidth), bottom = Math.min(visibleBottom, clientHeight);
             const l = Math.max(left, x), t = Math.max(top, y), r = Math.min(right, x + width), b = Math.min(bottom, y + height);
             if (l < r && t < b) rects.push([l + ox, t + oy, r + ox, b + oy]);
         }

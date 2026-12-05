@@ -24,6 +24,7 @@ static class ControlGallery
         ["RichTextBox"] = () => new RichTextBox { Text = "Rich text", Size = new Size(200, 64) },
         ["ComboBox"] = () => Fill(new ComboBox { Width = 160 }, "One", "Two", "Three"),
         ["ComboBoxDropDownList"] = () => Select(Fill(new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList }, "One", "Two", "Three")),
+        ["ComboBoxLong"] = () => Select(Fill(new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList }, System.Linq.Enumerable.Range(1, 40).Select(i => "Choice " + i).ToArray())),
         ["ListBox"] = () => Fill(new ListBox { Size = new Size(160, 80) }, "Alpha", "Beta", "Gamma", "Delta"),
         ["ListBoxLong"] = () => Fill(new ListBox { Size = new Size(160, 80) }, System.Linq.Enumerable.Range(1, 30).Select(i => "Item " + i).ToArray()),
         ["CheckedListBox"] = () => Fill(new CheckedListBox { Size = new Size(160, 80) }, "Alpha", "Beta", "Gamma"),
@@ -43,7 +44,20 @@ static class ControlGallery
         ["MonthCalendar"] = () => new MonthCalendar { SelectionStart = new DateTime(2026, 12, 5) },
         ["TabControl"] = () => new TabControl { Size = new Size(240, 100), TabPages = { new TabPage("First"), new TabPage("Second") } },
         ["ListView"] = () => ListView(),
+        // Win32Web list view features: image lists in every view, check boxes, label editing, groups, virtual mode.
+        ["ListViewIcons"] = () => ListViewFeatures(View.LargeIcon, groups: false),
+        ["ListViewGroups"] = () => ListViewFeatures(View.Details, groups: true),
+        ["ListViewVirtual"] = () => ListViewVirtual(),
         ["TreeView"] = () => TreeView(),
+        // Win32Web tree view and tab control features (images, check boxes, label editing, tips; tab layouts).
+        ["TreeViewImages"] = () => TreeViewFeatures(checkBoxes: false),
+        ["TreeViewCheckBoxes"] = () => TreeViewFeatures(checkBoxes: true),
+        ["TabControlMany"] = () => TabControlFeatures(t => { t.ShowToolTips = true; }, 10),
+        ["TabControlMultiline"] = () => TabControlFeatures(t => { t.Multiline = true; t.SizeMode = TabSizeMode.FillToRight; }, 8),
+        ["TabControlBottom"] = () => TabControlFeatures(t => { t.Alignment = TabAlignment.Bottom; }, 3),
+        ["TabControlLeft"] = () => TabControlFeatures(t => { t.Alignment = TabAlignment.Left; }, 4),
+        ["TabControlButtons"] = () => TabControlFeatures(t => { t.Appearance = TabAppearance.Buttons; }, 4),
+        ["TabControlOwnerDraw"] = () => TabControlFeatures(t => { t.DrawMode = TabDrawMode.OwnerDrawFixed; t.DrawItem += DrawTab; }, 4),
         ["DataGridView"] = () => Grid(),
         ["PropertyGrid"] = () => new PropertyGrid { Size = new Size(260, 160), SelectedObject = new Button { Text = "Inspected" } },
         ["MenuStrip"] = () => new MenuStrip { Items = { new ToolStripMenuItem("File", null, new ToolStripMenuItem("Open")), new ToolStripMenuItem("Edit") } },
@@ -67,6 +81,64 @@ static class ControlGallery
         view.Items.Add(new ListViewItem(new[] { "photo.png", "200 KB" }));
         return view;
     }
+    // Shapes in 32-bit colour (disc, square, triangle) at the given size, one per colour.
+    static ImageList ListViewImages(int size)
+    {
+        var list = new ImageList { ImageSize = new Size(size, size), ColorDepth = ColorDepth.Depth32Bit };
+        Color[] colors = { Color.Firebrick, Color.ForestGreen, Color.RoyalBlue, Color.Goldenrod, Color.MediumOrchid, Color.Teal };
+        for (int k = 0; k < colors.Length; k++)
+        {
+            var bitmap = new Bitmap(size, size);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    double cx = x - size / 2.0 + 0.5, cy = y - size / 2.0 + 0.5, r = size / 2.0 - 1;
+                    bool inside = (k % 3) switch { 0 => cx * cx + cy * cy <= r * r, 1 => Math.Abs(cx) < r * 0.85 && Math.Abs(cy) < r * 0.85, _ => cy > -r && Math.Abs(cx) < (cy + r) / 2 };
+                    bitmap.SetPixel(x, y, inside ? colors[k] : Color.Transparent);
+                }
+            list.Images.Add(bitmap);
+        }
+        return list;
+    }
+    static readonly string[] ListViewNames = { "readme.txt", "photo.png", "A rather long file name that wraps.doc", "notes.md", "chart.svg",
+        "budget.xlsx", "holiday.jpg", "script.js", "logo.png", "report final version.pdf", "data.csv", "archive.zip" };
+    static Control ListViewFeatures(View view, bool groups)
+    {
+        var list = new ListView { View = view, Size = new Size(300, 170), LargeImageList = ListViewImages(32), SmallImageList = ListViewImages(16),
+            CheckBoxes = true, LabelEdit = true, FullRowSelect = true, ShowItemToolTips = true };
+        list.Columns.Add("Name", 150); list.Columns.Add("Size", 60, HorizontalAlignment.Right); list.Columns.Add("Kind", 70);
+        list.Columns[0].ImageIndex = 2;
+        var documents = new ListViewGroup("Documents", HorizontalAlignment.Left);
+        var pictures = new ListViewGroup("Pictures", HorizontalAlignment.Left) { CollapsedState = ListViewGroupCollapsedState.Expanded };
+        if (groups) { list.Groups.Add(documents); list.Groups.Add(pictures); }
+        for (int i = 0; i < ListViewNames.Length; i++)
+        {
+            string name = ListViewNames[i];
+            var item = new ListViewItem(new[] { name, (i + 1) * 3 + " KB", name.Substring(name.LastIndexOf('.') + 1).ToUpperInvariant() + " file" }, i % 6)
+            { Checked = i % 4 == 1, ToolTipText = "Item " + (i + 1) + ": " + name };
+            if (groups) item.Group = name.EndsWith(".png") || name.EndsWith(".jpg") || name.EndsWith(".svg") ? pictures : documents;
+            list.Items.Add(item);
+        }
+        list.Items[2].Selected = true;
+        return list;
+    }
+    // VirtualMode: 1000 items made on demand (RetrieveVirtualItem), with check boxes and a search (SearchForVirtualItem).
+    static Control ListViewVirtual()
+    {
+        var list = new ListView { View = View.Details, Size = new Size(300, 170), VirtualMode = true, VirtualListSize = 1000,
+            SmallImageList = ListViewImages(16), FullRowSelect = true, CheckBoxes = true };
+        list.Columns.Add("Item", 150); list.Columns.Add("Square", 80, HorizontalAlignment.Right);
+        var checkedItems = new HashSet<int>();
+        list.RetrieveVirtualItem += (_, e) => e.Item = new ListViewItem(new[] { "Item " + e.ItemIndex, (e.ItemIndex * e.ItemIndex).ToString() }, e.ItemIndex % 6)
+            { Checked = checkedItems.Contains(e.ItemIndex) };
+        list.SearchForVirtualItem += (_, e) =>
+        {
+            for (int i = Math.Max(0, e.StartIndex); i < 1000; i++)
+                if (("Item " + i).StartsWith(e.Text, StringComparison.OrdinalIgnoreCase)) { e.Index = i; return; }
+        };
+        list.ItemCheck += (_, e) => { if (e.NewValue == CheckState.Checked) checkedItems.Add(e.Index); else checkedItems.Remove(e.Index); };
+        return list;
+    }
     static Control TreeView()
     {
         var tree = new TreeView { Size = new Size(200, 100) };
@@ -74,6 +146,58 @@ static class ControlGallery
         root.Nodes.Add("Child one"); root.Nodes.Add("Child two");
         root.Expand();
         return tree;
+    }
+    // Four 16 x 16 images (coloured discs, the last a square), made pixel by pixel.
+    static ImageList Images()
+    {
+        var list = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+        Color[] colors = { Color.Firebrick, Color.ForestGreen, Color.RoyalBlue, Color.Goldenrod };
+        for (int k = 0; k < colors.Length; k++)
+        {
+            var bitmap = new Bitmap(16, 16);
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                {
+                    double dx = x - 7.5, dy = y - 7.5;
+                    bool inside = k == 3 ? x > 1 && x < 14 && y > 1 && y < 14 : dx * dx + dy * dy < 49;
+                    bitmap.SetPixel(x, y, inside ? colors[k] : Color.Transparent);
+                }
+            list.Images.Add(bitmap);
+        }
+        return list;
+    }
+    static Control TreeViewFeatures(bool checkBoxes)
+    {
+        var tree = new TreeView { Size = new Size(220, 120), ImageList = Images(), SelectedImageIndex = 3, CheckBoxes = checkBoxes,
+            LabelEdit = true, HotTracking = !checkBoxes, ShowNodeToolTips = true };
+        var root = tree.Nodes.Add("root", "Computer", 0);
+        var drive = root.Nodes.Add("drive", "Local Disk (C:)", 1);
+        drive.Nodes.Add("Program Files").ImageIndex = 2;
+        drive.Nodes.Add("Users", "Users", 2).Nodes.Add("Public").ToolTipText = "The shared profile";
+        drive.Nodes.Add("A folder with a name too long to fit in the tree's width", "A folder with a name too long to fit in the tree's width", 2);
+        root.Nodes.Add("Network", "Network", 1).Checked = true;
+        for (int i = 1; i <= 8; i++) tree.Nodes.Add("Item " + i, "Item " + i, i % 4);
+        root.Expand();
+        drive.Expand();
+        return tree;
+    }
+    static Control TabControlFeatures(Action<TabControl> configure, int pages)
+    {
+        var tabs = new TabControl { Size = new Size(260, 120), ImageList = Images() };
+        configure(tabs);
+        string[] names = { "General", "Details", "Security", "Sharing", "Previous Versions", "Customize", "Network", "Sync", "Quota", "Hardware" };
+        for (int i = 0; i < pages; i++)
+            tabs.TabPages.Add(new TabPage(names[i % names.Length]) { ImageIndex = i % 4, ToolTipText = "Tab " + (i + 1) + ": " + names[i % names.Length] });
+        return tabs;
+    }
+    // TabDrawMode.OwnerDrawFixed: the tab's text in bold when selected.
+    static void DrawTab(object sender, DrawItemEventArgs e)
+    {
+        var tabs = (TabControl)sender;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        using var font = new Font(e.Font, selected ? FontStyle.Bold : FontStyle.Regular);
+        TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, font, e.Bounds, selected ? Color.DarkBlue : SystemColors.ControlText,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
     static Control Grid()
     {
@@ -102,6 +226,9 @@ static class ControlGallery
         });
         step("form.Show()", () => { form.Show(); return form.Visible; });
         step("control.Handle", () => $"0x{control.Handle:x} {control.Bounds}");
+        // The control's screen rectangle, for input-driven runs (win32web/tools/sweep.mjs --input).
+        Rectangle screen = control.RectangleToScreen(control.ClientRectangle);
+        Console.WriteLine($"GALLERY BOUNDS {screen.X} {screen.Y} {screen.Width} {screen.Height}");
         Console.WriteLine("GALLERY READY " + name);
         Application.Run(form);
         return 0;

@@ -31,6 +31,7 @@ static class Showcase
         tabs.TabPages.Add(Containers());
         tabs.TabPages.Add(Data());
         tabs.TabPages.Add(Windows(form));
+        tabs.TabPages.Add(Playground());
         tabs.SelectedIndexChanged += (_, _) => Say("Tab: " + tabs.SelectedTab.Text);
 
         var menu = new MenuStrip();
@@ -100,6 +101,12 @@ static class Showcase
         var domain = new DomainUpDown { Location = new Point(370, 148), Width = 120, Items = { "North", "East", "South", "West" }, Text = "North" };
         domain.SelectedItemChanged += (_, _) => Say("DomainUpDown: " + domain.Text);
         page.Controls.AddRange(new Control[] { label, link, button, check, radioOne, radioTwo, text, masked, multiline, numeric, domain });
+        // A ToolTip (tooltips_class32): hover a control for its tip.
+        var tips = new ToolTip();
+        tips.SetToolTip(button, "A Button: click it to count clicks");
+        tips.SetToolTip(check, "A CheckBox: Checked is " + check.Checked);
+        tips.SetToolTip(text, "A TextBox: what you type shows in the status bar");
+        tips.SetToolTip(numeric, "A NumericUpDown from 0 to 1000");
         return page;
     }
 
@@ -218,6 +225,52 @@ static class Showcase
             page.Controls.Add(button);
             y += 34;
         }
+        return page;
+    }
+
+    // Every control of the gallery (ControlGallery.cs), one at a time, with a PropertyGrid over it: each of its
+    // settings can be changed live, and its methods run from the buttons below the grid.
+    static TabPage Playground()
+    {
+        var page = Page("Playground");
+        var picker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(12, 12), Width = 200 };
+        picker.Items.AddRange(ControlGallery.Controls.Keys.OrderBy(name => name).Cast<object>().ToArray());
+        var stage = new Panel { Location = new Point(12, 44), Size = new Size(300, 230), BorderStyle = BorderStyle.FixedSingle };
+        var properties = new PropertyGrid { Location = new Point(324, 12), Size = new Size(180, 228) };
+        var methods = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(324, 246), Width = 120 };
+        var run = new Button { Text = "Run", Location = new Point(450, 245), Width = 54 };
+        Control current = null;
+        picker.SelectedIndexChanged += (_, _) =>
+        {
+            current?.Dispose();
+            current = ControlGallery.Controls[(string)picker.SelectedItem]();
+            current.Location = new Point(8, 8);
+            stage.Controls.Add(current);
+            properties.SelectedObject = current;
+            methods.Items.Clear();
+            methods.Items.AddRange(current.GetType().GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .Where(m => m.GetParameters().Length == 0 && !m.IsSpecialName && m.DeclaringType.IsSubclassOf(typeof(Control)) && m.Name != "Dispose")
+                .Select(m => m.Name).Distinct().OrderBy(n => n).Cast<object>().ToArray());
+            if (methods.Items.Count > 0) methods.SelectedIndex = 0;
+            Say("Playground: " + picker.SelectedItem);
+        };
+        run.Click += (_, _) =>
+        {
+            if (current is null || methods.SelectedItem is null) return;
+            try
+            {
+                object result = current.GetType().GetMethod((string)methods.SelectedItem, Type.EmptyTypes).Invoke(current, null);
+                Say($"Playground: {methods.SelectedItem}() returned {result ?? "nothing"}");
+            }
+            catch (System.Reflection.TargetInvocationException e)
+            {
+                Say($"Playground: {methods.SelectedItem}() threw {e.InnerException?.GetType().Name}: {e.InnerException?.Message}");
+            }
+            properties.Refresh();
+        };
+        properties.PropertyValueChanged += (_, e) => Say($"Playground: {e.ChangedItem.Label} = {e.ChangedItem.Value}");
+        page.Controls.AddRange(new Control[] { picker, stage, properties, methods, run });
+        picker.SelectedIndex = picker.Items.IndexOf("Button");
         return page;
     }
 

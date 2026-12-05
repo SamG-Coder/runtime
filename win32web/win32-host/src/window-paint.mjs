@@ -35,7 +35,7 @@ import { createWindowClipping } from "./window-clipping.mjs";
 //     erased in the same pass only below a WS_CLIPCHILDREN parent; otherwise they erase in their
 //     own BeginPaint, after the parent painted under them (RDW_ERASENOW's rule).
 
-export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "validateRect"];
+export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect"];
 
 const paintMessage = 0x000f; // WM_PAINT
 const eraseBackgroundMessage = 0x0014; // WM_ERASEBKGND
@@ -43,7 +43,7 @@ const ncPaintMessage = 0x0085; // WM_NCPAINT
 const visibleStyle = 0x10000000; // WS_VISIBLE
 const clipChildrenStyle = 0x02000000; // WS_CLIPCHILDREN
 const queuePaint = 0x20; // QS_PAINT in the high word of PeekMessage flags
-const invalidWindow = 1400, noAccess = 998, notSupported = 50;
+const invalidWindow = 1400, noAccess = 998, notSupported = 50, invalidHandleError = 6;
 const rectBytes = 16, paintStructBytes = 64; // x86 RECT and PAINTSTRUCT
 
 const isEmpty = ([left, top, right, bottom]) => right <= left || bottom <= top;
@@ -307,17 +307,22 @@ export function createWindowPaint(memory, windows, contexts, setError) {
         if (hwnd === 0) return fail(notSupported);
         if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
         if (rectangle !== 0 && !inBounds(rectangle, rectBytes)) return fail(noAccess);
-        if (region !== 0)
-            throw Error("StandardWasm: RedrawWindow with an update region handle is not implemented by this host.");
+        // An update region (client coordinates) replaces the rectangle.
+        let regionRects = null;
+        if (region !== 0) {
+            regionRects = windows.gdi?.()?.regionRects(region);
+            if (!regionRects) return fail(invalidHandleError);
+        }
         if (flags & (rdw.internalPaint | rdw.noInternalPaint))
             throw Error(`StandardWasm: RedrawWindow's internal-paint flags (0x${flags.toString(16)}) are not implemented by this host.`);
         // A window that is not visible through its ancestors stays clean (as InvalidateRect).
         if (!windows.isWindowVisible(hwnd)) return 1;
         const client = clientBounds(hwnd);
         if (!client) return fail(notSupported);
-        const whole = rectangle === 0;
+        const whole = rectangle === 0 && region === 0;
         const frame = (flags & rdw.frame) !== 0;
-        const area = whole && frame ? [clipping.outer(hwnd)] : toScreen(hwnd, whole ? [client] : [readRect(rectangle)]);
+        const area = regionRects ? toScreen(hwnd, regionRects)
+            : whole && frame ? [clipping.outer(hwnd)] : toScreen(hwnd, whole ? [client] : [readRect(rectangle)]);
         const noChildren = (flags & rdw.noChildren) !== 0, allChildren = !noChildren && (flags & rdw.allChildren) !== 0;
         if (flags & rdw.invalidate) {
             invalidateTree(hwnd, area, { erase: (flags & rdw.erase) !== 0, frame, allChildren, noChildren });
@@ -356,6 +361,24 @@ export function createWindowPaint(memory, windows, contexts, setError) {
         // The whole client area for NULL; the caller's rectangle otherwise.
         validateTree(hwnd, toScreen(hwnd, cut === null ? [client] : isEmpty(cut) ? [] : [cut]));
         return 1;
+    }
+
+    // Win32Web (documented): GetUpdateRgn copies the update region, in client coordinates, into an existing region
+    // and answers its complexity (NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3; ERROR 0 for a bad handle),
+    // erasing first, as GetUpdateRect does, when asked.
+    function getUpdateRgn(hwnd, regionHandle, eraseRequest) {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
+        const gdi = windows.gdi?.();
+        if (!gdi || !gdi.regionRects(regionHandle)) return 0;
+        const state = stateOf(hwnd);
+        if (state.region.length !== 0 && eraseRequest !== 0 && state.sendErase) {
+            const context = contexts.getDC(hwnd);
+            try { erase(hwnd, state, context); } finally { contexts.releaseDC(hwnd, context); }
+        }
+        const rects = stateOf(hwnd).region;
+        gdi.setRegionRects(regionHandle, rects);
+        return rects.length === 0 ? 1 : rects.length === 1 ? 2 : 3;
     }
 
     function getUpdateRect(hwnd, rectangle, eraseRequest) {
@@ -466,7 +489,7 @@ export function createWindowPaint(memory, windows, contexts, setError) {
     }
 
     return {
-        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, beginPaint, endPaint },
+        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint },
         nextPaint,
         paintPending
     };

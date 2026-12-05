@@ -443,8 +443,11 @@ export function createWindowState() {
                 focusedWindow = 0;
                 focusChange++;
             } else if (focusedWindow === handle) {
-                const parent = window.attributes.parent >>> 0;
-                changeFocus(windows.has(parent) ? parent : 0);
+                // Win32Web (documented behaviour, TO RECORD): the focus of a destroyed window becomes NULL without
+                // messages; the window already had WM_NCDESTROY, and its parent is not given the focus (the
+                // well-known lost keyboard focus after destroying the focused control).
+                focusedWindow = 0;
+                focusChange++;
             }
             const topLevel = isTopLevel(handle, window);
             // DestroyWindow destroys owned windows first; a window removed directly leaves them unowned.
@@ -1094,6 +1097,9 @@ export function createDefaultWindowProcedure(memory, windows) {
         // Win32Web: WM_HSCROLL and WM_VSCROLL are notifications to the window that owns the bar; DefWindowProc
         // does nothing with them and answers 0 (documented).
         if (message === 0x0114 || message === 0x0115) return 0;
+        // The clipboard's notifications to its owner and listeners: WM_RENDERFORMAT, WM_RENDERALLFORMATS,
+        // WM_DESTROYCLIPBOARD and WM_CLIPBOARDUPDATE do nothing by default and answer 0 (documented).
+        if (message === 0x0305 || message === 0x0306 || message === 0x0307 || message === 0x031d) return 0;
         // Win32Web: WM_SETREDRAW (documented; Wine's DefWindowProc): FALSE clears WS_VISIBLE without hiding
         // the window, so nothing repaints it, and TRUE sets it again without a repaint (the caller
         // invalidates). TO RECORD: Windows also validates the window and its children on FALSE.
@@ -1138,8 +1144,11 @@ export function createDefaultWindowProcedure(memory, windows) {
             if (message === showWindowMessage) return 0;
         }
         // (WS_EX_CONTROLPARENT, which a popup may carry since window creation accepts it, changes no default.)
-        if (!framed && !childWindow && (((style & ~clipStyles & ~classStyleBits) >>> 0) !== popupStyle || (extendedStyle & ~0x10080) !== 0))
-            throw new Error("StandardWasm: default window procedure currently supports hidden borderless popups and child windows.");
+        // Win32Web: a popup may also have edges only (WS_BORDER, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE; a classic tooltip),
+        // with the child insets (Stage 494) for its client.
+        if (!framed && !childWindow && (((style & ~clipStyles & ~classStyleBits & ~0x00800000) >>> 0) !== popupStyle ||
+            (extendedStyle & ~(0x10080 | 0x8 | 0x200 | 0x20000)) !== 0))
+            throw new Error("StandardWasm: default window procedure currently supports popups with at most a border, and child windows.");
         if (childWindow) throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + " for a child window.");
 
         // The hidden-popup defaults leave their incoming structures unchanged.
@@ -1155,6 +1164,13 @@ export function createDefaultWindowProcedure(memory, windows) {
         if (address === 0 || address > memory.buffer.byteLength - size)
             throw new Error("StandardWasm: invalid guest buffer for the default window procedure.");
         const view = new DataView(memory.buffer);
+        if (!framed && message === ncCalcSizeMessage) {
+            const inset = ((style & 0x00800000) !== 0 ? 1 : 0) + ((extendedStyle & 0x200) !== 0 ? 2 : 0) + ((extendedStyle & 0x20000) !== 0 ? 1 : 0);
+            if (inset) {
+                const [left, top, right, bottom] = [0, 4, 8, 12].map(offset => view.getInt32(address + offset, true));
+                writeInts(memory, address, [left + inset, top + inset, Math.max(left + inset, right - inset), Math.max(top + inset, bottom - inset)]);
+            }
+        }
         if (framed && message === ncCalcSizeMessage) {
             const { outer, top } = getNonClientInsets(style, extendedStyle, false, 96);
             const left = view.getInt32(address, true) + outer;
@@ -1250,7 +1266,8 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         if (!messageOnly && (style & (childStyle | popupStyle)) === 0 && trackDefaults === null) style = (style | captionStyle | clipSiblingsStyle) | 0;
         // Stage 520: a borderless popup may clip its siblings and children (window-clipping.mjs).
         // Win32Web: the low word is the window class's own style bits (TTS_*, for example) on any window.
-        let popup = ((style & ~clipStyles & ~classStyleBits) >>> 0) === popupStyle;
+        // Win32Web: with at most WS_BORDER as its frame (edgeOnlyPopup), as the default procedure supports.
+        let popup = ((style & ~clipStyles & ~classStyleBits & ~0x00800000) >>> 0) === popupStyle;
         // Stage 494: a WS_CHILD window needs a live parent: none fails with ERROR_TLW_WITH_WSCHILD,
         // an invalid one with ERROR_INVALID_WINDOW_HANDLE. Its hMenu is its control ID.
         const child = !messageOnly && (style & childStyle) !== 0;
@@ -1368,7 +1385,7 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
             // WM_NCCALCSIZE in every case).
             if (framed && !popup) {
                 const restyled = windows.getWindowLong(handle, -16, () => {});
-                if (((restyled & ~clipStyles & ~classStyleBits) >>> 0) === popupStyle) {
+                if (((restyled & ~clipStyles & ~classStyleBits & ~0x00800000) >>> 0) === popupStyle) {
                     windows.setFramedWindow(handle, false);
                     popup = true;
                 }

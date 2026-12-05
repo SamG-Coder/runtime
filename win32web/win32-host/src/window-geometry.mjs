@@ -322,7 +322,9 @@ export function createWindowGeometry(windows) {
                     if (wParam === 0) return undefined;
                     requireSupported("DefWindowProcW(WM_NCCALCSIZE)", hwnd, true); // a visible child sized in place (Stage 632)
                     // Scroll bars (WS_VSCROLL, WS_HSCROLL) come off the client after this (window-scrollbars.mjs).
-                    const inset = isChild(hwnd) ? edgeInset(style(hwnd), extendedStyle(hwnd)) : 0;
+                    // Win32Web: an edge-only popup (no caption or sizing frame) has the same insets.
+                    const edgeOnly = isChild(hwnd) || ((style(hwnd) & 0x80000000) !== 0 && (style(hwnd) & 0x00f40000 & ~0x00800000 & ~0x00300000) === 0);
+                    const inset = edgeOnly ? edgeInset(style(hwnd), extendedStyle(hwnd)) : 0;
                     if (inset !== 0) {
                         const [l, t, r, b] = readInts(state.memory, lParam >>> 0, 4);
                         writeInts(state.memory, lParam >>> 0, [l + inset, t + inset, Math.max(l + inset, r - inset), Math.max(t + inset, b - inset)]);

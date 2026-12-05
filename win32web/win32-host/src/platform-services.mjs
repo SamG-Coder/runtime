@@ -14,6 +14,7 @@ import { windowsPointers } from "./native-imports.mjs";
 import { createAccessibilityRegistry } from "./accessibility-host.mjs";
 import { createAdvapiRegistry } from "./advapi-host.mjs";
 import { createCodePageRegistry } from "./code-page-host.mjs";
+import { createClipboardRegistry } from "./clipboard-host.mjs";
 import { createCommonControlsRegistry } from "./comctl-host.mjs";
 import { createEventPipeRegistry } from "./eventpipe-host.mjs";
 import { createFileRegistry } from "./file-host.mjs";
@@ -26,9 +27,12 @@ import { createSessionNotificationRegistry } from "./wtsapi-host.mjs";
 import { createTimeZoneRegistry } from "./time-zone-host.mjs";
 export { createWindowState } from "./window-state.mjs";
 
-export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone, callFunction }) {
-    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...createOleRegistry({ apartment, windows, callFunction }),
+// functionPointer(signature, fn): a host function as a guest-callable function pointer (the clipboard's COM objects).
+export function createPlatformServices({ windows, apartment = "sta", registry, filesystem, culture, icu, timeZone, callFunction, functionPointer }) {
+    const ole = createOleRegistry({ apartment, windows, callFunction });
+    return { ...windowsPointers, ...createKernel32Registry({ windows, culture }), ...ole,
         ...createAdvapiRegistry(registry ? { snapshot: registry } : {}), ...createFileRegistry({ filesystem }),
         ...createCommonControlsRegistry(), ...createImmRegistry({ windows }),
-        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry() };
+        ...createSessionNotificationRegistry({ windows }), ...createGlobalizationRegistry({ icu }), ...createEventPipeRegistry(), ...createShellRegistry({ windows }), ...createAccessibilityRegistry(), ...createTimeZoneRegistry({ timeZone }), ...createCodePageRegistry(),
+        ...createClipboardRegistry({ windows, callFunction, functionPointer, coCreateInstance: ole["ole32!CoCreateInstance"] }) };
 }
