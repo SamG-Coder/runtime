@@ -669,6 +669,10 @@ function createMouseState(windows) {
             case 0x0200: case 0x0201: case 0x0202: case 0x0203: case 0x0204: case 0x0206:
             case 0x0207: case 0x0208: case 0x0209: case mouseHover: case mouseLeave: case captureChanged:
                 return 0;
+            // Recorded (Windows 11, hidden and visible captioned windows, HTCAPTION, HTCLOSE and HTCLIENT): WM_NCMOUSEHOVER
+            // and WM_NCMOUSELEAVE answer 0 and send or post nothing.
+            case ncMouseHover: case ncMouseLeave:
+                return 0;
             // The loop's own messages (recorded: 0, and WM_MOVING/WM_SIZING leave the RECT as is).
             case enterSizeMove: case exitSizeMove: case moving: case sizing:
                 return 0;
@@ -682,8 +686,7 @@ function createMouseState(windows) {
                 const nonClient = defaultNonClient(hwnd, message, wParam | 0, lParam);
                 if (nonClient !== undefined) return nonClient;
             }
-                if ((message >= 0x00a0 && message <= 0x00ad) || (message >= 0x020b && message <= 0x020d) ||
-                    message === ncMouseHover || message === ncMouseLeave)
+                if ((message >= 0x00a0 && message <= 0x00ad) || (message >= 0x020b && message <= 0x020d))
                     throw Error(`StandardWasm: DefWindowProcW for mouse message 0x${message.toString(16)} is not implemented by this host`);
                 return undefined;
         }
@@ -763,6 +766,8 @@ export function createMouseRegistry(windows) {
         // Stage 522: WindowFromPoint(POINT) takes the POINT by value as two words.
         "user32!WindowFromPoint": (_state, x, y) => mouse.windowFromPoint(x | 0, y | 0),
         "user32!TrackMouseEvent": (state, pointer) => mouse.trackMouseEvent(state, pointer),
+        // comctl32's _TrackMouseEvent calls user32's TrackMouseEvent (documented: "_TrackMouseEvent calls TrackMouseEvent").
+        "comctl32!_TrackMouseEvent": (state, pointer) => mouse.trackMouseEvent(state, pointer),
         "user32!ClientToScreen": (state, hwnd, pointer) => mouse.translate(state, hwnd, pointer, 1),
         "user32!ScreenToClient": (state, hwnd, pointer) => mouse.translate(state, hwnd, pointer, -1),
         "user32!MapWindowPoints"(state, from, to, pointer, count) {
