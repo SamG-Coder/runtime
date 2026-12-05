@@ -73,3 +73,13 @@ int32_t SystemNative_GetPlatformSIGSTOP(void)
 {
     return 0;
 }
+
+// pal_process.c (built for browser) reports a child's terminating signal through this; wasm has no POSIX
+// signals, so no signal code converts.
+bool TryConvertSignalCodeToPosixSignal(int signalCode, PosixSignal* posixSignal)
+{
+    assert(posixSignal != NULL);
+    (void)signalCode;
+    *posixSignal = PosixSignalInvalid;
+    return false;
+}

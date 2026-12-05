@@ -150,7 +150,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     // gdi: lane D's gdi-host, which owns window DCs (decision 0116).
     const displayContexts = createDisplayContexts(windows, hwnd => classes.style(windows.getWindowClass(hwnd)),
         displayCapabilities, gdi);
-    const paint = createWindowPaint(memory, windows, displayContexts, setError);
+    const paint = createWindowPaint(memory, windows, displayContexts, setError, gdi);
     createWindowExW = createWindowCreation(memory, windows, classes, bindProcedure, setError, windowCreationMetrics);
     const getWindowLong = (handle, index) => windows.getWindowLong(handle, index, setError);
     function setWindowLong(handle, index, token) {
@@ -269,6 +269,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         ...createActivationContexts(memory, findManifest, value => { errors.system = value; }, win32FileSystem, () => runtimeFiles),
         ...createDpiAwareness(value => { errors.system = value; }, windows),
         getDC: hwnd => displayContexts.getDC(hwnd),
+        getWindowDC: hwnd => displayContexts.getWholeWindowDC(hwnd),
         getDCEx: (hwnd, region, flags) => displayContexts.getDCEx(hwnd, region, flags),
         releaseDC: displayContexts.releaseDC,
         getDeviceCaps: displayContexts.getDeviceCaps,

@@ -145,7 +145,8 @@ export function createTabControlClass(context) {
     const newItem = hwnd => ({ text: "", image: -1, state: 0, extra: new Uint8Array(stateOf(hwnd).extraBytes) });
 
     // ------------------------------------------------------------------ geometry
-    // The tabs' font: WM_SETFONT's, else the DC's default (the System font, as Wine's tab control leaves it).
+    // The tabs' font: WM_SETFONT's, else the stock SYSTEM_FONT (recorded, Windows 11 comctl32 v6 on a private desktop:
+    // TCM_ADJUSTRECT of one item is 4,25,296,196 for 0,0,300,200 before any WM_SETFONT, as after WM_SETFONT(SYSTEM_FONT)).
     const fontOf = hwnd => stateOf(hwnd).font || call("gdi32!GetStockObject", 13); // SYSTEM_FONT
     function imageSize(handle) {
         if (!handle) return [0, 0];

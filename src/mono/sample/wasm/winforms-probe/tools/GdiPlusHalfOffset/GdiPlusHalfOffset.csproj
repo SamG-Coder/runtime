@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Measures GDI+ DrawImage with PixelOffsetMode.Half, unscaled, at whole-pixel positions, against a plain source-over
+       copy (for win32web/win32-host/src/gdiplus-images.mjs). Console only; run outside the repo. --><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget></PropertyGroup></Project>

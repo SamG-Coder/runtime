@@ -218,7 +218,8 @@ export function createComboBoxClasses(context) {
                 call("uxtheme!DrawThemeBackground", theme, hdc, CP_DROPDOWNBUTTONRIGHT, state, writeRect(frame + 16, button), 0);
                 if (kind(hwnd) === CBS_DROPDOWNLIST && ownerDrawn(hwnd)) {
                     const highlighted = enabled && combo.focused && !combo.list;
-                    drawOwnerItem(hwnd, hdc, combo.cursel, [2, 2, button[0], height - 2],
+                    if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
+                    drawOwnerItem(hwnd, hdc, combo.cursel, [3, 3, button[0] - 3, height - 3], // COMBOBOXINFO's rcItem
                         ODS_COMBOBOXEDIT | (highlighted ? ODS_SELECTED | ODS_FOCUS : 0) | (enabled ? 0 : ODS_DISABLED));
                 } else if (kind(hwnd) === CBS_DROPDOWNLIST) {
                     if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
@@ -348,6 +349,9 @@ export function createComboBoxClasses(context) {
                 if (windows.setWindowLongValue) windows.setWindowLongValue(hwnd, -20, windows.getWindowLong(hwnd, -20, () => {}) & ~0x200, () => {});
                 break;
             case WM_CREATE: {
+                // An owner-drawn combo measures its field (itemID -1) and a fixed list's items (itemID 0) as it is
+                // created (documented; the order the enterprise suites rely on).
+                if (ownerDrawn(hwnd)) { fieldHeight(hwnd); itemHeight(hwnd); }
                 if (kind(hwnd) === CBS_SIMPLE) {
                     // The list first, then the edit, which so tops the z-order (Wine's COMBO_Create order; WinForms
                     // finds the edit as the combo's first child, GW_CHILD).

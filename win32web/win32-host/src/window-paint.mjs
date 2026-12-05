@@ -43,13 +43,13 @@ const ncPaintMessage = 0x0085; // WM_NCPAINT
 const visibleStyle = 0x10000000; // WS_VISIBLE
 const clipChildrenStyle = 0x02000000; // WS_CLIPCHILDREN
 const queuePaint = 0x20; // QS_PAINT in the high word of PeekMessage flags
-const invalidWindow = 1400, noAccess = 998, notSupported = 50, invalidHandleError = 6;
+const invalidWindow = 1400, noAccess = 998, notSupported = 50;
 const rectBytes = 16, paintStructBytes = 64; // x86 RECT and PAINTSTRUCT
 
 const isEmpty = ([left, top, right, bottom]) => right <= left || bottom <= top;
 const copy = region => region.map(rect => [...rect]);
 
-export function createWindowPaint(memory, windows, contexts, setError) {
+export function createWindowPaint(memory, windows, contexts, setError, gdi) {
     const clipping = createWindowClipping(windows);
     // Paint state lives beside the window table. HWND values are never reused
     // within a launch, so state for a destroyed handle is never consulted again.
@@ -296,8 +296,9 @@ export function createWindowPaint(memory, windows, contexts, setError) {
     // rectangle, frame included, is affected. Children follow InvalidateRect's rule (included unless
     // the window clips them) unless RDW_ALLCHILDREN or RDW_NOCHILDREN says otherwise. RDW_ERASENOW
     // sends the pending WM_NCPAINT and WM_ERASEBKGND at once, RDW_UPDATENOW also WM_PAINT.
-    // TO RECORD: Windows' exact frame and erase bookkeeping for each flag combination; the
-    // internal-paint flags and an update region handle are named errors.
+    // An update region (hrgnUpdate, client coordinates, documented) takes the rectangle's place; the rectangle is then
+    // ignored. TO RECORD: Windows' exact frame and erase bookkeeping for each flag combination; the internal-paint
+    // flags are named errors.
     const rdw = { invalidate: 0x1, internalPaint: 0x2, erase: 0x4, validate: 0x8, noInternalPaint: 0x10, noErase: 0x20,
         noChildren: 0x40, allChildren: 0x80, updateNow: 0x100, eraseNow: 0x200, frame: 0x400, noFrame: 0x800 };
     function redrawWindow(hwnd, rectangle, region, flags) {
@@ -307,22 +308,21 @@ export function createWindowPaint(memory, windows, contexts, setError) {
         if (hwnd === 0) return fail(notSupported);
         if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
         if (rectangle !== 0 && !inBounds(rectangle, rectBytes)) return fail(noAccess);
-        // An update region (client coordinates) replaces the rectangle.
-        let regionRects = null;
-        if (region !== 0) {
-            regionRects = windows.gdi?.()?.regionRects(region);
-            if (!regionRects) return fail(invalidHandleError);
-        }
+        const regionRects = region !== 0 ? gdi?.regionRects(region) : null;
+        if (region !== 0 && !gdi)
+            throw Error("StandardWasm: RedrawWindow with an update region handle needs the GDI host.");
+        if (regionRects === undefined)
+            throw Error("StandardWasm: RedrawWindow with a handle that is not a region (0x" + (region >>> 0).toString(16) + ") is not implemented by this host.");
         if (flags & (rdw.internalPaint | rdw.noInternalPaint))
             throw Error(`StandardWasm: RedrawWindow's internal-paint flags (0x${flags.toString(16)}) are not implemented by this host.`);
         // A window that is not visible through its ancestors stays clean (as InvalidateRect).
         if (!windows.isWindowVisible(hwnd)) return 1;
         const client = clientBounds(hwnd);
         if (!client) return fail(notSupported);
-        const whole = rectangle === 0 && region === 0;
+        const whole = rectangle === 0 && regionRects === null;
         const frame = (flags & rdw.frame) !== 0;
-        const area = regionRects ? toScreen(hwnd, regionRects)
-            : whole && frame ? [clipping.outer(hwnd)] : toScreen(hwnd, whole ? [client] : [readRect(rectangle)]);
+        const area = whole && frame ? [clipping.outer(hwnd)]
+            : toScreen(hwnd, whole ? [client] : regionRects !== null ? regionRects : [readRect(rectangle)]);
         const noChildren = (flags & rdw.noChildren) !== 0, allChildren = !noChildren && (flags & rdw.allChildren) !== 0;
         if (flags & rdw.invalidate) {
             invalidateTree(hwnd, area, { erase: (flags & rdw.erase) !== 0, frame, allChildren, noChildren });
@@ -369,7 +369,6 @@ export function createWindowPaint(memory, windows, contexts, setError) {
     function getUpdateRgn(hwnd, regionHandle, eraseRequest) {
         hwnd >>>= 0;
         if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
-        const gdi = windows.gdi?.();
         if (!gdi || !gdi.regionRects(regionHandle)) return 0;
         const state = stateOf(hwnd);
         if (state.region.length !== 0 && eraseRequest !== 0 && state.sendErase) {

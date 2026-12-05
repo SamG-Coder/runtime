@@ -18,6 +18,7 @@ const { createGdiPalettes } = await import(base + 'gdi-palettes.mjs');
 const { createUxThemeHost } = await import(base + 'uxtheme-host.mjs');
 const { createGdiplusHost } = await import(base + 'gdiplus-host.mjs');
 const { createGdiplusCodecs } = await import(base + 'gdiplus-codecs.mjs');
+const { createGdiplusPathGradient } = await import(base + 'gdiplus-pathgradient.mjs');
 const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
 const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
@@ -27,6 +28,10 @@ const { createPictureHost } = await import(base + 'picture-host.mjs');
 const { useIconImages } = await import(base + 'window-cursor.mjs');
 const { createMemoryStreams } = await import(base + 'memory-streams.mjs');
 const { createPresenterSource } = await import(base + 'presenter.mjs');
+const { createLayeredWindows } = await import(base + 'window-layered.mjs');
+const { createDwmHost } = await import(base + 'dwm-host.mjs');
+const { createWindowHooks } = await import(base + 'window-hooks.mjs');
+const { createWindowRegions } = await import(base + 'window-region.mjs');
 const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs');
 const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { attachMouseInput } = await import(base + 'mouse-input.mjs');
@@ -69,6 +74,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         },
     });
     const errors = { system: 0, pinvoke: 0, memory };
+    // Set once the presenter exists: UpdateLayeredWindow content replacements (window-layered.mjs).
+    const layeredHooks = { onContent: () => {} };
     const windows = createWindowState();
 
     // Managed callbacks: wasm table indices from the .NET runtime.
@@ -152,12 +159,15 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         // Released surfaces are sent once per animation frame, not on every ReleaseDC/EndPaint: one
         // resize step paints the form and each control, and each paint used to send the whole window.
         let flushPending = false;
-        gdi.onWindowDCReleased(surface => {
+        const released = surface => {
             presenter.surfaceReleased(surface);
             if (flushPending) return;
             flushPending = true;
             requestAnimationFrame(() => { flushPending = false; presenter.flush(); });
-        });
+        };
+        gdi.onWindowDCReleased(released);
+        // An UpdateLayeredWindow content replacement is presented like a released window DC.
+        layeredHooks.onContent = released;
         // Input: the desktop's pointer, wheel and keyboard events become the app's raw input (StandardWasm's
         // mouse-input.mjs / keyboard-input.mjs), in the same coordinates the presenter draws in. The desktop
         // takes keyboard focus when clicked. Input the hosts cannot express yet is reported, not dropped.
@@ -181,12 +191,32 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     // version.dll's version resources (FileVersionInfo), recorded from the System32 modules the hosts load by name.
     Object.assign(registry, createVersionHost({ memory: () => memory }));
     Object.assign(registry, createMemoryStreams().registry);
-    // GDI+ on the same GDI host, with stage 74's extensions. No guest-callback bridge yet: calling a
-    // managed COM object's vtable from GDI+ (Image.FromStream's IStream) fails with the host's named error.
+    // GDI+ on the same GDI host, with stage 74's extensions. Guest callbacks: GDI+ calls a managed COM
+    // object's vtable (the IStream ComWrappers makes for Bitmap(Stream) / Image.FromStream). A vtable entry
+    // is a function-table index ([UnmanagedCallersOnly] thunk), called with the object as its first argument.
     // GdipCreateFromHWND draws through the window's DC (GetDC, released with the Graphics).
+    const callbacks = {
+        int64Arguments: true,
+        callVtable(heap, object, slot, args) {
+            const view = new DataView(heap.buffer);
+            const vtable = view.getUint32(object >>> 0, true);
+            const target = view.getUint32(vtable + slot * 4, true);
+            if (!managed(target)) throw Error('win32 bridge: COM object 0x' + (object >>> 0).toString(16) + ' has no function at vtable slot ' + slot);
+            return rt.table.get(target)(object, ...args);
+        },
+    };
     const windowDC = hwnd => { const hdc = win32.getDC(hwnd); return { hdc, release: () => win32.releaseDC(hwnd, hdc) }; };
-    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC,
-        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
+    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC, callbacks,
+        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText, createGdiplusPathGradient] }).registry);
+    // Layered windows (WS_EX_LAYERED): SetLayeredWindowAttributes' alpha and colour key, applied by the presenter.
+    // Window hooks (WH_SHELL for this thread): the hook procedures are the app's functions in the runtime's table.
+    Object.assign(registry, createWindowHooks(windows, {
+        invoke: (proc, code, wParam, lParam) => libraries.invoke(proc, 'stdcall:i32(i32,u32,i32)', code, wParam, lParam) }));
+    // Window regions (SetWindowRgn): the presenter clips a window to its region, and the mouse passes outside it.
+    Object.assign(registry, createWindowRegions(windows, { gdi, registry }));
+    // dwmapi: composition, cloaking and the frame attributes at their defaults (dwm-host.mjs).
+    Object.assign(registry, createDwmHost(windows, memory));
+    Object.assign(registry, createLayeredWindows(windows, memory, { gdi, registry, onContent: content => layeredHooks.onContent(content) }));
     // Win32Web: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
     // A window's own scroll bars (WS_VSCROLL/WS_HSCROLL), with the host helpers their painter needs.
@@ -340,8 +370,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     }
 
     const missing = new Map();
-    function call(module, entry, args) {
-        const f = resolve(module, entry);
+    // probe: for a DllImport without ExactSpelling, the export names .NET on Windows tries, in order
+    // (Unicode/Auto: EntryW, Entry; Ansi: Entry, EntryA; StubGen passes them); the first the host has is called.
+    function call(module, entry, args, probe) {
+        const f = probe ? probe.map(name => resolve(module, name)).find(found => found) : resolve(module, entry);
         if (!f) {
             const key = normalizeDll(module) + '!' + entry;
             missing.set(key, (missing.get(key) ?? 0) + 1);

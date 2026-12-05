@@ -154,10 +154,16 @@ function decodePng(bytes, entry) {
             // An unknown critical chunk.
             throw fail(entry, "the PNG chunk " + type + " is not implemented");
         }
-        // gAMA, cHRM, sRGB and iCCP are not applied: the GDI+ decoder ignores gAMA (measured,
-        // Stage 484 PngGamma); the others are unmeasured and a named error.
-        if (type === "cHRM" || type === "sRGB" || type === "iCCP")
-            throw fail(entry, "the PNG chunk " + type + " (color management) is not implemented");
+        // gAMA, cHRM and sRGB are not applied: the GDI+ decoder ignores gAMA (measured, Stage 484 PngGamma),
+        // and Win32Web's PngChunkRecorder (tools/, Windows 11 10.0.26300) measured that it ignores sRGB and cHRM
+        // too, with or without ICM, even for primaries far from sRGB's. With ICM (the *ICM entry points) GDI+
+        // does apply a gAMA other than 1/2.2 (45455): that conversion is unmeasured and a named error.
+        // iCCP: without ICM GDI+ ignores an embedded profile (measured with the sRGB and a
+        // CMYK profile); with ICM only an sRGB profile was measured (also unchanged), so it stays a named error there.
+        if (type === "iCCP" && /ICM$/.test(entry))
+            throw fail(entry, "the PNG chunk " + type + " (color management) under ICM is not implemented");
+        if (type === "gAMA" && /ICM$/.test(entry) && size === 4 && view.getUint32(at + 8) !== 45455)
+            throw fail(entry, "a PNG gAMA of " + view.getUint32(at + 8) + " under ICM (GDI+ applies it) is not implemented");
         at += 12 + size;
     }
     if (!header) throw fail(entry, "the PNG stream has no IHDR chunk");
