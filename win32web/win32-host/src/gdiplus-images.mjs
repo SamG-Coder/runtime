@@ -534,7 +534,6 @@ export function createGdiplusImages(context) {
         // draws nothing and answers Ok; a negative one mirrors the image (a named error below, as for the destination).
         if ([dw, dh, sw, sh].some(v => !Number.isFinite(v))) return InvalidParameter;
         if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return Ok;
-        if (sw < 0 || sh < 0) throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing (a negative source size) is not implemented");
         const m = deviceMatrix(graphics);
         if (!Raster.isAxisAligned(m))
             throw Error("StandardWasm gdiplus!" + entryName + ": drawing images under rotation or shear is not implemented");
@@ -542,8 +541,14 @@ export function createGdiplusImages(context) {
         const [x0, y0] = Raster.apply(m, dx, dy), [x1, y1] = Raster.apply(m, dx + dw, dy + dh);
         const shift = pixelShift(graphics);
         let left = Math.min(x0, x1) + shift, right = Math.max(x0, x1) + shift, top = Math.min(y0, y1) + shift, bottom = Math.max(y0, y1) + shift;
-        if (x1 < x0 || y1 < y0)
-            throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing is not implemented");
+        if (x1 < x0 || y1 < y0 || sw < 0 || sh < 0) {
+            // A negative size mirrors the image (recorded: Ok). Win32Web: a destination that covers no pixel (DevExpress's
+            // sliding calendar draws slivers under a pixel wide) draws nothing either way, so it answers Ok; mirroring
+            // that would draw pixels is a named error.
+            const reach = Raster.fillMask([[[left, top], [right, top], [right, bottom], [left, bottom]]], { clipBounds: targetBounds(graphics, entryName) });
+            if (!reach.rowSpans?.some(spans => spans.length > 0)) return Ok;
+            throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing (a negative " + (sw < 0 || sh < 0 ? "source" : "destination") + " size) is not implemented");
+        }
         const scaleX = sw / (right - left), scaleY = sh / (bottom - top);
         let identity = scaleX === 1 && scaleY === 1 && Number.isInteger(left) && Number.isInteger(top) && Number.isInteger(sx) && Number.isInteger(sy);
         // Win32Web (measured on Windows 11 x64 gdiplus.dll by tools/GdiPlusHalfOffset): with PixelOffsetMode Half, an
