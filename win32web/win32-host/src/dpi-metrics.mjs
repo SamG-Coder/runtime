@@ -22,6 +22,14 @@ export function createDpiMetricsRegistry(windows) {
     let hosting = 0;
     return {
         "user32!GetDpiForSystem": () => isProcessDpiAware(windows) ? windows.displayCapabilities()?.[logPixelsX] ?? 96 : 96,
+        // Win32Web: GetDpiForWindow (documented): the DPI of the window's monitor in its DPI awareness, so 96 for
+        // a DPI-unaware window and the display's DPI for an aware one; 0 for an invalid window. There is one
+        // monitor, and a window's awareness is the process's (the awareness it was created under is not tracked
+        // separately: WinForms sets it before its first window).
+        "user32!GetDpiForWindow"(state, hwnd) {
+            if (!windows.hasWindow(hwnd >>> 0)) { state.system = 1400; return 0; }
+            return isProcessDpiAware(windows) ? windows.displayCapabilities()?.[logPixelsX] ?? 96 : 96;
+        },
         "user32!GetThreadDpiHostingBehavior": () => hosting,
         "user32!SetThreadDpiHostingBehavior"(state, value) {
             if (value !== 0 && value !== 1) {

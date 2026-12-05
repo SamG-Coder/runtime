@@ -376,3 +376,8 @@ now in the runtime and the hosts:
 - Smaller: the probe references System.Resources.Extensions (preserialized resx resources), GdipFlush, GdipCloneBrush,
   uxtheme IsThemeActive, user32 GetMonitorInfoA and DisableProcessWindowsGhosting, a hidden fixed tool window (its
   frame is a named error only once shown), presenter frame margins only for shown windows.
+- Also: thread WH_SHELL hooks (`window-hooks.mjs`: created, destroyed, activated), user32 GetWindowDC (a DC over the
+  whole window), gdi32 GetLayout/SetLayout (left to right only), GetDpiForWindow, DrawText ellipses on one-line text
+  drawn without DT_SINGLELINE, and Windows' caption rule (only an overlapped window gets WS_CAPTION; any popup keeps
+  its styles). System.Native for browser defines TryConvertSignalCodeToPosixSignal, which pal_process.c needs once an
+  app links System.Diagnostics.Process.

@@ -259,6 +259,8 @@ export function createWindowState() {
         send(handle, ncActivateMessage, 1, previous !== 0 ? ncActivateToken : 0);
         send(handle, activateMessage, how, previous);
         if (activeWindow === handle && windows.has(handle) && !within(focusedWindow, handle)) changeFocus(handle);
+        // Win32Web: listeners (WH_SHELL hooks, window-hooks.mjs) learn of the activation once it is done.
+        if (activeWindow === handle && windows.has(handle)) notifyTopLevel(handle, "activate");
         return true;
     }
 
@@ -430,6 +432,9 @@ export function createWindowState() {
             if (handle === messageRoot) return false;
             const window = windows.get(handle);
             if (!window) return false;
+            // Win32Web: listeners learn of a top-level window's destruction while it still exists ("destroying"),
+            // as WH_SHELL's HSHELL_WINDOWDESTROYED is called, and again once it is gone ("destroy").
+            if (isTopLevel(handle, window)) notifyTopLevel(handle, "destroying");
             // A window removed without DestroyWindow (host tests) still deactivates the thread first.
             releaseActivation(handle);
             if (!windows.has(handle)) return true;
@@ -1289,7 +1294,9 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         }
         depth++;
         try {
-            const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | (popup ? 0 : captionStyle);
+            // Windows gives an overlapped top-level window (neither WS_POPUP nor WS_CHILD) WS_CAPTION, and any popup keeps
+            // its styles (recorded on Windows 11: WS_POPUP | WS_DISABLED is stored as is, plus WS_CLIPSIBLINGS).
+            const liveStyle = child ? (showAfterCreate ? style & ~visibleStyle : style) : style | clipSiblingsStyle | ((style & popupStyle) !== 0 ? 0 : captionStyle);
             // Windows adds WS_EX_WINDOWEDGE to an overlapped top-level window and not to a popup (recorded, Windows 11).
             const liveExStyle = (style & popupStyle) !== 0 || child ? exStyle : exStyle | windowEdgeStyle;
             let actualParent;

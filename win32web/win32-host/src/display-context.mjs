@@ -1,6 +1,6 @@
 import { sharedWindowSurfaces } from "./window-surfaces.mjs";
 
-export const displayContextImportNames = ["getDC", "releaseDC", "getDeviceCaps"];
+export const displayContextImportNames = ["getDC", "getWindowDC", "releaseDC", "getDeviceCaps"];
 
 const bitsPixel = 12, planes = 14, logPixelsX = 88, logPixelsY = 90;
 let nextContext = 0x40000000;
@@ -45,6 +45,16 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
             hwnd >>>= 0;
             if (!gdi || !windows.hasWindow(hwnd)) return 0;
             const handle = gdi.acquireWindowDC(surfaces.childFrameDC(hwnd)) >>> 0;
+            contexts.set(handle, hwnd);
+            return handle;
+        },
+        // Win32Web: user32!GetWindowDC, a DC over the whole window (window-surfaces.mjs wholeWindowDC), released
+        // with ReleaseDC. 0 for a window that does not exist (Windows: NULL).
+        getWholeWindowDC(hwnd) {
+            hwnd >>>= 0;
+            if (!windows.hasWindow(hwnd)) return 0;
+            if (!gdi) throw Error("StandardWasm: GetWindowDC needs the GDI host, which this launch did not create");
+            const handle = gdi.acquireWindowDC(surfaces.wholeWindowDC(hwnd)) >>> 0;
             contexts.set(handle, hwnd);
             return handle;
         },

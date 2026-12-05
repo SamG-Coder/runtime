@@ -450,6 +450,15 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             return 1;
         },
         SelectObject(state, hdc, handle) { return select(hdc, handle); },
+        // Win32Web: DC layout. This host has no right-to-left layout, so a DC's layout is 0 (left to right):
+        // GetLayout answers 0 (GDI_ERROR for a handle that is not a DC) and SetLayout(0) returns the previous 0;
+        // LAYOUT_RTL or LAYOUT_BITMAPORIENTATIONPRESERVED is a named error.
+        GetLayout(state, hdc) { return dcOf(hdc) ? 0 : 0xffffffff; },
+        SetLayout(state, hdc, layout) {
+            if (!dcOf(hdc)) return 0xffffffff;
+            if ((layout >>> 0) !== 0) throw Error("StandardWasm gdi32!SetLayout: layout 0x" + (layout >>> 0).toString(16) + " (right to left) is not implemented");
+            return 0;
+        },
         GetCurrentObject(state, hdc, type) {
             const dc = dcOf(hdc);
             if (!dc) return 0;
