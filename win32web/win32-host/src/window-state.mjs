@@ -74,7 +74,7 @@ export function createWindowState() {
     // Guest memory 0 for the WINDOWPOS of activation (useMemory); a page per nested activation.
     let memory = null;
     let styleScratch = 0, styleDepth = 0; // SetWindowLongW(GWL_STYLE)'s STYLESTRUCT page
-    let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
+    let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater, childMover;
     const messageObservers = new Map(); // hwnd -> Set of observers (observeWindowMessages)
     // Win32Web: listeners for every message sent to a window procedure (not DispatchMessage of a posted one), before
     // the procedure runs: WH_CALLWNDPROC hooks (window-hooks.mjs).
@@ -423,6 +423,15 @@ export function createWindowState() {
             return visibilityPainter;
         },
         // Stage 522: window-paint.mjs's UpdateWindow.
+        // ScrollWindowEx's SW_SCROLLCHILDREN (window-paint.mjs) moves a child by (dx, dy) through the launch's SetWindowPos
+        // (user32-host.mjs).
+        setChildMover(move) {
+            childMover = move;
+        },
+        moveChildBy(child, dx, dy) {
+            if (!childMover) throw Error("StandardWasm: ScrollWindowEx(SW_SCROLLCHILDREN) needs the launch's SetWindowPos");
+            childMover(child >>> 0, dx | 0, dy | 0);
+        },
         setWindowUpdater(update) {
             windowUpdater = update;
         },

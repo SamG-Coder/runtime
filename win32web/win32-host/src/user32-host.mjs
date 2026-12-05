@@ -1,4 +1,3 @@
-import { createWindowScroll } from "./window-scroll.mjs";
 import { keyboardState, mapVirtualKey, translateKey } from "./keyboard-layout.mjs";
 import { createDpiMetricsRegistry } from "./dpi-metrics.mjs";
 import { usKeyboardLayout } from "./keyboard-layout.mjs";
@@ -402,11 +401,15 @@ export function createUser32Registry(windows, { onIdle } = {}) {
             return queue.killTimer(hwnd, id) ? 1 : 0;
         }
     };
-    // ScrollWindowEx (window-scroll.mjs) moves children with this registry's SetWindowPos.
-    Object.assign(entries, createWindowScroll(windows, {
-        setWindowPos: (state, ...args) => entries["user32!SetWindowPos"](state, ...args),
-        setRectRegion: (state, ...args) => windows.gdi().registry["gdi32!SetRectRgn"](state, ...args),
-    }));
+    // ScrollWindowEx's SW_SCROLLCHILDREN (window-paint.mjs) moves a child with this registry's SetWindowPos: by (dx, dy)
+    // in its parent's client coordinates, not resized, restacked or activated.
+    windows.setChildMover?.((child, dx, dy) => {
+        const outer = windows.getWindowGeometry(child)?.outer, parent = windows.getWindowAttributes(child)?.parent >>> 0;
+        const origin = parent ? windows.getWindowGeometry(parent)?.client : null;
+        if (!outer || !origin) return;
+        entries["user32!SetWindowPos"]({ memory: windows.guestMemory(), system: 0 }, child, 0,
+            outer[0] - origin[0] + dx, outer[1] - origin[1] + dy, 0, 0, 0x1 | 0x4 | 0x10); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+    });
     // DrawMenuBar(hwnd) (documented; Wine's user32): redraws the window's frame, where a menu bar lives
     // (SWP_FRAMECHANGED); a window that cannot have a menu (a child) answers TRUE at once; an invalid window fails.
     entries["user32!DrawMenuBar"] = (state, hwnd) => {

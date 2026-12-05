@@ -35,7 +35,7 @@ import { createWindowClipping } from "./window-clipping.mjs";
 //     erased in the same pass only below a WS_CLIPCHILDREN parent; otherwise they erase in their
 //     own BeginPaint, after the parent painted under them (RDW_ERASENOW's rule).
 
-export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect", "scrollWindowEx"];
+export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect", "scrollWindowEx", "scrollWindow"];
 
 const paintMessage = 0x000f; // WM_PAINT
 const eraseBackgroundMessage = 0x0014; // WM_ERASEBKGND
@@ -304,13 +304,17 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
     //     nothing is sent synchronously. Without it the update region is left as it was.
     //   - The result is the region type of what was added (NULLREGION for a zero move); prcUpdate gets its
     //     bounding box.
-    // SW_SCROLLCHILDREN, SW_SMOOTHSCROLL, hrgnUpdate and a scroll over visible children are named errors (not recorded).
+    // Win32Web (documented, not recorded): SW_SCROLLCHILDREN moves every child window that intersects S (all children when
+    // prcScroll is NULL) by (dx, dy), after the pixels, through SetWindowPos (WM_WINDOWPOSCHANGING/CHANGED, WM_MOVE), which
+    // repaints each moved child and what it uncovers (a superset of what Windows repaints, decision 0134); WinForms'
+    // AutoScroll scrolls this way. SW_SMOOTHSCROLL, hrgnUpdate and, without SW_SCROLLCHILDREN, a scroll over visible
+    // children are named errors (not recorded).
     function scrollWindowEx(hwnd, dx, dy, scrollPointer, clipPointer, updateRegion, updatePointer, flags) {
         hwnd >>>= 0; dx |= 0; dy |= 0; flags >>>= 0;
         if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
-        const invalidate = 0x2, eraseFlag = 0x4;
-        if ((flags & ~(invalidate | eraseFlag)) !== 0)
-            throw Error("StandardWasm user32!ScrollWindowEx: flags 0x" + flags.toString(16) + " (SW_SCROLLCHILDREN or SW_SMOOTHSCROLL) are not implemented");
+        const scrollChildren = 0x1, invalidate = 0x2, eraseFlag = 0x4;
+        if ((flags & ~(scrollChildren | invalidate | eraseFlag)) !== 0)
+            throw Error("StandardWasm user32!ScrollWindowEx: flags 0x" + flags.toString(16) + " (SW_SMOOTHSCROLL) are not implemented");
         if ((updateRegion >>> 0) !== 0) throw Error("StandardWasm user32!ScrollWindowEx: an update region handle (hrgnUpdate) is not implemented");
         if (scrollPointer !== 0 && !inBounds(scrollPointer, rectBytes)) return fail(noAccess);
         if (clipPointer !== 0 && !inBounds(clipPointer, rectBytes)) return fail(noAccess);
@@ -319,10 +323,19 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
         const area = intersectRegions(intersectRegions([scrollPointer === 0 ? client : readRect(scrollPointer)], [client]),
             [clipPointer === 0 ? client : readRect(clipPointer)]);
         const moved = intersectRegions(offsetRegion(area, dx, dy), area);
-        for (const child of clipping.visibleChildren(hwnd)) {
-            const g = windows.getWindowGeometry(child)?.outer;
-            if (g && intersectRegions(toClient(hwnd, [g]), area).length !== 0)
-                throw Error("StandardWasm user32!ScrollWindowEx: scrolling over a visible child window is not implemented");
+        // The children that move with SW_SCROLLCHILDREN: every child with prcScroll NULL, else those intersecting S.
+        const carried = [];
+        if (flags & scrollChildren) {
+            for (const child of [...windows.childWindows(hwnd)]) {
+                const g = windows.getWindowGeometry(child)?.outer;
+                if (g && (scrollPointer === 0 || intersectRegions(toClient(hwnd, [g]), area).length !== 0)) carried.push(child);
+            }
+        } else {
+            for (const child of clipping.visibleChildren(hwnd)) {
+                const g = windows.getWindowGeometry(child)?.outer;
+                if (g && intersectRegions(toClient(hwnd, [g]), area).length !== 0)
+                    throw Error("StandardWasm user32!ScrollWindowEx: scrolling over a visible child window is not implemented");
+            }
         }
         // The pixels: each moved rectangle comes from (dx, dy) back. BitBlt copies within one DC as Windows' ScrollDC does.
         if ((dx !== 0 || dy !== 0) && moved.length !== 0 && windows.isWindowVisible(hwnd)) {
@@ -337,6 +350,8 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
                 contexts.releaseDC(hwnd, context);
             }
         }
+        if (dx !== 0 || dy !== 0) for (const child of carried) if (windows.hasWindow(child)) windows.moveChildBy(child, dx, dy);
+        if (!windows.hasWindow(hwnd)) return 0;
         const exposed = dx === 0 && dy === 0 ? [] : subtractRegions(area, moved);
         const state = stateOf(hwnd);
         const shiftedUpdate = dx === 0 && dy === 0 ? [] : offsetRegion(intersectRegions(state.region, area), dx, dy);
@@ -348,6 +363,13 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
             writeWords(updatePointer >>> 0, added.length === 0 ? [0, 0, 0, 0] : boundingBox(added));
         }
         return complexity(added);
+    }
+
+    // ScrollWindow(hwnd, dx, dy, lpRect, lpClipRect): ScrollWindowEx with SW_INVALIDATE | SW_ERASE, and SW_SCROLLCHILDREN
+    // when lpRect is NULL (documented: with a rectangle, children do not move; Wine's user32). The result is BOOL.
+    function scrollWindow(hwnd, dx, dy, scrollPointer, clipPointer) {
+        const result = scrollWindowEx(hwnd, dx, dy, scrollPointer, clipPointer, 0, 0, 0x2 | 0x4 | (scrollPointer === 0 ? 0x1 : 0));
+        return result ? 1 : 0;
     }
 
     // Win32Web: RedrawWindow over the same update regions as InvalidateRect and ValidateRect. WinForms'
@@ -549,7 +571,7 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
     }
 
     return {
-        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint, scrollWindowEx },
+        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint, scrollWindowEx, scrollWindow },
         nextPaint,
         paintPending
     };
