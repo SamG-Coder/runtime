@@ -1,5 +1,6 @@
 import { layeredPassesMouse } from "./window-layered.mjs";
 import { isCloaked } from "./dwm-host.mjs";
+import { outsideWindowRegion } from "./window-region.mjs";
 import { attachCursor, cursorState, defaultSetCursor, systemCursorHandle } from "./window-cursor.mjs";
 import { closeEnabled } from "./system-menu.mjs";
 import { createWindowFrame } from "./window-frame.mjs";
@@ -162,7 +163,8 @@ function createMouseState(windows) {
         const order = windows.zOrder();
         // Win32Web: a layered window passes the mouse through where it is transparent (window-layered.mjs).
         const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y) &&
-            !layeredPassesMouse(windows, hwnd, geometry(hwnd).outer, x, y) && !isCloaked(windows, hwnd))
+            !layeredPassesMouse(windows, hwnd, geometry(hwnd).outer, x, y) && !isCloaked(windows, hwnd) &&
+            !outsideWindowRegion(windows, hwnd, geometry(hwnd).outer, x, y))
             .sort((a, b) => order.indexOf(a) - order.indexOf(b));
         if (tops.length === 0) return null;
         let target = tops[0];

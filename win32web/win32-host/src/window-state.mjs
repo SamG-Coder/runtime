@@ -1118,6 +1118,9 @@ export function createDefaultWindowProcedure(memory, windows) {
             }
             if (message === showWindowMessage) return 0;
         }
+        // Win32Web (documented): messages DefWindowProc does nothing with and answers 0 for any window:
+        // WM_FONTCHANGE (0x1D) and WM_TIMECHANGE (0x1E), which an app broadcasts after changing fonts or the time.
+        if (message === 0x001d || message === 0x001e) return 0;
         // (WS_EX_CONTROLPARENT, which a popup may carry since window creation accepts it, changes no default.)
         if (!framed && !childWindow && (((style & ~clipStyles) >>> 0) !== popupStyle || (extendedStyle & ~0x10000) !== 0))
             throw new Error("StandardWasm: default window procedure currently supports hidden borderless popups and child windows.");

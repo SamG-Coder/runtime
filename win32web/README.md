@@ -381,3 +381,12 @@ now in the runtime and the hosts:
   drawn without DT_SINGLELINE, and Windows' caption rule (only an overlapped window gets WS_CAPTION; any popup keeps
   its styles). System.Native for browser defines TryConvertSignalCodeToPosixSignal, which pal_process.c needs once an
   app links System.Diagnostics.Process.
+- Later in the round: window regions (`window-region.mjs`: SetWindowRgn/GetWindowRgn, the presenter clips to the
+  region and the mouse passes outside it); GDI+ regions from paths (polygon regions, their bounds and HRGNs; their
+  scan conversion is TO RECORD); GdipSetPenWidth; CompositingQuality (HighQuality/GammaCorrected blend gamma-
+  corrected: translucent pixels under them are a named error, measured by `tools/GdiPlusCompositingQuality`); an
+  unscaled DrawImage under PixelOffsetMode.Half is a plain copy (measured, `tools/GdiPlusHalfOffset`); the tab
+  control measures with the stock SYSTEM_FONT before WM_SETFONT (recorded) and GetTextExtentPoint32W measures that
+  font from `system-font-widths.json` (`tools/SystemFontWidths`); GDI glyphs and metrics for Segoe UI Light and
+  Webdings, Segoe UI at 14, 15, 20 and 24 px (the StandardWasm tools; existing records regenerate identically);
+  DefWindowProc answers WM_FONTCHANGE and WM_TIMECHANGE with 0.

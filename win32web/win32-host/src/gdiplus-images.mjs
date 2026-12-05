@@ -468,11 +468,19 @@ export function createGdiplusImages(context) {
         // Destination rectangle in device space.
         const [x0, y0] = Raster.apply(m, dx, dy), [x1, y1] = Raster.apply(m, dx + dw, dy + dh);
         const shift = pixelShift(graphics);
-        const left = Math.min(x0, x1) + shift, right = Math.max(x0, x1) + shift, top = Math.min(y0, y1) + shift, bottom = Math.max(y0, y1) + shift;
+        let left = Math.min(x0, x1) + shift, right = Math.max(x0, x1) + shift, top = Math.min(y0, y1) + shift, bottom = Math.max(y0, y1) + shift;
         if (x1 < x0 || y1 < y0)
             throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing is not implemented");
         const scaleX = sw / (right - left), scaleY = sh / (bottom - top);
         let identity = scaleX === 1 && scaleY === 1 && Number.isInteger(left) && Number.isInteger(top) && Number.isInteger(sx) && Number.isInteger(sy);
+        // Win32Web (measured on Windows 11 x64 gdiplus.dll by tools/GdiPlusHalfOffset): with PixelOffsetMode Half, an
+        // unscaled draw whose device rectangle before the half-pixel shift is whole-pixel draws the source pixels
+        // unfiltered at that rectangle (source-over), for every interpolation mode and destination format.
+        if (!identity && shift !== 0 && scaleX === 1 && scaleY === 1 && Number.isInteger(left - shift) && Number.isInteger(top - shift) &&
+            Number.isInteger(sx) && Number.isInteger(sy)) {
+            left -= shift; right -= shift; top -= shift; bottom -= shift;
+            identity = true;
+        }
         const mode = graphics.interpolation;
         const nearest = mode === 5;
         const bilinear = mode === 3;   // Default, LowQuality and Bilinear read back as 3

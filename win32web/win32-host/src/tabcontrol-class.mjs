@@ -91,7 +91,10 @@ export function createTabControlClass(context) {
         const tab = stateOf(hwnd), s = style(hwnd);
         if (s & (TCS_BUTTONS | TCS_VERTICAL | TCS_BOTTOM | TCS_OWNERDRAWFIXED))
             throw failTab("TCS_BUTTONS, TCS_VERTICAL, TCS_BOTTOM and TCS_OWNERDRAWFIXED are not implemented");
-        if (!tab.font) throw failTab("measuring tabs in the system font (no WM_SETFONT) is not implemented");
+        // Win32Web (recorded, Windows 11 comctl32 v6, a tab control on a private desktop): before any WM_SETFONT the
+        // control measures as with the stock SYSTEM_FONT (TCM_ADJUSTRECT of one item: 4,25,296,196 for 0,0,300,200,
+        // the same as after WM_SETFONT(SYSTEM_FONT); DEFAULT_GUI_FONT gives 4,22,...).
+        if (!tab.font) tab.font = call("gdi32!GetStockObject", 13);
         return withFrame(frame => {
             const dc = call("gdi32!CreateCompatibleDC", 0);
             try {

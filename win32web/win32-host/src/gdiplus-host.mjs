@@ -213,11 +213,40 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
     function regionBounds(shape, entryName) {
         if (shape.infinite) return [infiniteRect[0], infiniteRect[1], infiniteRect[2] - infiniteRect[0], infiniteRect[3] - infiniteRect[1]];
         if (shape.rect) return [...shape.rect];
-        if (shape.polygons) throw Error("StandardWasm gdiplus!" + entryName + ": bounds of a rotated or sheared region are not implemented");
+        if (shape.polygons) {
+            // Win32Web: a polygon region's bounds from its pixels, sampled as combined regions are (pixel i is inside
+            // when its integer sample point is, regionContains), so integers.
+            const points = shape.polygons.flat();
+            if (!points.length) return [0, 0, 0, 0];
+            const x0 = Math.floor(Math.min(...points.map(p => p[0]))), x1 = Math.ceil(Math.max(...points.map(p => p[0])));
+            const y0 = Math.floor(Math.min(...points.map(p => p[1]))), y1 = Math.ceil(Math.max(...points.map(p => p[1])));
+            if ((x1 - x0) * (y1 - y0) > 4194304)
+                throw Error("StandardWasm gdiplus!" + entryName + ": bounds of a polygon region over 4 megapixels are not implemented");
+            let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+            for (let y = y0; y <= y1; y++)
+                for (let x = x0; x <= x1; x++)
+                    if (regionContains(shape, x, y)) { l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x + 1); b = Math.max(b, y + 1); }
+            return l === Infinity ? [0, 0, 0, 0] : [l, t, r - l, b - t];
+        }
         const pixels = pixelRects(shape.rects);
         if (!pixels.length) return [0, 0, 0, 0];
         const l = Math.min(...pixels.map(r => r[0])), t = Math.min(...pixels.map(r => r[1]));
         return [l, t, Math.max(...pixels.map(r => r[2])) - l, Math.max(...pixels.map(r => r[3])) - t];
+    }
+
+    // A polygon region's pixels as one-row runs [l, t, r, b], from the membership regionBounds samples.
+    function polygonPixelRuns(shape, entryName) {
+        const [x, y, width, height] = regionBounds(shape, entryName);
+        const runs = [];
+        for (let row = y; row < y + height; row++) {
+            let start = null;
+            for (let column = x; column <= x + width; column++) {
+                const inside = column < x + width && regionContains(shape, column, row);
+                if (inside && start === null) start = column;
+                if (!inside && start !== null) { runs.push([start, row, column, row + 1]); start = null; }
+            }
+        }
+        return runs;
     }
 
     function regionEmpty(shape, entryName) {
@@ -760,6 +789,21 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             writeFloat(state, "GdipGetPageScale", out, graphics.pageScale);
             return Ok;
         }),
+        // Win32Web: CompositingQuality (measured on Windows 11 x64 by tools/GdiPlusCompositingQuality): Default,
+        // HighSpeed and AssumeLinear blend as this host does; HighQuality and GammaCorrected blend translucent
+        // pixels gamma-corrected, which is not modelled, so compositing a translucent pixel under them is a
+        // named error (gdiplus-raster.mjs) while opaque drawing is exact. The value reads back as set.
+        GdipSetCompositingQuality: withGraphics("GdipSetCompositingQuality", (state, graphics, quality) => {
+            if (quality < 0 || quality > 4) return InvalidParameter;
+            graphics.compositingQuality = quality;
+            if (graphics.target) graphics.target.gammaCompositing = quality === 2 || quality === 3;
+            return Ok;
+        }),
+        GdipGetCompositingQuality: withGraphics("GdipGetCompositingQuality", (state, graphics, out) => {
+            if ((out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetCompositingQuality", out, graphics.compositingQuality ?? 0);
+            return Ok;
+        }),
         GdipSetSmoothingMode: withGraphics("GdipSetSmoothingMode", (state, graphics, mode) => {
             if (mode === 5) throw Error("StandardWasm gdiplus!GdipSetSmoothingMode: SmoothingModeAntiAlias8x8 is not implemented");
             if (mode < 0 || mode > 4) return InvalidParameter;
@@ -952,6 +996,19 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             pen.brush = { kind: "solid", color: argb >>> 0 };
             return Ok;
         }),
+        // Win32Web: a pen's width, kept as given in the pen's unit (GdipCreatePen1 keeps its width the same way).
+        GdipSetPenWidth: entry("GdipSetPenWidth", (state, handle, width) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen) return InvalidParameter;
+            pen.width = f32(width);
+            return Ok;
+        }),
+        GdipGetPenWidth: entry("GdipGetPenWidth", (state, handle, out) => {
+            const pen = objectOf(handle, "pen");
+            if (!pen || (out >>> 0) === 0) return InvalidParameter;
+            writeFloat(state, "GdipGetPenWidth", out, pen.width);
+            return Ok;
+        }),
         GdipSetPenDashStyle: entry("GdipSetPenDashStyle", (state, handle, style) => {
             const pen = objectOf(handle, "pen");
             // Windows accepts any style from Custom (5) up and keeps the custom dash array for it.
@@ -1130,6 +1187,19 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             writeUint(state, "GdipCreateRegionRect", out, mint({ kind: "region", shape: { rect: [x, y, width, height] } }));
             return Ok;
         }),
+        // Win32Web: a region from a path: its figures, flattened (Bezier tolerance 1/4 pixel, as fills flatten them),
+        // become polygons, the shape transformed regions already use, with their even-odd pixel membership. TO RECORD:
+        // GDI+'s own scan conversion of a path region (curves, edge pixels) is not measured. A winding-fill path,
+        // which the even-odd test cannot express, is a named error.
+        GdipCreateRegionPath: entry("GdipCreateRegionPath", (state, handle, out) => {
+            const path = objectOf(handle, "path");
+            if (!path || (out >>> 0) === 0) return InvalidParameter;
+            if (path.fillMode === 1 && path.figures.length > 0)
+                throw Error("StandardWasm gdiplus!GdipCreateRegionPath: a region from a winding-fill path is not implemented");
+            const polygons = path.figures.filter(f => f.points.length > 0).map(f => Raster.flattenFigure(f).map(([x, y]) => [x, y]));
+            writeUint(state, "GdipCreateRegionPath", out, mint({ kind: "region", shape: { polygons } }));
+            return Ok;
+        }),
         GdipCloneRegion: entry("GdipCloneRegion", (state, handle, out) => {
             const region = objectOf(handle, "region");
             if (!region || (out >>> 0) === 0) return InvalidParameter;
@@ -1198,9 +1268,9 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             if (!region || ((graphicsHandle >>> 0) && !graphics) || (out >>> 0) === 0) return InvalidParameter;
             if (isInfinite(region.shape)) { writeUint(state, "GdipGetRegionHRgn", out, 0); return Ok; }
             const device = graphics ? transformRegion(region.shape, deviceMatrix(graphics)) : region.shape;
-            if (device.polygons) throw Error("StandardWasm gdiplus!GdipGetRegionHRgn: rotated or sheared regions are not implemented");
-            // Pixel rows of the region, sampled at pixel centers as GDI+ rasterizes it.
-            const rects = pixelRects(rectsOf(device, "GdipGetRegionHRgn"));
+            // Pixel rows of the region, sampled at pixel centers as GDI+ rasterizes it. Win32Web: a polygon region
+            // (a path's, or a rotated one) gives the runs of pixels its membership test includes (regionBounds).
+            const rects = device.polygons ? polygonPixelRuns(device, "GdipGetRegionHRgn") : pixelRects(rectsOf(device, "GdipGetRegionHRgn"));
             const make = gdi.registry["gdi32!CreateRectRgn"], combine = gdi.registry["gdi32!CombineRgn"];
             const hrgn = make(state, 0, 0, 0, 0);
             for (const [l, t, r, b] of rects) {

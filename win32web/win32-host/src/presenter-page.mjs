@@ -96,6 +96,10 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         const margin = (window.frameMargin ?? 0) / scale;
         canvas.style.clipPath = margin ? `inset(${margin}px)` : "";
         element.style.filter = margin ? "drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35))" : "";
+        // Win32Web: a window region (SetWindowRgn, window-region.mjs) clips the whole window, frame included.
+        element.style.clipPath = window.region
+            ? "path('" + window.region.map(([l, t, r, b]) => `M${l / scale} ${t / scale}H${r / scale}V${b / scale}H${l / scale}Z`).join("") + "')"
+            : "";
         element.style.overflow = margin ? "visible" : "hidden";
         // With a browser-drawn frame, the close button is an invisible target over the frame's own
         // close box (window-frame.mjs: 34 x 23 pixels, 8 from the top and right edges).

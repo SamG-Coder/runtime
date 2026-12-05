@@ -204,6 +204,35 @@
           "lineSpacing": 2355
         }
       }
+    },
+    "Webdings": {
+      "name": "Webdings",
+      "styles": {
+        "0": {
+          "emHeight": 2048,
+          "cellAscent": 1638,
+          "cellDescent": 410,
+          "lineSpacing": 2048
+        },
+        "1": {
+          "emHeight": 2048,
+          "cellAscent": 1638,
+          "cellDescent": 410,
+          "lineSpacing": 2048
+        },
+        "2": {
+          "emHeight": 2048,
+          "cellAscent": 1638,
+          "cellDescent": 410,
+          "lineSpacing": 2048
+        },
+        "3": {
+          "emHeight": 2048,
+          "cellAscent": 1638,
+          "cellDescent": 410,
+          "lineSpacing": 2048
+        }
+      }
     }
   }
 }

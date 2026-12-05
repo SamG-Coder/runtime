@@ -1,5 +1,6 @@
 import { layeredAttributes } from "./window-layered.mjs";
 import { isCloaked } from "./dwm-host.mjs";
+import { windowRegion } from "./window-region.mjs";
 import { sharedWindowSurfaces } from "./window-surfaces.mjs";
 import { undrawnFrameMargin } from "./window-frame.mjs";
 
@@ -35,7 +36,7 @@ export function createWindowManagerAdapter(windows) {
             const frameMargin = !visible || layered?.content ? 0
                 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
             return { visible, outer: geometry?.outer ?? empty, client: geometry?.client ?? empty, frameMargin,
-                alpha: layered?.alpha ?? null, colorKey: layered?.key ?? null };
+                alpha: layered?.alpha ?? null, colorKey: layered?.key ?? null, region: windowRegion(windows, hwnd) };
         },
         // Win32Web: an UpdateLayeredWindow window shows its layered content (window-layered.mjs), not its surface.
         windowSurface: hwnd => !windows.hasWindow(hwnd >>> 0) ? undefined

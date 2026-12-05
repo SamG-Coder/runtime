@@ -33,7 +33,7 @@ export function createPresenterSource({ adapter, post }) {
             const info = adapter.windowInfo(hwnd);
             if (!info) continue;
             windows.push({ hwnd: hwnd >>> 0, visible: !!info.visible, outer: [...info.outer], client: [...info.client], frameMargin: info.frameMargin ?? 0,
-                alpha: info.alpha ?? null, colorKey: info.colorKey ?? null });
+                alpha: info.alpha ?? null, colorKey: info.colorKey ?? null, region: info.region ?? null });
         }
         return windows;
     }
