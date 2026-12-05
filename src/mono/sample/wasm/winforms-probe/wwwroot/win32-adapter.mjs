@@ -30,6 +30,8 @@ const { attachMouseInput } = await import(base + 'mouse-input.mjs');
 const { attachKeyboardInput } = await import(base + 'keyboard-input.mjs');
 const { applyWindowStates } = await import(base + 'window-states.mjs');
 const { createScrollApi } = await import(base + 'scroll-api.mjs');
+const { applyWindowScrollBars } = await import(base + 'window-scrollbars.mjs');
+const { mouseState } = await import(base + 'mouse-input.mjs');
 const { threadMessageQueue } = await import(base + 'window-messages.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
@@ -174,7 +176,17 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
-    Object.assign(registry, createScrollApi(windows));
+    // A window's own scroll bars (WS_VSCROLL/WS_HSCROLL), with the host helpers their painter needs.
+    let barScratch = 0;
+    const helpers = {
+        call: (name, ...args) => registry[name](errors, ...args),
+        withFrame: body => body(barScratch ||= rt.allocPages(1)),
+        writeString: (at, text) => { const v = new DataView(memory.buffer); for (let i = 0; i < text.length; i++) v.setUint16(at + 2 * i, text.charCodeAt(i), true); v.setUint16(at + 2 * text.length, 0, true); return at; },
+        writeRect: (at, rect) => { const v = new DataView(memory.buffer); rect.forEach((x, i) => v.setInt32(at + 4 * i, x, true)); return at; },
+    };
+    const windowBars = applyWindowScrollBars(registry, memory, windows, { gdi, mouse: mouseState(windows),
+        systemMetric: index => registry['user32!GetSystemMetrics'](errors, index), ...helpers });
+    Object.assign(registry, createScrollApi(windows, windowBars));
     // Maximized and minimized windows (win32-host/src/window-states.mjs). A minimized window has no place
     // on the screen, so the page lists it in a taskbar under the desktop; a click posts SC_RESTORE.
     const taskbar = desktop ? document.createElement('div') : null;

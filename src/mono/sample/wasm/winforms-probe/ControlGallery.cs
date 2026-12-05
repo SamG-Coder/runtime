@@ -3,6 +3,7 @@
 // loads each control separately and records how far it got.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -24,6 +25,7 @@ static class ControlGallery
         ["ComboBox"] = () => Fill(new ComboBox { Width = 160 }, "One", "Two", "Three"),
         ["ComboBoxDropDownList"] = () => Select(Fill(new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList }, "One", "Two", "Three")),
         ["ListBox"] = () => Fill(new ListBox { Size = new Size(160, 80) }, "Alpha", "Beta", "Gamma", "Delta"),
+        ["ListBoxLong"] = () => Fill(new ListBox { Size = new Size(160, 80) }, System.Linq.Enumerable.Range(1, 30).Select(i => "Item " + i).ToArray()),
         ["CheckedListBox"] = () => Fill(new CheckedListBox { Size = new Size(160, 80) }, "Alpha", "Beta", "Gamma"),
         ["GroupBox"] = () => new GroupBox { Text = "GroupBox", Size = new Size(180, 80) },
         ["Panel"] = () => new Panel { BorderStyle = BorderStyle.Fixed3D, Size = new Size(160, 60) },

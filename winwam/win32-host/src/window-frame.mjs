@@ -332,7 +332,8 @@ export function createWindowFrame(windows) {
                 if ((style(hwnd) & 0x00f40000) === 0 && (extendedStyle(hwnd) & 0x00020201) === 0) return 0;
                 // WinWAM: a child window whose non-client area is only edges: WS_BORDER, WS_EX_CLIENTEDGE,
                 // WS_EX_STATICEDGE (the insets Stage 494 records).
-                if ((style(hwnd) & 0x40000000) !== 0 && (style(hwnd) & 0x00f40000 & ~0x00800000) === 0 &&
+                // Scroll bars (WS_VSCROLL, WS_HSCROLL) are painted after this by window-scrollbars.mjs.
+                if ((style(hwnd) & 0x40000000) !== 0 && (style(hwnd) & 0x00f40000 & ~0x00800000 & ~0x00300000) === 0 &&
                     (extendedStyle(hwnd) & 0x00000001) === 0) {
                     paintChildEdges(state.memory, hwnd);
                     return 0;

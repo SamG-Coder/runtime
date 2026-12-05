@@ -34,3 +34,4 @@ MenuStrip
 ToolStrip
 StatusStrip
 ToolStripContainer
+ListBoxLong

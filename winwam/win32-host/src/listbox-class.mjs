@@ -83,12 +83,35 @@ export function createListBoxClass(context) {
         return list.itemHeight;
     }
 
-    // Whether the items fit; a list taller than the client area needs the scroll bar, not implemented.
+    // The vertical scroll bar: shown (through SetScrollInfo, which shows or hides a window's bar) when the
+    // items outgrow the client area, with the range the items, the page the whole rows that fit and the
+    // position the top item; the top item is kept within range.
+    const visibleRows = hwnd => Math.max(1, Math.floor(clientSize(hwnd)[1] / itemHeight(hwnd)));
     function requireFits(hwnd) {
         const list = stateOf(hwnd);
-        const [, height] = clientSize(hwnd);
-        if (height > 0 && (list.items.length - list.top) * itemHeight(hwnd) > height && windows.isWindowVisible(hwnd))
-            throw failList("a list taller than its client area (its scroll bar) is not implemented");
+        if (clientSize(hwnd)[1] <= 0) return;
+        const rows = visibleRows(hwnd);
+        list.top = Math.max(0, Math.min(list.top, list.items.length - rows));
+        withFrame(frame => {
+            const overflow = list.items.length > rows;
+            [28, 0x1 | 0x2 | 0x4, 0, overflow ? list.items.length - 1 : 0, overflow ? rows : 0, list.top, 0]
+                .forEach((v, i) => view().setInt32(frame + 4 * i, v, true)); // SCROLLINFO: SIF_RANGE | SIF_PAGE | SIF_POS
+            call("user32!SetScrollInfo", hwnd, 1, frame, 1); // SB_VERT, redraw
+        });
+    }
+    function scrollTo(hwnd, top) {
+        const list = stateOf(hwnd), rows = visibleRows(hwnd);
+        const clamped = Math.max(0, Math.min(top, list.items.length - rows));
+        if (clamped === list.top) return;
+        list.top = clamped;
+        requireFits(hwnd);
+        changed(hwnd);
+    }
+    // Keeps an item in view (keyboard selection).
+    function ensureVisible(hwnd, index) {
+        const list = stateOf(hwnd), rows = visibleRows(hwnd);
+        if (index < list.top) scrollTo(hwnd, index);
+        else if (index >= list.top + rows) scrollTo(hwnd, index - rows + 1);
     }
 
     function paint(hwnd, hdc) {
@@ -189,10 +212,21 @@ export function createListBoxClass(context) {
                 const key = wparam & 0xffff;
                 const target = { [VK.UP]: list.caret - 1, [VK.DOWN]: list.caret + 1, [VK.HOME]: 0, [VK.END]: count - 1 }[key];
                 if (target === undefined) return 0;
-                if (valid(target)) { if (multiple(hwnd)) { list.caret = target; changed(hwnd); } else select(hwnd, target, true); }
+                if (valid(target)) { if (multiple(hwnd)) { list.caret = target; changed(hwnd); } else select(hwnd, target, true); ensureVisible(hwnd, target); }
                 return 0;
             }
             case WM_NCDESTROY: lists.delete(hwnd >>> 0); break;
+            case 0x0115: { // WM_VSCROLL from the list's own bar: SB_LINEUP/DOWN, SB_PAGEUP/DOWN, SB_THUMBTRACK/POSITION, SB_TOP/BOTTOM
+                const code = wparam & 0xffff, rows = visibleRows(hwnd);
+                const target = { 0: list.top - 1, 1: list.top + 1, 2: list.top - rows, 3: list.top + rows, 4: wparam >>> 16, 5: wparam >>> 16, 6: 0, 7: count }[code];
+                if (target !== undefined) scrollTo(hwnd, target);
+                return 0;
+            }
+            case 0x020a: { // WM_MOUSEWHEEL: SPI_GETWHEELSCROLLLINES (3, recorded) rows per notch
+                const notches = (wparam >> 16) / 120;
+                scrollTo(hwnd, list.top - Math.trunc(notches * 3));
+                return 0;
+            }
 
             case LB.ADDSTRING: return insert(hwnd, -1, lparam);
             case LB.INSERTSTRING: return insert(hwnd, wparam | 0, lparam);
@@ -201,10 +235,11 @@ export function createListBoxClass(context) {
                 if (!valid(index)) return LB_ERR;
                 list.items.splice(index, 1);
                 if (list.caret >= list.items.length) list.caret = list.items.length - 1;
+                requireFits(hwnd);
                 changed(hwnd);
                 return list.items.length;
             }
-            case LB.RESETCONTENT: list.items = []; list.top = 0; list.caret = -1; changed(hwnd); return 0;
+            case LB.RESETCONTENT: list.items = []; list.top = 0; list.caret = -1; requireFits(hwnd); changed(hwnd); return 0;
             case LB.INITSTORAGE: return count;
             case LB.GETCOUNT: return count;
             case LB.GETTEXTLEN: return valid(wparam | 0) ? list.items[wparam | 0].text.length : LB_ERR;

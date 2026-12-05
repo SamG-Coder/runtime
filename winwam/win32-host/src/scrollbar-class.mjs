@@ -32,6 +32,72 @@ const SBP_ARROWBTN = 1, SBP_THUMBBTNHORZ = 2, SBP_THUMBBTNVERT = 3, SBP_LOWERTRA
     SBP_LOWERTRACKVERT = 6, SBP_UPPERTRACKVERT = 7, SBP_GRIPPERHORZ = 8, SBP_GRIPPERVERT = 9;
 const repeatTimer = 0x5c10; // the scroll bar's own timer id for arrow and page repeat
 
+// The layout along a bar of the given length: arrow length, track start and end, and the thumb
+// [start, end] (null when there is none), plus the thumb's travel and the scroll span for dragging.
+export function scrollBarLayout(length, vertical, bar, enabled, systemMetric) {
+    const arrowMetric = vertical ? systemMetric(20) : systemMetric(21); // SM_CYVSCROLL, SM_CXHSCROLL
+    const arrow = length < 2 * arrowMetric ? Math.floor(length / 2) : arrowMetric;
+    const trackStart = arrow, trackEnd = length - arrow, track = trackEnd - trackStart;
+    const range = bar.max - bar.min;
+    const thumbMinimum = vertical ? systemMetric(9) : systemMetric(10); // SM_CYVTHUMB, SM_CXHTHUMB
+    const thumb = bar.page ? Math.max(Math.trunc(bar.page * track / (range + 1)), thumbMinimum) : thumbMinimum;
+    if (range <= 0 || track < thumb || !enabled) return { length, arrow, trackStart, trackEnd, thumb: null };
+    const span = range + 1 - Math.max(bar.page, 1);
+    const at = trackStart + (span > 0 ? Math.trunc((bar.pos - bar.min) * (track - thumb) / span) : 0);
+    return { length, arrow, trackStart, trackEnd, thumb: [at, at + thumb], track: track - thumb, span };
+}
+
+// Draws a scroll bar (the control's client area, or a window's non-client bar) into rect on hdc with the
+// SCROLLBAR theme opened for themeWindow. bar: { pressed, hot } name the part being pressed or hovered.
+export function drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric }, themeWindow, hdc, rect, v, bar, enabled) {
+    const [left, top, right, bottom] = rect;
+    const { length, arrow, trackStart, trackEnd, thumb } = scrollBarLayout(v ? bottom - top : right - left, v, bar, enabled, systemMetric);
+    const box = (from, to) => v ? [left, top + from, right, top + to] : [left + from, top, left + to, bottom];
+    // Arrow states (vsstyle.h ABS_*): up 1-4, down 5-8, left 9-12, right 13-16 as normal, hot, pressed,
+    // disabled; the bar-hover states 17-20 (UPHOVER, DOWNHOVER, LEFTHOVER, RIGHTHOVER) when the pointer is
+    // over the bar but not that arrow.
+    const arrowState = which => {
+        const base = v ? (which === "first" ? 1 : 5) : (which === "first" ? 9 : 13);
+        if (!enabled) return base + 3;
+        if (bar.pressed === which) return base + 2;
+        if (bar.hot === which) return base + 1;
+        if (bar.hot) return (v ? (which === "first" ? 17 : 18) : (which === "first" ? 19 : 20));
+        return base;
+    };
+    const partState = part => !enabled ? 4 : bar.pressed === part ? 3 : bar.hot === part ? 2 : bar.hot ? 5 : 1;
+    withFrame(frame => {
+        const theme = call("uxtheme!OpenThemeData", themeWindow, writeString(frame + 96, "ScrollBar"));
+        if (!theme) throw Error("StandardWasm ScrollBar: painting needs the ScrollBar theme class (visual styles off is not implemented)");
+        try {
+            const draw = (part, state, area) => call("uxtheme!DrawThemeBackground", theme, hdc, part, state, writeRect(frame, area), 0);
+            draw(SBP_ARROWBTN, arrowState("first"), box(0, arrow));
+            draw(SBP_ARROWBTN, arrowState("second"), box(length - arrow, length));
+            const lower = v ? SBP_LOWERTRACKVERT : SBP_LOWERTRACKHORZ, upper = v ? SBP_UPPERTRACKVERT : SBP_UPPERTRACKHORZ;
+            if (!thumb) {
+                if (trackEnd > trackStart) draw(lower, partState("lower"), box(trackStart, trackEnd));
+                return;
+            }
+            if (thumb[0] > trackStart) draw(lower, partState("lower"), box(trackStart, thumb[0]));
+            if (trackEnd > thumb[1]) draw(upper, partState("upper"), box(thumb[1], trackEnd));
+            draw(v ? SBP_THUMBBTNVERT : SBP_THUMBBTNHORZ, partState("thumb"), box(thumb[0], thumb[1]));
+            draw(v ? SBP_GRIPPERVERT : SBP_GRIPPERHORZ, partState("thumb"), box(thumb[0], thumb[1]));
+        } finally {
+            call("uxtheme!CloseThemeData", theme);
+        }
+    });
+}
+
+// Which part of a bar a point along its axis is on: "first"/"second" arrow, "lower"/"upper" track, "thumb".
+export function scrollBarPartAt(layout, along) {
+    const { length, arrow, thumb } = layout;
+    if (along < arrow) return "first";
+    if (along >= length - arrow) return "second";
+    if (!thumb) return "lower";
+    if (along < thumb[0]) return "lower";
+    if (along >= thumb[1]) return "upper";
+    return "thumb";
+}
+
 export function createScrollBarClass(context) {
     const { windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
         parentOf, style, clientSize, systemMetric, cursor } = context;
@@ -47,78 +113,22 @@ export function createScrollBarClass(context) {
     const maxPos = bar => bar.max - Math.max(bar.page - 1, 0);
     const clampPos = bar => { bar.pos = Math.min(Math.max(bar.pos, bar.min), Math.max(bar.min, maxPos(bar))); };
 
-    // The layout along the bar's axis: [arrow length, track start, track end, thumb start, thumb end] or no thumb.
-    function layout(hwnd) {
-        const bar = stateOf(hwnd);
+    const layout = hwnd => {
         const [width, height] = clientSize(hwnd);
-        const length = vertical(hwnd) ? height : width;
-        const arrowMetric = vertical(hwnd) ? systemMetric(20) : systemMetric(21); // SM_CYVSCROLL, SM_CXHSCROLL
-        const arrow = length < 2 * arrowMetric ? Math.floor(length / 2) : arrowMetric;
-        const trackStart = arrow, trackEnd = length - arrow, track = trackEnd - trackStart;
-        const range = bar.max - bar.min;
-        const thumbMinimum = vertical(hwnd) ? systemMetric(9) : systemMetric(10); // SM_CYVTHUMB, SM_CXHTHUMB
-        let thumb = bar.page ? Math.max(Math.trunc(bar.page * track / (range + 1)), thumbMinimum) : thumbMinimum;
-        if (range <= 0 || track < thumb || !windows.isWindowEnabled(hwnd)) return { length, arrow, trackStart, trackEnd, thumb: null };
-        const span = range + 1 - Math.max(bar.page, 1);
-        const at = trackStart + (span > 0 ? Math.trunc((bar.pos - bar.min) * (track - thumb) / span) : 0);
-        return { length, arrow, trackStart, trackEnd, thumb: [at, at + thumb], track: track - thumb, span };
-    }
+        return scrollBarLayout(vertical(hwnd) ? height : width, vertical(hwnd), stateOf(hwnd), windows.isWindowEnabled(hwnd), systemMetric);
+    };
 
     function paint(hwnd, hdc) {
         if (style(hwnd) & (SBS_SIZEBOX | SBS_SIZEGRIP)) throw failBar("SBS_SIZEBOX / SBS_SIZEGRIP is not implemented");
-        const bar = stateOf(hwnd);
-        const v = vertical(hwnd);
         const [width, height] = clientSize(hwnd);
-        const { length, arrow, trackStart, trackEnd, thumb } = layout(hwnd);
-        const box = (from, to) => v ? [0, from, width, to] : [from, 0, to, height];
-        const enabled = windows.isWindowEnabled(hwnd);
-        // Arrow states (vsstyle.h ABS_*): up 1-4, down 5-8, left 9-12, right 13-16 as normal, hot, pressed,
-        // disabled; the bar-hover states 17-20 (UPHOVER, DOWNHOVER, LEFTHOVER, RIGHTHOVER) when the pointer
-        // is over the bar but not that arrow.
-        const arrowState = which => {
-            const base = v ? (which === "first" ? 1 : 5) : (which === "first" ? 9 : 13);
-            if (!enabled) return base + 3;
-            if (bar.pressed === which) return base + 2;
-            if (bar.hot === which) return base + 1;
-            if (bar.hot) return (v ? (which === "first" ? 17 : 18) : (which === "first" ? 19 : 20));
-            return base;
-        };
-        const partState = part => !enabled ? 4 : bar.pressed === part ? 3 : bar.hot === part ? 2 : bar.hot ? 5 : 1;
-        withFrame(frame => {
-            const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 96, "ScrollBar"));
-            if (!theme) throw failBar("painting needs the ScrollBar theme class (visual styles off is not implemented)");
-            try {
-                // The bar's parts are partly transparent (Windows 11's thin tracks), so the parent's background
-                // goes behind them first, as uxtheme-drawn controls do (DrawThemeParentBackground).
-                call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);
-                const draw = (part, state, rect) => call("uxtheme!DrawThemeBackground", theme, hdc, part, state, writeRect(frame, rect), 0);
-                draw(SBP_ARROWBTN, arrowState("first"), box(0, arrow));
-                draw(SBP_ARROWBTN, arrowState("second"), box(length - arrow, length));
-                const lower = v ? SBP_LOWERTRACKVERT : SBP_LOWERTRACKHORZ, upper = v ? SBP_UPPERTRACKVERT : SBP_UPPERTRACKHORZ;
-                if (!thumb) {
-                    if (trackEnd > trackStart) draw(lower, partState("lower"), box(trackStart, trackEnd));
-                    return;
-                }
-                if (thumb[0] > trackStart) draw(lower, partState("lower"), box(trackStart, thumb[0]));
-                if (trackEnd > thumb[1]) draw(upper, partState("upper"), box(thumb[1], trackEnd));
-                draw(v ? SBP_THUMBBTNVERT : SBP_THUMBBTNHORZ, partState("thumb"), box(thumb[0], thumb[1]));
-                draw(v ? SBP_GRIPPERVERT : SBP_GRIPPERHORZ, partState("thumb"), box(thumb[0], thumb[1]));
-            } finally {
-                call("uxtheme!CloseThemeData", theme);
-            }
-        });
+        // The bar's parts are partly transparent (Windows 11's thin tracks), so the parent's background goes
+        // behind them first, as uxtheme-drawn controls do (DrawThemeParentBackground).
+        call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);
+        drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric }, hwnd, hdc, [0, 0, width, height],
+            vertical(hwnd), stateOf(hwnd), windows.isWindowEnabled(hwnd));
     }
 
-    // Which part of the bar a point along its axis is on.
-    function partAt(hwnd, along) {
-        const { length, arrow, thumb } = layout(hwnd);
-        if (along < arrow) return "first";
-        if (along >= length - arrow) return "second";
-        if (!thumb) return "lower";
-        if (along < thumb[0]) return "lower";
-        if (along >= thumb[1]) return "upper";
-        return "thumb";
-    }
+    const partAt = (hwnd, along) => scrollBarPartAt(layout(hwnd), along);
     const scrollCode = part => ({ first: SB_LINEUP, second: SB_LINEDOWN, lower: SB_PAGEUP, upper: SB_PAGEDOWN })[part];
     function notify(hwnd, code, position = 0) {
         const parent = parentOf(hwnd);

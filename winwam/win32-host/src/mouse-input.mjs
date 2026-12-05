@@ -365,6 +365,18 @@ function createMouseState(windows) {
             loop = null;
             return false;
         }
+        if (loop.mode === "custom") {
+            // WinWAM: a loop owned by another host module (window scroll bars): it gets the moves and the
+            // release; capture ends with the release.
+            const current = loop;
+            if (entry.kind === "move") current.handlers.move?.(entry.pt);
+            else if (entry.kind === "up" && entry.button === 0) {
+                loop = null;
+                releaseCapture();
+                current.handlers.up?.(entry.pt);
+            }
+            return false;
+        }
         if (entry.kind === "move" && loop.mode !== "button") stepLoop(entry.pt);
         else if (entry.kind === "up" && entry.button === 0) finishLoop(entry.pt);
         // Other buttons and the wheel are swallowed by the loop.
@@ -659,6 +671,11 @@ function createMouseState(windows) {
         }
         if (!contains(outer, x, y)) return nowhere;
         if (contains(clientRect, x, y)) return client;
+        // WinWAM (documented, TO RECORD): a child window whose non-client area is only edges (WS_BORDER,
+        // WS_EX_CLIENTEDGE, WS_EX_STATICEDGE) answers HTBORDER (18) there; scroll bars are answered before
+        // this by window-scrollbars.mjs.
+        if ((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~0x00800000) === 0 &&
+            (windows.getWindowLong(hwnd, -20, () => {}) & 0x00000001) === 0) return 18;
         if ((windowStyle & nonClientStyles) !== 0 || (windows.getWindowLong(hwnd, -20, () => {}) & 0x00020201) !== 0)
             throw Error("StandardWasm: DefWindowProcW(WM_NCHITTEST) in this non-client frame style is not implemented by this host");
         return client;
@@ -673,6 +690,12 @@ function createMouseState(windows) {
         useSetWindowPosition(fn) { setPosition = fn; },
         setStrictModalLoops(strict) { strictLoops = strict === true; },
         inModalLoop: () => loop !== null,
+        // WinWAM: a modal mouse loop driven by handlers { move([x, y]), up([x, y]) } in screen coordinates,
+        // with the mouse captured to hwnd until the left button comes up (window scroll bars).
+        beginCustomLoop(hwnd, handlers) {
+            setCapture({ system: 0 }, hwnd >>> 0);
+            loop = { mode: "custom", hwnd: hwnd >>> 0, handlers };
+        },
         releaseCapture(state) {
             const previous = getCapture();
             capture = 0;

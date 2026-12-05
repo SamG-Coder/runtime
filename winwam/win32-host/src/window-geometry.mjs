@@ -22,6 +22,7 @@ const noClientSize = 0x0800, noClientMove = 0x1000;
 const supportedFlags = noSize | noMove | noZOrder | noRedraw | noActivate | frameChanged | 0x0100 | 0x0200 | 0x2000;
 const childStyle = 0x40000000, visibleStyle = 0x10000000;
 const borderStyles = 0x00cf0000; // WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+const childFrameStyles = 0x00cc0000; // WS_CAPTION | WS_SYSMENU | WS_THICKFRAME (on a child the other two bits are WS_GROUP, WS_TABSTOP)
 const borderExtendedStyles = 0x00020201; // WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE
 const dialogModalFrame = 0x1;
 // Stage 494 oracle: a child's non-client edge on each side.
@@ -77,7 +78,9 @@ export function createWindowGeometry(windows) {
     // Stage 494: hidden children with WS_BORDER, WS_EX_CLIENTEDGE or WS_EX_STATICEDGE (edgeInset).
     // Stage 632: SetWindowPos may size a visible child in place (visibleChild), as WinForms' AutoSize labels do.
     function requireSupported(entry, hwnd, visibleChild = false) {
-        if (isChild(hwnd) && ((!visibleChild && windows.isWindowVisible(hwnd)) || (style(hwnd) & borderStyles & ~0x00800000) !== 0 ||
+        // WinWAM: for a child only WS_CAPTION, WS_SYSMENU and WS_THICKFRAME make a frame; 0x00020000 and 0x00010000
+        // are WS_GROUP and WS_TABSTOP on a child, not the minimize and maximize boxes.
+        if (isChild(hwnd) && ((!visibleChild && windows.isWindowVisible(hwnd)) || (style(hwnd) & childFrameStyles & ~0x00800000) !== 0 ||
             (extendedStyle(hwnd) & dialogModalFrame) !== 0))
             throw diagnostic(entry, "on a visible or framed child window");
         if (!windows.getWindowGeometry(hwnd)) throw diagnostic(entry, "on a window without geometry");
@@ -285,8 +288,7 @@ export function createWindowGeometry(windows) {
                     // (Stage 494) come off each side of rgrc[0].
                     if (wParam === 0) return undefined;
                     requireSupported("DefWindowProcW(WM_NCCALCSIZE)", hwnd, true); // a visible child sized in place (Stage 632)
-                    if (isChild(hwnd) && (style(hwnd) & 0x00300000) !== 0)
-                        throw diagnostic("DefWindowProcW(WM_NCCALCSIZE)", "for a child window with a scroll bar (WS_VSCROLL or WS_HSCROLL)");
+                    // Scroll bars (WS_VSCROLL, WS_HSCROLL) come off the client after this (window-scrollbars.mjs).
                     const inset = isChild(hwnd) ? edgeInset(style(hwnd), extendedStyle(hwnd)) : 0;
                     if (inset !== 0) {
                         const [l, t, r, b] = readInts(state.memory, lParam >>> 0, 4);
