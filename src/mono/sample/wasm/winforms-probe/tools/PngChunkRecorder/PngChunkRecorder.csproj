@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Records how Windows GDI+ (System.Drawing's Bitmap(Stream)) decodes PNGs carrying colour-management
+       chunks (sRGB, gAMA, cHRM, iCCP). A console program: it opens no windows. Run it outside the repo
+       (the repo's build props interfere) with the output JSON path as its argument. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" Version="9.0.0" />
+  </ItemGroup>
+</Project>

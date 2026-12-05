@@ -24,6 +24,16 @@
 // The snapshot's raw-deflate blobs are decoded with DecompressionStream at load (top-level await).
 
 import snapshot from "./gdiplus-glyphs.json" with { type: "json" };
+// Win32Web: AntiAliasGridFit ("gray") glyphs, recorded the same way (tools/GdiPlusGlyphsGray): each character's
+// ANTIALIASED_QUALITY advance and its grey levels (0..full) drawn alone through an HDC-backed Graphics. Where glyphs
+// overlap the larger level wins (measured). A touched pixel is GDI+'s premultiplied source-over with alpha
+// e = round(brush alpha x the level's coverage), the coverage being 255 less the level's black-on-white value (the
+// recording checks this against every text/destination pair at every level, and translucent brushes over DCs and bitmaps). Some faces (Segoe UI) sit at quarter pixels vertically: the origin's y rounds to the nearest 1/4 and such a
+// record holds each glyph at the 4 phases (0, 1/4, 1/2, 3/4); x rounds to whole pixels. A record has its own code
+// ranges (symbol faces: arrows and shapes) and lists the fractional pixel sizes the recording verified to draw exactly
+// as its whole-pixel size (not every nearby size does); a few fractional sizes that do not are recorded in their own
+// right (placed with the rounded size's GDI advances, verified the same way).
+import graySnapshot from "./gdiplus-glyphs-gray.json" with { type: "json" };
 
 const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 async function inflate(base64) {
@@ -38,21 +48,25 @@ for (const [first, last] of snapshot.ranges) for (let code = first; code <= last
 
 // Glyph blobs: int8 left, int8 top (from the rounded drawing origin), uint8 width, uint8 height,
 // then `channels` bytes per pixel (mono: ink 0/1; ClearType: red, green, blue levels 0..6).
-function parseGlyphs(data, channels, name) {
-    const glyphs = new Map();
+function parseGlyphs(data, channels, name, phases = 1, codes = codePoints) {
+    const all = [];
     let at = 0;
-    for (const code of codePoints) {
+    for (let phase = 0; phase < phases; phase++) {
+    const glyphs = new Map();
+    all.push(glyphs);
+    for (const code of codes) {
         const left = data[at] << 24 >> 24, top = data[at + 1] << 24 >> 24, width = data[at + 2], height = data[at + 3];
         at += 4;
         glyphs.set(code, { left, top, width, height, pixels: data.subarray(at, at + width * height * channels) });
         at += width * height * channels;
     }
+    }
     if (at !== data.length) throw Error("StandardWasm: gdiplus-glyphs.json record " + name + " is malformed");
-    return glyphs;
+    return phases === 1 ? all[0] : all;
 }
-const widthMap = base64 => new Map(codePoints.map((code, i) => [code, decode(base64)[i]]));
+const widthMap = (base64, codes = codePoints) => new Map(codes.map((code, i) => [code, decode(base64)[i]]));
 
-// "face/style/em" -> { mono: { advances, glyphs } | undefined, clearType: { advances, glyphs } | undefined }.
+// "face/style/em" -> { mono, clearType, gray }, each { advances, glyphs, spaces } or undefined.
 // A mode is absent where tools/GdiPlusGlyphs found the model not to hold (its "excluded" list).
 const records = new Map();
 for (const font of snapshot.fonts) {
@@ -63,6 +77,32 @@ for (const font of snapshot.fonts) {
     });
 }
 
+if (graySnapshot.levelValues === undefined)
+    throw Error("StandardWasm: gdiplus-glyphs-gray.json is malformed");
+export const grayFull = graySnapshot.levelValues.length - 1;
+const grayFractional = new Map();   // "face/style/float32 em" -> a verified whole-pixel gray record
+for (const font of graySnapshot.records) {
+    const name = font.face + " style " + font.style + " " + font.em + " px (gray)";
+    const key = font.face + "/" + font.style + "/" + font.em;
+    if (!records.has(key)) records.set(key, {});
+    const phases = font.phases ?? 1;
+    const codes = [];
+    for (const [first, last] of font.ranges ?? snapshot.ranges) for (let code = first; code <= last; code++) codes.push(code);
+    const parsed = parseGlyphs(await inflate(font.gray), 1, name, phases, codes);
+    const byPhase = phases === 1 ? [parsed] : parsed;
+    const record = { advances: widthMap(font.antialiased, codes), glyphs: byPhase[0], byPhase, spaces: font.graySpaces };
+    // A record at a fractional size (recorded in its own right) is found by its float32 size only.
+    if (Number.isInteger(font.em)) records.get(key).gray = record;
+    else grayFractional.set(font.face + "/" + font.style + "/" + Math.fround(font.em), record);
+    for (const fractional of font.fractionalEms ?? []) grayFractional.set(font.face + "/" + font.style + "/" + Math.fround(fractional), record);
+}
+const grayCoverage = graySnapshot.levelValues.map(value => 255 - value);
+const round255 = value => Math.floor((value + 127) / 255);
+// The source-over alpha of grey level 1..full under a brush alpha 0..255.
+export const grayAlpha = (level, brushAlpha) => round255(brushAlpha * grayCoverage[level]);
+// Output channel for source-over alpha 0..255, text 0..255 and destination 0..255.
+export const blendGray = (alpha, text, destination) => round255(text * alpha) + round255(destination * (255 - alpha));
+
 // GDI+'s ClearType blend (decision 0230): output channel for level 0..6, text 0..255 and
 // destination 0..255, delta-coded along the destination. Level 0 is a zero channel of a touched pixel.
 const clearTypeTable = await inflate(snapshot.clearTypeBlend);
@@ -70,9 +110,16 @@ for (let row = 0; row < clearTypeTable.length; row += 256)
     for (let i = row + 1; i < row + 256; i++) clearTypeTable[i] = (clearTypeTable[i] + clearTypeTable[i - 1]) & 0xff;
 export const blendClearType = (level, text, destination) => clearTypeTable[(level * 256 + text) * 256 + destination];
 
-// The captured { advances, glyphs } of a mode ("mono" or "clearType") for a face, style (0..3) and
+// The captured { advances, glyphs } of a mode ("mono", "clearType" or "gray") for a face, style (0..3) and
 // integer em size, or undefined.
 export const glyphRecord = (face, style, em, mode) => records.get(face + "/" + style + "/" + em)?.[mode];
+// The record for a float em size: a whole-pixel size (within float32 error), or a fractional size the gray recording
+// verified to draw as its whole-pixel record.
+export function glyphRecordAt(face, style, em, mode) {
+    const ppem = Math.round(em);
+    if (Math.abs(em - ppem) < 1e-4) return glyphRecord(face, style, ppem, mode);
+    return mode === "gray" ? grayFractional.get(face + "/" + style + "/" + Math.fround(em)) : undefined;
+}
 
 // Pen offsets (pixels from the first glyph) for `codes`, or null where the model declines.
 // idealUnits[i] is the character's ideal advance in design units (tracked when not typographic).
@@ -167,4 +214,33 @@ export function lineClearType(codes, record, pen, x, y) {
             }
     });
     return { left, top, width, height, levels, touched };
+}
+
+// Grey levels for glyphs at pen offsets from device origin x and y (a float: rounded to the nearest 1/4 where the record
+// has vertical phases, else to the pixel, halves up): overlapping glyphs keep the larger level.
+// Returns { left, top, width, height, levels (1 per pixel, 0 untouched) }.
+export function lineGray(codes, phased, pen, x, fy) {
+    const quarter = Math.floor(4 * fy + 0.5), single = phased.byPhase.length === 1;
+    const y = single ? Math.floor(fy + 0.5) : quarter >> 2;
+    const record = { glyphs: phased.byPhase[single ? 0 : quarter & 3] };
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    codes.forEach((code, i) => {
+        const glyph = record.glyphs.get(code);
+        if (!glyph.width) return;
+        left = Math.min(left, x + pen[i] + glyph.left); top = Math.min(top, y + glyph.top);
+        right = Math.max(right, x + pen[i] + glyph.left + glyph.width); bottom = Math.max(bottom, y + glyph.top + glyph.height);
+    });
+    if (left === Infinity) return { left: 0, top: 0, width: 0, height: 0, levels: new Uint8Array(0) };
+    const width = right - left, height = bottom - top, levels = new Uint8Array(width * height);
+    codes.forEach((code, i) => {
+        const glyph = record.glyphs.get(code);
+        for (let gy = 0; gy < glyph.height; gy++)
+            for (let gx = 0; gx < glyph.width; gx++) {
+                const level = glyph.pixels[gy * glyph.width + gx];
+                if (!level) continue;
+                const to = (y + glyph.top + gy - top) * width + x + pen[i] + glyph.left + gx - left;
+                levels[to] = Math.max(levels[to], level);
+            }
+    });
+    return { left, top, width, height, levels };
 }

@@ -17,7 +17,7 @@ EM_JS(int32_t, h_USER32_dll_6, (int32_t a0), { return globalThis.win32Host.call(
 int32_t Win32Web_USER32_DLL_BlockInput(int32_t a0) { return h_USER32_dll_6(a0); }
 EM_JS(int32_t, h_USER32_dll_7, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("USER32.dll", "CallNextHookEx", [a0, a1, a2, a3]); });
 int32_t Win32Web_USER32_DLL_CallNextHookEx(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_USER32_dll_7(a0, a1, a2, a3); }
-EM_JS(int32_t, h_USER32_dll_8, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("USER32.dll", "CallWindowProc", [a0, a1, a2, a3, a4]); });
+EM_JS(int32_t, h_USER32_dll_8, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("USER32.dll", "CallWindowProc", [a0, a1, a2, a3, a4], ["CallWindowProcW", "CallWindowProc"]); });
 int32_t Win32Web_USER32_DLL_CallWindowProc(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4) { return h_USER32_dll_8(a0, a1, a2, a3, a4); }
 // CallWindowProcW: hand-written (Win32Web_USER32_DLL_CallWindowProcW), see --native.
 EM_JS(int32_t, h_USER32_dll_10, (int32_t a0, const int32_t* a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "ChildWindowFromPointEx", [a0, ...HEAP32.subarray(a1 >>> 2, (a1 >>> 2) + 2), a2]); });
@@ -115,9 +115,9 @@ EM_JS(int32_t, h_USER32_dll_56, (int32_t a0), { return globalThis.win32Host.call
 int32_t Win32Web_USER32_DLL_GetCaretPos(int32_t a0) { return h_USER32_dll_56(a0); }
 EM_JS(int32_t, h_USER32_dll_57, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "GetClassInfoW", [a0, a1, a2]); });
 int32_t Win32Web_USER32_DLL_GetClassInfoW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_57(a0, a1, a2); }
-EM_JS(int32_t, h_USER32_dll_58, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetClassLongPtrW", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_58, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetClassLongPtrW", [a0, a1], ["GetClassLongPtrW", "GetClassLongPtrWA"]); });
 int32_t Win32Web_USER32_DLL_GetClassLongPtrW(int32_t a0, int32_t a1) { return h_USER32_dll_58(a0, a1); }
-EM_JS(int32_t, h_USER32_dll_59, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetClassLongW", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_59, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetClassLongW", [a0, a1], ["GetClassLongW", "GetClassLongWA"]); });
 int32_t Win32Web_USER32_DLL_GetClassLongW(int32_t a0, int32_t a1) { return h_USER32_dll_59(a0, a1); }
 EM_JS(int32_t, h_USER32_dll_60, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "GetClassNameW", [a0, a1, a2]); });
 int32_t Win32Web_USER32_DLL_GetClassNameW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_60(a0, a1, a2); }
@@ -217,13 +217,13 @@ EM_JS(int32_t, h_USER32_dll_107, (int32_t a0, int32_t a1), { return globalThis.w
 int32_t Win32Web_USER32_DLL_GetWindowDisplayAffinity(int32_t a0, int32_t a1) { return h_USER32_dll_107(a0, a1); }
 EM_JS(int32_t, h_USER32_dll_108, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "GetWindowDpiAwarenessContext", [a0]); });
 int32_t Win32Web_USER32_DLL_GetWindowDpiAwarenessContext(int32_t a0) { return h_USER32_dll_108(a0); }
-EM_JS(int32_t, h_USER32_dll_109, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLong", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_109, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLong", [a0, a1], ["GetWindowLong", "GetWindowLongA"]); });
 int32_t Win32Web_USER32_DLL_GetWindowLong(int32_t a0, int32_t a1) { return h_USER32_dll_109(a0, a1); }
-EM_JS(int32_t, h_USER32_dll_110, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongPtr", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_110, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongPtr", [a0, a1], ["GetWindowLongPtr", "GetWindowLongPtrA"]); });
 int32_t Win32Web_USER32_DLL_GetWindowLongPtr(int32_t a0, int32_t a1) { return h_USER32_dll_110(a0, a1); }
-EM_JS(int32_t, h_USER32_dll_111, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongPtrW", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_111, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongPtrW", [a0, a1], ["GetWindowLongPtrW", "GetWindowLongPtrWA"]); });
 int32_t Win32Web_USER32_DLL_GetWindowLongPtrW(int32_t a0, int32_t a1) { return h_USER32_dll_111(a0, a1); }
-EM_JS(int32_t, h_USER32_dll_112, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongW", [a0, a1]); });
+EM_JS(int32_t, h_USER32_dll_112, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowLongW", [a0, a1], ["GetWindowLongW", "GetWindowLongWA"]); });
 int32_t Win32Web_USER32_DLL_GetWindowLongW(int32_t a0, int32_t a1) { return h_USER32_dll_112(a0, a1); }
 EM_JS(int32_t, h_USER32_dll_113, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "GetWindowPlacement", [a0, a1]); });
 int32_t Win32Web_USER32_DLL_GetWindowPlacement(int32_t a0, int32_t a1) { return h_USER32_dll_113(a0, a1); }
@@ -328,9 +328,9 @@ EM_JS(int32_t, h_USER32_dll_163, (int32_t a0), { return globalThis.win32Host.cal
 int32_t Win32Web_USER32_DLL_SetActiveWindow(int32_t a0) { return h_USER32_dll_163(a0); }
 EM_JS(int32_t, h_USER32_dll_164, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "SetCapture", [a0]); });
 int32_t Win32Web_USER32_DLL_SetCapture(int32_t a0) { return h_USER32_dll_164(a0); }
-EM_JS(int32_t, h_USER32_dll_165, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetClassLongPtrW", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_165, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetClassLongPtrW", [a0, a1, a2], ["SetClassLongPtrW", "SetClassLongPtrWA"]); });
 int32_t Win32Web_USER32_DLL_SetClassLongPtrW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_165(a0, a1, a2); }
-EM_JS(int32_t, h_USER32_dll_166, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetClassLongW", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_166, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetClassLongW", [a0, a1, a2], ["SetClassLongW", "SetClassLongWA"]); });
 int32_t Win32Web_USER32_DLL_SetClassLongW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_166(a0, a1, a2); }
 EM_JS(int32_t, h_USER32_dll_167, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "SetCursor", [a0]); });
 int32_t Win32Web_USER32_DLL_SetCursor(int32_t a0) { return h_USER32_dll_167(a0); }
@@ -366,13 +366,13 @@ EM_JS(int32_t, h_USER32_dll_182, (int32_t a0, int32_t a1, int32_t a2, int32_t a3
 int32_t Win32Web_USER32_DLL_SetWinEventHook(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6) { return h_USER32_dll_182(a0, a1, a2, a3, a4, a5, a6); }
 EM_JS(int32_t, h_USER32_dll_183, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "SetWindowDisplayAffinity", [a0, a1]); });
 int32_t Win32Web_USER32_DLL_SetWindowDisplayAffinity(int32_t a0, int32_t a1) { return h_USER32_dll_183(a0, a1); }
-EM_JS(int32_t, h_USER32_dll_184, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLong", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_184, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLong", [a0, a1, a2], ["SetWindowLong", "SetWindowLongA"]); });
 int32_t Win32Web_USER32_DLL_SetWindowLong(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_184(a0, a1, a2); }
-EM_JS(int32_t, h_USER32_dll_185, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongPtr", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_185, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongPtr", [a0, a1, a2], ["SetWindowLongPtr", "SetWindowLongPtrA"]); });
 int32_t Win32Web_USER32_DLL_SetWindowLongPtr(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_185(a0, a1, a2); }
-EM_JS(int32_t, h_USER32_dll_186, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongPtrW", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_186, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongPtrW", [a0, a1, a2], ["SetWindowLongPtrW", "SetWindowLongPtrWA"]); });
 int32_t Win32Web_USER32_DLL_SetWindowLongPtrW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_186(a0, a1, a2); }
-EM_JS(int32_t, h_USER32_dll_187, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongW", [a0, a1, a2]); });
+EM_JS(int32_t, h_USER32_dll_187, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "SetWindowLongW", [a0, a1, a2], ["SetWindowLongW", "SetWindowLongWA"]); });
 int32_t Win32Web_USER32_DLL_SetWindowLongW(int32_t a0, int32_t a1, int32_t a2) { return h_USER32_dll_187(a0, a1, a2); }
 EM_JS(int32_t, h_USER32_dll_188, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "SetWindowPlacement", [a0, a1]); });
 int32_t Win32Web_USER32_DLL_SetWindowPlacement(int32_t a0, int32_t a1) { return h_USER32_dll_188(a0, a1); }

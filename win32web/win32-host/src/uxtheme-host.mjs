@@ -253,6 +253,9 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             return S_OK;
         },
         IsAppThemed() { return appThemed ? 1 : 0; },
+        // Win32Web: IsThemeActive reports whether a visual style is active for the session, not this process
+        // (documented), and Windows 11 always runs one (classic Windows themes are gone), like GetCurrentThemeName.
+        IsThemeActive() { return 1; },
         // STAP_ALLOW_NONCLIENT | STAP_ALLOW_CONTROLS, the Windows default.
         GetThemeAppProperties() { return 3; },
         // Reports the active visual style whether or not this process is themed, as Windows does.

@@ -22,6 +22,7 @@
 // - All drawing happens in MM_TEXT: device = logical - window origin + viewport origin.
 //   Clip regions are kept in device coordinates, as in GDI.
 
+import systemFontWidths from "./system-font-widths.json" with { type: "json" };
 import { createCanvasBackend, createGuestSurface } from "./gdi-backend-canvas.mjs";
 import * as Region from "./gdi-region.mjs";
 import { createClassicDrawing } from "./user32-classic-draw.mjs";
@@ -45,6 +46,15 @@ export const windowsSystemColors = Object.freeze([
 ]);
 
 // The System font's TEXTMETRICW on Windows 11 (the default font of every new DC).
+// The stock System font's recorded character widths (tools/SystemFontWidths), and a code unit's index in them.
+const systemFontIndex = unit => {
+    let base = 0;
+    for (const [first, last] of systemFontWidths.ranges) {
+        if (unit >= first && unit <= last) return base + unit - first;
+        base += last - first + 1;
+    }
+    return -1;
+};
 const systemTextMetric = (() => {
     const bytes = new Uint8Array(textMetricBytes);
     const view = new DataView(bytes.buffer);
@@ -481,6 +491,15 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             return 1;
         },
         SelectObject(state, hdc, handle) { return select(hdc, handle); },
+        // Win32Web: DC layout. This host has no right-to-left layout, so a DC's layout is 0 (left to right):
+        // GetLayout answers 0 (GDI_ERROR for a handle that is not a DC) and SetLayout(0) returns the previous 0;
+        // LAYOUT_RTL or LAYOUT_BITMAPORIENTATIONPRESERVED is a named error.
+        GetLayout(state, hdc) { return dcOf(hdc) ? 0 : 0xffffffff; },
+        SetLayout(state, hdc, layout) {
+            if (!dcOf(hdc)) return 0xffffffff;
+            if ((layout >>> 0) !== 0) throw Error("StandardWasm gdi32!SetLayout: layout 0x" + (layout >>> 0).toString(16) + " (right to left) is not implemented");
+            return 0;
+        },
         GetCurrentObject(state, hdc, type) {
             const dc = dcOf(hdc);
             if (!dc) return 0;
@@ -1008,10 +1027,24 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             const dc = dcOf(hdc);
             if (!dc || count < 0) return 0;
             const { font, description } = fontDescription(dc.state.font);
-            if (font.textMetric) throw Error("StandardWasm gdi32!GetTextExtentPoint32W: measuring the stock " +
-                description.face + " font is not implemented");
             const view = count ? guest(state, "gdi32!GetTextExtentPoint32W", pointer, count * 2) : null;
             const units = Array.from({ length: count }, (_, i) => view.getUint16(2 * i, true));
+            if (font.textMetric) {
+                // Win32Web: the stock System font (SYSTEM_FONT, DEVICE_DEFAULT_FONT), a bitmap font: a string's extent is
+                // the sum of its recorded character widths by tmHeight (system-font-widths.json, tools/SystemFontWidths,
+                // which checks that model on Windows). Characters outside the recorded ranges are a named error.
+                if (description.face !== "System")
+                    throw Error("StandardWasm gdi32!GetTextExtentPoint32W: measuring the stock " + description.face + " font is not implemented");
+                let width = 0;
+                for (const unit of units) {
+                    const index = systemFontIndex(unit);
+                    if (index < 0) throw Error("StandardWasm gdi32!GetTextExtentPoint32W: U+" + unit.toString(16).toUpperCase().padStart(4, "0") +
+                        " in the stock System font is outside system-font-widths.json");
+                    width += systemFontWidths.widths[index];
+                }
+                writeInts(guest(state, "gdi32!GetTextExtentPoint32W", size, 8), count === 0 ? [0, 0] : [width, systemFontWidths.textMetric[0]]);
+                return 1;
+            }
             // An empty string measures 0 x 0, not 0 x tmHeight.
             writeInts(guest(state, "gdi32!GetTextExtentPoint32W", size, 8), count === 0 ? [0, 0] : text.extent(description, units));
             return 1;
@@ -1585,6 +1618,12 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         windowDCDone(hdc) {
             const dc = dcOf(hdc);
             if (dc && !dc.memory) windowDCReleased?.(dc.surface);
+        },
+        // Win32Web: an HRGN's rectangles ([l, t, r, b], canonical bands), or undefined for a handle that is not a
+        // region (SetWindowRgn takes a region's shape this way).
+        regionRects(hrgn) {
+            const region = objectOf(hrgn);
+            return region && region.kind === "region" ? region.region.map(rect => [...rect]) : undefined;
         },
         // Registers the presenter's listener for released window DCs (one listener).
         onWindowDCReleased(listener) { windowDCReleased = listener; },

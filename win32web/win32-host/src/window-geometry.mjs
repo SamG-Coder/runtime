@@ -73,8 +73,8 @@ export function createWindowGeometry(windows) {
     // Stage 445: visible and framed top-level windows move and size (the frame's WM_NCCALCSIZE is
     // window-frame.mjs's). A visible child may be sized in place (Stage 632): its whole client is
     // invalidated, as for a top-level window (decision 0134), and what a shrinking child uncovers is
-    // repainted by its parent. Moving or restacking a visible child would have to carry its pixels, so
-    // it stays a diagnostic, as do framed children.
+    // repainted by its parent. Win32Web: moving or restacking a visible child repaints a superset (its old
+    // rectangle in the parent, then the child); framed children stay a diagnostic.
     // Stage 494: hidden children with WS_BORDER, WS_EX_CLIENTEDGE or WS_EX_STATICEDGE (edgeInset).
     // Stage 632: SetWindowPos may size a visible child in place (visibleChild), as WinForms' AutoSize labels do.
     function requireSupported(entry, hwnd, visibleChild = false) {

@@ -332,6 +332,8 @@ export function compositeMask(target, mask, shade, inClip, fast) {
             } else if (coverage < 256) {
                 pa = (a * coverage + 128) >> 8; pr = (r * coverage + 128) >> 8; pg = (g * coverage + 128) >> 8; pb = (b * coverage + 128) >> 8;
             }
+            if (target.gammaCompositing && pa !== 0 && pa !== 255)
+                throw Error("StandardWasm GDI+: compositing a translucent pixel with CompositingQuality HighQuality or GammaCorrected (gamma-corrected blending) is not implemented");
             const d = pixels[at], inverse = 255 - pa;
             // Each channel saturates at 255: a premultiplied color above its alpha (an
             // ImageAttributes clamp color is taken raw) must not carry into its neighbor.

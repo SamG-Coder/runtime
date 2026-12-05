@@ -1,6 +1,6 @@
 import { sharedWindowSurfaces } from "./window-surfaces.mjs";
 
-export const displayContextImportNames = ["getDC", "getDCEx", "releaseDC", "getDeviceCaps"];
+export const displayContextImportNames = ["getDC", "getDCEx", "getWindowDC", "releaseDC", "getDeviceCaps"];
 
 const bitsPixel = 12, planes = 14, logPixelsX = 88, logPixelsY = 90;
 let nextContext = 0x40000000;
@@ -57,7 +57,8 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
         // clips as the window's WS_CLIPCHILDREN / WS_CLIPSIBLINGS say (GetDC's DC); without it only DCX_CLIPCHILDREN
         // and DCX_CLIPSIBLINGS clip the window's children and siblings, so a DC can draw over them (WinForms draws
         // its splitter feedback that way). DCX_WINDOW on a child gives GetWindowDC's DC. Clip regions
-        // (DCX_INTERSECTRGN, DCX_EXCLUDERGN), DCX_PARENTCLIP and DCX_WINDOW on a top-level window are named errors.
+        // (DCX_INTERSECTRGN, DCX_EXCLUDERGN) and DCX_PARENTCLIP are named errors; DCX_WINDOW on a top-level
+        // window is GetWindowDC's whole-window DC.
         getDCEx(hwnd, region, flags) {
             hwnd >>>= 0;
             flags >>>= 0;
@@ -68,8 +69,8 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
             if (flags & DCX_PARENTCLIP) throw Error("StandardWasm user32!GetDCEx with DCX_PARENTCLIP is not implemented");
             if (hwnd !== 0 && !windows.hasWindow(hwnd)) return 0;
             if (hwnd !== 0 && (flags & DCX_WINDOW)) {
-                if (!(windows.getWindowLong(hwnd, -16, () => {}) & 0x40000000))
-                    throw Error("StandardWasm user32!GetDCEx(DCX_WINDOW) on a top-level window is not implemented");
+                // A top-level window's whole-window DC is GetWindowDC's (documented).
+                if (!(windows.getWindowLong(hwnd, -16, () => {}) & 0x40000000)) return this.getWholeWindowDC(hwnd);
                 return this.getWindowDC(hwnd);
             }
             if (hwnd === 0 || (flags & DCX_USESTYLE)) return this.getDC(hwnd);
@@ -81,6 +82,16 @@ export function createDisplayContexts(windows, windowClassStyle, capabilities, g
             hwnd >>>= 0;
             if (!gdi || !windows.hasWindow(hwnd)) return 0;
             const handle = gdi.acquireWindowDC(surfaces.childFrameDC(hwnd)) >>> 0;
+            contexts.set(handle, hwnd);
+            return handle;
+        },
+        // Win32Web: user32!GetWindowDC, a DC over the whole window (window-surfaces.mjs wholeWindowDC), released
+        // with ReleaseDC. 0 for a window that does not exist (Windows: NULL).
+        getWholeWindowDC(hwnd) {
+            hwnd >>>= 0;
+            if (!windows.hasWindow(hwnd)) return 0;
+            if (!gdi) throw Error("StandardWasm: GetWindowDC needs the GDI host, which this launch did not create");
+            const handle = gdi.acquireWindowDC(surfaces.wholeWindowDC(hwnd)) >>> 0;
             contexts.set(handle, hwnd);
             return handle;
         },
