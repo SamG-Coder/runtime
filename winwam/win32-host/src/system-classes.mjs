@@ -31,6 +31,7 @@
 
 import { systemCursorHandle } from "./window-cursor.mjs";
 import { createEditClass } from "./edit-class.mjs";
+import { createProgressClass } from "./progress-class.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -665,7 +666,10 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         { name: "Static", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: arrow, procedure: staticProcedure },
         // Lane C3, decision 0167 (Stage 521).
         createEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, windowDC, drawBuffered, cursor: systemCursorHandle(32513) })
+            parentOf, idOf, style, clientSize, windowDC, drawBuffered, cursor: systemCursorHandle(32513) }),
+        // WinWAM: comctl32's progress bar (progress-class.mjs).
+        createProgressClass({ windows, call, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            style, clientSize, cursor: arrow })
     ];
     // Connects the launch's native registry for painting.
     classes.useNativeRegistry = registry => { native = registry; };

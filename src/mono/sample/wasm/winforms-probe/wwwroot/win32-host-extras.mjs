@@ -202,6 +202,9 @@ export function applyHostExtras(registry, memory, { display, windows }) {
             throw Error(`WinWAM: DefWindowProcW(${msg === 0x80 ? "WM_SETICON" : "WM_GETICON"}, ${slot}) is not implemented`);
         }
         if (msg === 0x82) iconSlots.delete(hwnd >>> 0); // WM_NCDESTROY: the window's icon slots go with it
+        // WM_SETFONT and WM_GETFONT: DefWindowProc keeps no font (a control that has one handles them
+        // itself), so it ignores WM_SETFONT and answers WM_GETFONT with NULL (the system font).
+        if (msg === 0x30 || msg === 0x31) return 0;
         return defWindowProc(state, hwnd, message, wParam, lParam);
     };
 

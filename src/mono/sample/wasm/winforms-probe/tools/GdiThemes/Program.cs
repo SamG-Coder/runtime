@@ -42,7 +42,7 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
 // WinWAM: classes added below each need their documented parts and states (vsstyle.h): automatic
 // discovery is unreliable (IsThemePartDefined answers FALSE for states that inherit from their part,
 // and TRUE for every part number of some classes).
-var discovered = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW" };
+Model.Relaxed = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW" };
 
 // Property ids (vssym32.h) and the query function that reads each kind.
 int[] enums = Enumerable.Range(4001, 15).ToArray();
@@ -85,7 +85,15 @@ foreach (var (name, parts) in classes)
             // radio buttons) answer property 3 with the image for the DC's DPI, 96 here.
             IntPtr bitmap = IntPtr.Zero;
             int imageProperty = 0;
-            foreach (int property in new[] { 2, 3 })
+            // WinWAM (measured with GetThemeBitmap over property ids): an image-glyph part (GLYPHTYPE 1) keeps
+            // its background under 2 and, when its images are DPI-selected (IMAGESELECTTYPE 2), its 96-DPI
+            // glyph under 3 (120 and 144 DPI under 4 and 5). A DPI-selected part without a glyph draws its
+            // 96-DPI image, 3, even when 2 also answers (HEADER's sort arrow).
+            bool imageGlyph = Native.GetThemeEnumValue(theme, part, state, 4012, out int glyphKind) == 0 && glyphKind == 1;
+            bool dpiSelected = Native.GetThemeEnumValue(theme, part, state, 4013, out int selectKind) == 0 && selectKind == 2;
+            int[] backgroundProperties = !imageGlyph && dpiSelected ? new[] { 3, 2 } : new[] { 2, 3 };
+            if (imageGlyph) backgroundProperties = new[] { 2 };
+            foreach (int property in backgroundProperties)
                 if (Native.GetThemeBitmap(theme, part, state, property, 1, out bitmap) == 0 && bitmap != IntPtr.Zero) { imageProperty = property; break; }
             if (imageProperty != 0)
             {
@@ -98,13 +106,24 @@ foreach (var (name, parts) in classes)
                 record["image"] = image.Index;
                 record["imageProperty"] = imageProperty;
             }
+            // WinWAM: an image glyph (GLYPHTYPE 1) drawn over the background: TMT_GLYPHDIBDATA (8).
+            if (imageGlyph && Native.GetThemeBitmap(theme, part, state, dpiSelected ? 3 : 8, 1, out IntPtr glyphBitmap) == 0 && glyphBitmap != IntPtr.Zero)
+            {
+                if (!images.TryGetValue(glyphBitmap, out var glyph))
+                {
+                    var (width, height, pixels) = target.ReadBitmap(glyphBitmap);
+                    glyph = (images.Count, width, height, pixels);
+                    images[glyphBitmap] = glyph;
+                }
+                record["glyph"] = glyph.Index;
+            }
             // GetThemePartSize with no rectangle: TS_MIN (0), TS_TRUE (1), TS_DRAW (2); null where it fails.
             record["partSize"] = new[] { 0, 1, 2 }.Select(kind => Native.GetThemePartSize(theme, target.Dc, part, state, IntPtr.Zero, kind, out long size) == 0
                 ? new[] { (int)size, (int)(size >> 32) } : null).ToArray();
             stateRecords[state.ToString()] = record;
             if (state > 0)
             {
-                if (!discovered.Contains(name)) Model.Check(target, theme, name, part, state, properties, images, record);
+                if (!Model.Relaxed.Contains(name)) Model.Check(target, theme, name, part, state, properties, images, record);
                 else try { Model.Check(target, theme, name, part, state, properties, images, record); }
                      catch (Exception e) { record["modelMismatch"] = e.Message; }
             }
@@ -133,7 +152,7 @@ foreach (int dpi in new[] { 144 })
         foreach (var (part, states) in parts)
         {
             if (Native.GetThemeEnumValue(theme, part, 0, 4013, out int select) != 0 || select != 2) continue;
-            if (discovered.Contains(name)) continue; // WinWAM: 96-DPI records only for discovered classes, for now
+            if (Model.Relaxed.Contains(name)) continue; // WinWAM: 96-DPI records only for discovered classes, for now
             var stateRecords = new Dictionary<string, object>();
             var baseStates = (Dictionary<string, object>)((Dictionary<string, object>)classRecords[name])[part.ToString()];
             for (int state = 1; state <= states; state++)
@@ -198,6 +217,8 @@ static byte[] Deflate(byte[] data)
 
 static class Model
 {
+    // WinWAM: the classes added for the common controls (see Program's list).
+    public static HashSet<string> Relaxed = new();
     // Checks the nine-grid model for stretchable image backgrounds (BGTYPE imagefile, SIZINGTYPE
     // stretch, vertical layout): DrawThemeBackground must equal it at every probed size.
     public static void Check(Target target, IntPtr theme, string name, int part, int state, Dictionary<string, object> properties,
@@ -220,9 +241,30 @@ static class Model
                 if (sizingType == 2 && (width < sizing[0] + sizing[1] || height < sizing[2] + sizing[3])) continue;
                 // Neither is an EDIT part smaller than its margins: uxtheme draws those differently from
                 // BUTTON's, and the host's EDIT class raises an error for them (decision 0167).
-                if (name == "EDIT" && (width < sizing[0] + sizing[1] || height < sizing[2] + sizing[3])) continue;
+                if ((name == "EDIT" || Relaxed.Contains(name)) && (width < sizing[0] + sizing[1] || height < sizing[2] + sizing[3])) continue;
+                // WinWAM: nor, for the added classes, a true-size image larger than the rectangle (uxtheme
+                // shrinks it with a rule the host does not model; the host refuses it).
+                if (Relaxed.Contains(name) && sizingType == 0 && (width < image.Width || height < subHeight)) continue;
                 target.Fill(background);
                 int[] drawn = target.DrawBackground(theme, part, state, 3, 4, width, height);
+                // WinWAM: the glyph, at its own size, centred (HALIGN/VALIGN centre, the default) in the part's
+                // rectangle less its CONTENTMARGINS (3602), one sub-image per state like the background.
+                ((int Index, int Width, int Height, int[] Pixels), int, int, int, int)? glyph = null;
+                if (record.TryGetValue("glyph", out object? glyphRecord))
+                {
+                    if (Get(properties, 4005) > 0 && Get(properties, 4005) != 1 || Get(properties, 4006) > 0 && Get(properties, 4006) != 1)
+                        throw new InvalidOperationException($"{name} part {part} state {state}: a glyph that is not centred is not modelled");
+                    var glyphImage = images.Values.First(candidate => candidate.Index == (int)glyphRecord);
+                    int glyphCount = Math.Max(1, Get(properties, 2401));
+                    int glyphHeight = glyphImage.Height / glyphCount;
+                    int[] content = properties.TryGetValue("3602", out object? cm) ? (int[])cm : new[] { 0, 0, 0, 0 };
+                    int innerWidth = width - content[0] - content[1], innerHeight = height - content[2] - content[3];
+                    // A glyph larger than the content area is shrunk or clipped by uxtheme; that is not modelled,
+                    // and the host refuses it (the controls draw these parts well above glyph size).
+                    if (innerWidth < glyphImage.Width || innerHeight < glyphHeight) continue;
+                    glyph = (glyphImage, glyphHeight, Math.Min(state, glyphCount) - 1,
+                        content[0] + (innerWidth - glyphImage.Width) / 2, content[2] + (innerHeight - glyphHeight) / 2);
+                }
                 // A DPI-selected glyph that does not fit falls back to the 96-DPI glyph.
                 var source = image;
                 int sourceHeight = subHeight, sourceIndex = index;
@@ -261,6 +303,9 @@ static class Model
                             }
                         }
                         if (sx is int u && sy is int v) expected = Blend((uint)image.Pixels[(index * subHeight + v) * image.Width + u], background);
+                        if (glyph is var (glyphImage, glyphHeight, glyphIndex, glyphLeft, glyphTop) &&
+                            x >= glyphLeft && x < glyphLeft + glyphImage.Width && y >= glyphTop && y < glyphTop + glyphHeight && x >= 0 && y >= 0 && x < width && y < height)
+                            expected = Blend((uint)glyphImage.Pixels[(glyphIndex * glyphHeight + (y - glyphTop)) * glyphImage.Width + (x - glyphLeft)], expected);
                         uint actual = (uint)drawn[(4 + y) * target.Width + 3 + x];
                         if (expected != actual)
                             throw new InvalidOperationException($"{name} part {part} state {state} (sizing {sizingType}) at {width}x{height}: pixel ({x},{y}) is {actual:x8}, the model gives {expected:x8}.");

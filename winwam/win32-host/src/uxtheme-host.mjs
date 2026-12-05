@@ -168,6 +168,34 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             sample = (x, y) => borderOnly && x >= margins[0] && x < width - margins[1] && y >= margins[2] && y < height - margins[3] ? null
                 : pixel(tileOffset(x, width, image.width, margins[0], margins[1]), tileOffset(y, height, subHeight, margins[2], margins[3]));
         } else throw Error("StandardWasm " + where + ": sizing type " + sizing + " is not implemented");
+        // WinWAM: an image glyph over the background (tools/GdiThemes records it and verifies this model):
+        // the glyph at its own size, one sub-image per state, centred in the rectangle less CONTENTMARGINS.
+        // A glyph that does not fit, or one aligned other than centred, or at another DPI, is not recorded.
+        if (record.glyph !== undefined) {
+            if (theme.dpi !== 96) throw Error("StandardWasm " + where + ": its glyph at " + theme.dpi + " DPI is not recorded");
+            if ((p[4005] ?? 1) !== 1 || (p[4006] ?? 1) !== 1) throw Error("StandardWasm " + where + ": a glyph that is not centred is not recorded");
+            const glyph = images[record.glyph];
+            const glyphCount = Math.max(1, p[IMAGECOUNT] ?? 1), glyphHeight = glyph.height / glyphCount;
+            const glyphIndex = Math.min(Math.max(stateId, 1), glyphCount) - 1;
+            const content = p[3602] ?? [0, 0, 0, 0];
+            const innerWidth = width - content[0] - content[1], innerHeight = height - content[2] - content[3];
+            if (innerWidth < glyph.width || innerHeight < glyphHeight)
+                throw Error("StandardWasm " + where + ": a rectangle smaller than its glyph is not recorded");
+            const gx = content[0] + Math.trunc((innerWidth - glyph.width) / 2), gy = content[2] + Math.trunc((innerHeight - glyphHeight) / 2);
+            const under = sample;
+            const over = (top, bottom) => {
+                if (top === null) return bottom;
+                const alpha = top >>> 24;
+                if (alpha === 255 || bottom === null) return top;
+                const keep = 255 - alpha, mix = shift => ((top >>> shift & 0xff) + Math.floor(((bottom >>> shift & 0xff) * keep + 127) / 255)) & 0xff;
+                return ((mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)) >>> 0;
+            };
+            sample = (x, y) => {
+                const background = under(x, y);
+                if (x < gx || x >= gx + glyph.width || y < gy || y >= gy + glyphHeight) return background;
+                return over(glyph.pixels[(glyphIndex * glyphHeight + y - gy) * glyph.width + x - gx] >>> 0, background);
+            };
+        }
         return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, sample) ? S_OK : E_HANDLE;
     }
 
