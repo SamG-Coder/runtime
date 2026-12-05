@@ -24,6 +24,7 @@
 
 import { createCanvasBackend, createGuestSurface } from "./gdi-backend-canvas.mjs";
 import * as Region from "./gdi-region.mjs";
+import { createClassicDrawing } from "./user32-classic-draw.mjs";
 import { actualFace, createTextHost, describeLogFont, logFontBytes, stockLogFonts, textMetricBytes } from "./text-host.mjs";
 import { blendChannel, blendWindowChannel, channelsOf, decorationOf, glyphSet, maxLevel } from "./gdi-glyphs.mjs";
 import { DT, layoutDrawText } from "./gdi-drawtext.mjs";
@@ -262,6 +263,28 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         const surface = surfaceOf(dc, entry);
         if (kind === "rop2") surface.fillRects(onSurface(dc, rects), pixel, rop);
         else surface.patternBlt(onSurface(dc, rects), pixel, rop);
+    }
+
+    // Win32Web: Rectangle with a geometric pen wider than one pixel (documented; TO RECORD the exact
+    // pixels): PS_INSIDEFRAME keeps the whole frame inside the rectangle; PS_SOLID centres a band of the
+    // pen's width on the one-pixel outline (x = left and x = right - 1, likewise y), floor(width / 2) of it
+    // outside. The four bands do not overlap, so the raster operation applies once per pixel; the brush
+    // fills what the frame leaves inside. Other pen styles are named errors.
+    function wideRectangle(dc, entry, [l, t, r, b], pen) {
+        if (pen.style !== 0 && pen.style !== 6)
+            throw Error("StandardWasm " + entry + ": geometric pen style " + pen.style + " is not implemented");
+        const width = pen.width;
+        const pixel = pixelOf(entry, pen.dcColor ? dc.state.dcPenColor : pen.color);
+        const brush = brushPixel(dc, entry, dc.state.brush);
+        let outer;
+        if (pen.style === 6) outer = [l, t, r, b];
+        else { const out = Math.floor(width / 2); outer = [l - out, t - out, r - 1 - out + width, b - 1 - out + width]; }
+        const [ol, ot, or, ob] = outer;
+        const inner = [Math.min(ol + width, or), Math.min(ot + width, ob), Math.max(or - width, ol), Math.max(ob - width, ot)];
+        if (brush !== null && inner[2] > inner[0] && inner[3] > inner[1]) fillDevice(dc, entry, inner, brush, dc.state.rop2, "rop2");
+        const bands = [[ol, ot, or, inner[1]], [ol, inner[3], or, ob], [ol, inner[1], inner[0], inner[3]], [inner[2], inner[1], or, inner[3]]];
+        for (const band of bands) if (band[2] > band[0] && band[3] > band[1]) fillDevice(dc, entry, band, pixel, dc.state.rop2, "rop2");
+        return 1;
     }
 
     function plotDevice(dc, entry, points, pixel) {
@@ -869,6 +892,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
             if (!dc) return 0;
             const entry = "gdi32!Rectangle";
             const [l, t, r, b] = deviceRect(dc, Math.min(left, right), Math.min(top, bottom), Math.max(left, right), Math.max(top, bottom));
+            const penObject = objectOf(dc.state.pen);
+            if (penObject.width > 1 && penObject.style !== 5) return wideRectangle(dc, entry, [l, t, r, b], penObject);
             const pen = penPixel(dc, entry);
             const brush = brushPixel(dc, entry, dc.state.brush);
             if (pen === null) {
@@ -1334,7 +1359,32 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         return 1;
     }
 
+    // Win32Web: DrawEdge and DrawFrameControl (user32-classic-draw.mjs) fill logical rectangles with system colors.
+    const classic = createClassicDrawing({
+        fill(hdc, [left, top, right, bottom], colorIndex) {
+            const dc = dcOf(hdc);
+            if (right <= left || bottom <= top) return;
+            fillDevice(dc, "user32 classic drawing", deviceRect(dc, left, top, right, bottom),
+                pixelOf("user32 classic drawing", systemColors[colorIndex]), 0xf0, "rop3");
+        }
+    });
+
     const user = {
+        // Both answer FALSE for an unknown DC; BF_ADJUST and DFCS_ADJUSTRECT write the inner rectangle back.
+        DrawEdge(state, hdc, pointer, edge, flags) {
+            if (!dcOf(hdc)) return 0;
+            const view = guest(state, "user32!DrawEdge", pointer, 16);
+            const inner = classic.drawEdge(hdc, readInts(view, 4), edge >>> 0, flags >>> 0);
+            if (flags & 0x2000) writeInts(view, inner);
+            return 1;
+        },
+        DrawFrameControl(state, hdc, pointer, type, flags) {
+            if (!dcOf(hdc)) return 0;
+            const view = guest(state, "user32!DrawFrameControl", pointer, 16);
+            const inner = classic.drawFrameControl(hdc, readInts(view, 4), type >>> 0, flags >>> 0);
+            if (flags & 0x2000) writeInts(view, inner);
+            return 1;
+        },
         FillRect(state, hdc, pointer, brush) {
             const dc = dcOf(hdc);
             if (!dc) return 0;
@@ -1426,6 +1476,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
     return {
         registry,
         fillRectWithBrush,
+        // Win32Web: the classic 50% BTNHIGHLIGHT/BTNFACE checkerboard (a classic scroll bar's track).
+        classicDither: (hdc, rect) => classic.ditherFill(hdc, rect),
         // Decision 0116 handoff. Lane C supplies the window's surface, the DC origin within it and
         // the visible region in DC device coordinates (client area minus clipped children).
         // readable (optional) is what a blit may read from the DC, when that is more than the visible

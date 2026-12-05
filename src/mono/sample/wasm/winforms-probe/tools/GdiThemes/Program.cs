@@ -43,6 +43,9 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
     // calendar (MC_BACKGROUND .. MC_NAVPREV), vsstyle.h's part and state tables.
     ("DATEPICKER", new[] { (1, 3), (2, 4), (3, 4) }),
     ("MONTHCAL", new[] { (1, 0), (2, 0), (3, 0), (4, 0), (5, 6), (6, 7), (7, 7), (8, 5), (9, 5), (10, 4), (11, 4) }),
+    // TOOLTIP (Win32Web): TTP_STANDARD and TTP_STANDARDTITLE (TTSS_NORMAL, TTSS_LINK), TTP_BALLOON and its title, TTP_CLOSE,
+    // TTP_BALLOONSTEM and TTP_WRENCH, for tooltips_class32.
+    ("TOOLTIP", new[] { (1, 2), (2, 2), (3, 2), (4, 1), (5, 3), (6, 6), (7, 3) }),
 };
 // Win32Web: parts whose drawing the model cannot reproduce, recorded as rendered at the sizes the controls draw
 // them at: the scroll-bar arrows and size box at SM_CXVSCROLL x SM_CYVSCROLL (17 x 17 at 96 DPI).
@@ -54,7 +57,7 @@ var RenderedSizes = new Dictionary<(string, int), (int, int)[]>
 // Win32Web: classes added below each need their documented parts and states (vsstyle.h): automatic
 // discovery is unreliable (IsThemePartDefined answers FALSE for states that inherit from their part,
 // and TRUE for every part number of some classes).
-Model.Relaxed = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW", "DATEPICKER", "MONTHCAL" };
+Model.Relaxed = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW", "DATEPICKER", "MONTHCAL", "TOOLTIP" };
 
 // Property ids (vssym32.h) and the query function that reads each kind.
 int[] enums = Enumerable.Range(4001, 15).ToArray();

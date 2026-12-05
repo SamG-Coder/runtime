@@ -193,6 +193,13 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             [[l, t], [r, t], [r, b], [l, b]].map(([x, y]) => Raster.apply(matrix, x, y))) };
     }
 
+    function isVisibleRegion(state, name, handle, graphicsHandle, out, test) {
+        const region = objectOf(handle, "region");
+        if (!region || ((graphicsHandle >>> 0) !== 0 && !objectOf(graphicsHandle, "graphics")) || (out >>> 0) === 0) return InvalidParameter;
+        writeInt(state, name, out, test(region.shape) ? 1 : 0);
+        return Ok;
+    }
+
     function regionContains(shape, x, y) {
         if (shape.infinite) return true;
         if (!shape.polygons) return Region.regionContains(rectsOf(shape, "clip"), x, y);
@@ -1150,6 +1157,21 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             writeInt(state, "GdipIsInfiniteRegion", out, isInfinite(region.shape) ? 1 : 0);
             return Ok;
         }),
+        // Win32Web: whether a world point or rectangle is in the region. A rectangle region holds x when
+        // left <= x < right (Region.IsVisible(PointF)). The Graphics, which may be null, only supplies the
+        // world-to-device transform, applied to the region and the point alike, so it does not change the
+        // answer for the axis-aligned shapes the host keeps. TO RECORD: GDI+'s answer exactly on a rotated edge.
+        GdipIsVisibleRegionPoint: entry("GdipIsVisibleRegionPoint", (state, handle, x, y, graphicsHandle, out) =>
+            isVisibleRegion(state, "GdipIsVisibleRegionPoint", handle, graphicsHandle, out, shape => regionContains(shape, x, y))),
+        GdipIsVisibleRegionPointI: entry("GdipIsVisibleRegionPointI", (state, handle, x, y, graphicsHandle, out) =>
+            isVisibleRegion(state, "GdipIsVisibleRegionPointI", handle, graphicsHandle, out, shape => regionContains(shape, x | 0, y | 0))),
+        // A rectangle is visible when any part of it is in the region.
+        GdipIsVisibleRegionRect: entry("GdipIsVisibleRegionRect", (state, handle, x, y, width, height, graphicsHandle, out) =>
+            isVisibleRegion(state, "GdipIsVisibleRegionRect", handle, graphicsHandle, out,
+                shape => !regionEmpty(combineRegions(shape, { rect: normalized(x, y, width, height) }, 1, "GdipIsVisibleRegionRect"), "GdipIsVisibleRegionRect"))),
+        GdipIsVisibleRegionRectI: entry("GdipIsVisibleRegionRectI", (state, handle, x, y, width, height, graphicsHandle, out) =>
+            isVisibleRegion(state, "GdipIsVisibleRegionRectI", handle, graphicsHandle, out,
+                shape => !regionEmpty(combineRegions(shape, { rect: normalized(x | 0, y | 0, width | 0, height | 0) }, 1, "GdipIsVisibleRegionRectI"), "GdipIsVisibleRegionRectI"))),
         GdipIsEmptyRegion: entry("GdipIsEmptyRegion", (state, handle, graphicsHandle, out) => {
             const region = objectOf(handle, "region");
             if (!region || !objectOf(graphicsHandle, "graphics") || (out >>> 0) === 0) return InvalidParameter;

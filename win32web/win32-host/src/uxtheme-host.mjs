@@ -235,15 +235,17 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             // The first class of the semicolon-separated list that the theme defines.
             const names = readString(state, "uxtheme!OpenThemeData", classList).split(";").map(name => name.trim()).filter(Boolean);
             const windowTheme = windowThemes.get(hwnd >>> 0);
-            // SetWindowTheme(hwnd, L" ", L" ") turns visual styles off for that window.
-            if (windowTheme?.disabled) return 0;
+            // SetWindowTheme(hwnd, L" ", L" ") turns visual styles off for that window, and a launch with
+            // visual styles off (IsAppThemed FALSE) opens no theme at all, as on Windows: the controls fall
+            // back to their classic painting.
+            if (windowTheme?.disabled || !appThemed) return 0;
             return openTheme(names, windowTheme?.subApp, dpi);
         },
         // Windows 10 1703: the same theme for an explicit DPI.
         OpenThemeDataForDpi(state, hwnd, classList, themeDpi) {
             const names = readString(state, "uxtheme!OpenThemeDataForDpi", classList).split(";").map(name => name.trim()).filter(Boolean);
             const windowTheme = windowThemes.get(hwnd >>> 0);
-            if (windowTheme?.disabled) return 0;
+            if (windowTheme?.disabled || !appThemed) return 0;
             return openTheme(names, windowTheme?.subApp, themeDpi);
         },
         CloseThemeData(state, handle) {
@@ -304,6 +306,18 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             const [left, top, right, bottom] = readRect(state, "uxtheme!GetThemeBackgroundContentRect", boundsPointer);
             const out = view(state, "uxtheme!GetThemeBackgroundContentRect", contentPointer, 16);
             [left + l, top + t, right - r, bottom - b].forEach((value, i) => out.setInt32(4 * i, value, true));
+            return S_OK;
+        },
+        // Win32Web (documented): the inverse of GetThemeBackgroundContentRect, the content rectangle grown by
+        // the same margins. TO RECORD: Windows' answer for parts whose image is larger than that.
+        GetThemeBackgroundExtent(state, handle, hdc, part, stateId, contentPointer, extentPointer) {
+            const theme = themeOf(handle);
+            if (!theme) return E_HANDLE;
+            const record = recordOf("GetThemeBackgroundExtent", theme, part, stateId);
+            const [l, r, t, b] = record.properties[CONTENTMARGINS] ?? record.properties[SIZINGMARGINS] ?? [0, 0, 0, 0];
+            const [left, top, right, bottom] = readRect(state, "uxtheme!GetThemeBackgroundExtent", contentPointer);
+            const out = view(state, "uxtheme!GetThemeBackgroundExtent", extentPointer, 16);
+            [left - l, top - t, right + r, bottom + b].forEach((value, i) => out.setInt32(4 * i, value, true));
             return S_OK;
         },
         GetThemeColor(state, handle, part, stateId, property, colorPointer) {

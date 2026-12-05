@@ -37,6 +37,9 @@ const TCN_SELCHANGE = -551, TCN_SELCHANGING = -552, NM_CLICK = -2;
 const TABP_TABITEM = 1, TABP_TABITEMLEFTEDGE = 2, TABP_TOPTABITEM = 5, TABP_TOPTABITEMLEFTEDGE = 6, TABP_PANE = 9;
 const TIS_NORMAL = 1, TIS_HOT = 2, TIS_SELECTED = 3, TIS_DISABLED = 4;
 const VK_LEFT = 0x25, VK_RIGHT = 0x27, COLOR_BTNTEXT = 18;
+const COLOR_HIGHLIGHT = 13, COLOR_BTNFACE = 15, COLOR_BTNSHADOW = 16, COLOR_BTNHIGHLIGHT = 20, COLOR_3DDKSHADOW = 21, COLOR_3DLIGHT = 22;
+const EDGE_RAISED = 0x5, BF_RECT = 0xf, BF_MIDDLE = 0x800, BF_SOFT = 0x1000, TCS_HOTTRACK = 0x40;
+const WM_QUERYUISTATE = 0x0129, UISF_HIDEFOCUS = 0x1;
 const DT_CENTER = 0x1, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_NOPREFIX = 0x800, TRANSPARENT = 1;
 
 export function createTabControlClass(context) {
@@ -123,6 +126,60 @@ export function createTabControlClass(context) {
         return rects.findIndex(rect => inside(rect, x, y));
     }
 
+    // Visual styles off: comctl32 v5's tabs, the documented classic look with Wine's geometry (tab.c
+    // TAB_DrawItem, TAB_DrawBorder; TO RECORD against a Windows oracle). Behind the tabs is the parent's
+    // background, as the themed path draws it (TO RECORD: whether v5 erases it in COLOR_BTNFACE). The pane is
+    // DrawEdge(EDGE_RAISED, BF_RECT | BF_SOFT | BF_MIDDLE) from the tabs' bottom. Each tab is COLOR_BTNFACE
+    // with the soft raised edge on its left, top and right and two-pixel rounded top corners (one corner
+    // pixel each, the left in COLOR_BTNHIGHLIGHT, the right in COLOR_3DDKSHADOW); no bottom edge. The
+    // selected tab, drawn last, is the same shape grown as the themed one (2 pixels left, right and up, 1
+    // down over the pane's top edge, joining it). Labels are centred in COLOR_BTNTEXT (COLOR_HIGHLIGHT for
+    // the hot tab under TCS_HOTTRACK); with focus shown, a focus rectangle 3 pixels inside the selected tab.
+    function paintClassic(hwnd, hdc, frame, rects, paneTop, width, height) {
+        const tab = stateOf(hwnd), s = style(hwnd);
+        const saved = call("gdi32!SaveDC", hdc);
+        try {
+            const sysBrush = index => call("user32!GetSysColorBrush", index);
+            const fill = (rect, index) => { if (rect[2] > rect[0] && rect[3] > rect[1]) call("user32!FillRect", hdc, writeRect(frame, rect), sysBrush(index)); };
+            call("user32!DrawEdge", hdc, writeRect(frame, [0, paneTop, width, height]), EDGE_RAISED, BF_RECT | BF_SOFT | BF_MIDDLE);
+            call("gdi32!SelectObject", hdc, tab.font);
+            call("gdi32!SetBkMode", hdc, TRANSPARENT);
+            const shape = ([l, t, r, b]) => {
+                fill([l + 1, t + 1, r - 1, b], COLOR_BTNFACE);
+                fill([l, t + 2, l + 1, b], COLOR_BTNHIGHLIGHT);          // outer left
+                fill([l + 1, t + 1, l + 2, t + 2], COLOR_BTNHIGHLIGHT);  // the rounded top-left corner
+                fill([l + 2, t, r - 2, t + 1], COLOR_BTNHIGHLIGHT);      // outer top
+                fill([l + 1, t + 2, l + 2, b], COLOR_3DLIGHT);           // inner left (soft)
+                fill([l + 2, t + 1, r - 2, t + 2], COLOR_3DLIGHT);       // inner top (soft)
+                fill([r - 2, t + 2, r - 1, b], COLOR_BTNSHADOW);         // inner right
+                fill([r - 1, t + 2, r, b], COLOR_3DDKSHADOW);            // outer right
+                fill([r - 2, t + 1, r - 1, t + 2], COLOR_3DDKSHADOW);    // the rounded top-right corner
+            };
+            const label = (i, rect) => {
+                const item = tab.items[i];
+                if (!item.text) return;
+                const hot = (s & TCS_HOTTRACK) && i === tab.hot;
+                call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", hot ? COLOR_HIGHLIGHT : COLOR_BTNTEXT));
+                call("user32!DrawTextW", hdc, writeString(frame + 128, item.text), item.text.length, writeRect(frame + 32, rect),
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            };
+            tab.items.forEach((item, i) => {
+                if (i === tab.selected) return;
+                shape(rects[i]);
+                label(i, rects[i]);
+            });
+            if (tab.selected >= 0 && tab.selected < rects.length) {
+                const rect = grown(rects[tab.selected]);
+                shape(rect);
+                label(tab.selected, [rect[0], rect[1], rect[2], rect[3] - 1]);
+                if (tab.focused && !(send(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+                    call("user32!DrawFocusRect", hdc, writeRect(frame, [rect[0] + 3, rect[1] + 3, rect[2] - 3, rect[3] - 3]));
+            }
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
+    }
+
     function paint(hwnd, hdc) {
         const tab = stateOf(hwnd), s = style(hwnd);
         if (s & TCS_TOOLTIPS) throw failTab("tooltips (TCS_TOOLTIPS) are not implemented");
@@ -135,7 +192,7 @@ export function createTabControlClass(context) {
         call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 64, "Tab"));
-            if (!theme) throw failTab("painting needs the Tab theme class (visual styles off is not implemented)");
+            if (!theme) { paintClassic(hwnd, hdc, frame, rects, paneTop, width, height); return; }
             const saved = call("gdi32!SaveDC", hdc);
             try {
                 const draw = (part, state, rect) => call("uxtheme!DrawThemeBackground", theme, hdc, part, state, writeRect(frame, rect), 0);

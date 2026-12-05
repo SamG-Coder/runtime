@@ -116,7 +116,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     registerDesktopSystemModules(libraries);
 
     const registry = { ...windowsScalars, ...windowsClock,
-        ...createPlatformServices({ windows }) };
+        ...createPlatformServices({ windows, callFunction: (pointer, signature, ...args) => libraries.invoke(pointer >>> 0, signature, ...args) }) };
     Object.assign(registry, createUser32Registry(windows, {}));
     Object.assign(registry, createWindowClassQueries(windows));
     windows.useMemory(memory);
@@ -372,9 +372,12 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             if (at !== 0 && at + 28 <= memory.buffer.byteLength) {
                 const hwnd = view().getUint32(at, true), message = view().getUint32(at + 4, true), lParam = view().getInt32(at + 12, true);
                 if (hwnd !== 0 && !(message === 0x113 && lParam !== 0)) direct = windowProcedure(hwnd);
+                // A direct call still passes the window's message observers (comctl32-style subclasses).
+                if (direct) windows.notifyMessageObservers(hwnd, message, view().getUint32(at + 8, true), lParam);
             }
         } else if (entry === 'SendMessageW') {
             if ((args[0] >>> 0) !== 0xffff) direct = windowProcedure(args[0]);
+            if (direct) windows.notifyMessageObservers(args[0], args[1], args[2], args[3]);
         } else if (entry === 'CallWindowProcW') {
             direct = appProcedure(args[0]);
         } else throw Error(`win32Host.target: ${entry} is not a direct-call entry`);

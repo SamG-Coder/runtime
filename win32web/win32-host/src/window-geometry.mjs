@@ -136,13 +136,12 @@ export function createWindowGeometry(windows) {
             const newHeight = requestFlags & noSize ? outer[3] - outer[1] : Math.max(0, requestHeight);
             const moved = left !== outer[0] || top !== outer[1];
             const sized = newWidth !== outer[2] - outer[0] || newHeight !== outer[3] - outer[1];
-            // A visible child that moves or restacks would have to carry its pixels or uncover its siblings,
-            // which is not modelled: only sizing it in place is.
+            // Win32Web: a visible child may move and restack (WinForms' Anchor and Dock layout moves children on
+            // every resize). It does not carry its pixels: the parent repaints the area it left and the child,
+            // with the siblings under its new place, repaints at the new one, before WM_WINDOWPOSCHANGED. That is
+            // a superset of what Windows exposes after SWP_NOCOPYBITS (decision 0134). TO RECORD: the exact
+            // order of the parent's and the child's WM_PAINT against Windows.
             const visibleChild = isChild(hwnd) && windows.isWindowVisible(hwnd);
-            if (visibleChild && (left !== outer[0] || top !== outer[1]))
-                throw diagnostic("SetWindowPos", "moving a visible child window");
-            if (visibleChild && (requestFlags & noZOrder) === 0)
-                throw diagnostic("SetWindowPos", "restacking a visible child window");
             const restacked = (requestFlags & noZOrder) === 0 &&
                 (isChild(hwnd) ? windows.restackChild(hwnd, after >>> 0) : windows.restackTopLevel(hwnd, after >>> 0));
             // A restacked shown top-level window and those it overlaps repaint what changed; the host
@@ -189,6 +188,14 @@ export function createWindowGeometry(windows) {
                     if (uncovered.length !== 0) windows.visibilityPainter?.()?.hidden(hwnd, uncovered);
                     if (!windows.hasWindow(hwnd)) return 1;
                 }
+            }
+            if (visibleChild && (moved || restacked) && (requestFlags & noRedraw) === 0) {
+                const painter = windows.visibilityPainter?.();
+                if (!painter) throw diagnostic("SetWindowPos", "moving a visible child without the window paint host");
+                painter.hidden(hwnd, [screenOuter]);
+                if (!windows.hasWindow(hwnd)) return 1;
+                painter.shown(hwnd);
+                if (!windows.hasWindow(hwnd)) return 1;
             }
             writeInts(memory, frame, [hwnd, after, left, top, newWidth, newHeight, changed]);
             windows.dispatchWindowMessage(hwnd, windowPosChanged, 0, frame);

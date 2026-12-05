@@ -402,7 +402,6 @@ export function createTreeViewClass(context) {
             }, 60);
             const pre = customDraw(CDDS_PREPAINT, null, [0, 0, width, height], {});
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 160, "TreeView"));
-            if (!theme && (s & TVS_HASBUTTONS)) throw failTree("buttons need the TreeView theme class (visual styles off is not implemented)");
             const saved = call("gdi32!SaveDC", hdc);
             try {
                 call("gdi32!SelectObject", hdc, tree.font);
@@ -447,6 +446,20 @@ export function createTreeViewClass(context) {
                                 dotted([x, top, x + 1, bottom + 1]);
                             }
                         }
+                    }
+                    if (!theme && (s & TVS_HASBUTTONS) && hasChildren(item) && (level > 0 || linesAtRoot)) {
+                        // Visual styles off: comctl32 v5's expand box, the documented classic look with Wine's
+                        // drawing (treeview.c TREEVIEW_DrawItemLines; TO RECORD against a Windows oracle): a 9 x 9
+                        // box centred on the item's line, framed in the line colour (TVM_SETLINECOLOR, COLOR_GRAYTEXT
+                        // by default) and filled with the background; inside, a 5-pixel minus in the text colour, and
+                        // for a collapsed item the 5-pixel vertical stroke that makes it a plus.
+                        const centerLine = (s & TVS_HASLINES) ? (centerY + 2) & ~1 : centerY;
+                        const box = [c.center - 4, centerLine - 4, c.center + 5, centerLine + 5];
+                        const solid = (rect, color) => { const b = call("gdi32!CreateSolidBrush", color); call("user32!FillRect", hdc, writeRect(frame, rect), b); call("gdi32!DeleteObject", b); };
+                        solid(box, colorOf(tree.lineColor, COLOR_GRAYTEXT));
+                        solid([box[0] + 1, box[1] + 1, box[2] - 1, box[3] - 1], background);
+                        solid([box[0] + 2, centerLine, box[2] - 2, centerLine + 1], foreground);
+                        if (!expanded(item)) solid([c.center, box[1] + 2, c.center + 1, box[3] - 2], foreground);
                     }
                     if (glyph && hasChildren(item) && (level > 0 || linesAtRoot)) {
                         const centerLine = (s & TVS_HASLINES) ? (centerY + 2) & ~1 : centerY;

@@ -19,7 +19,8 @@ import { threadMessageQueue } from "./window-messages.mjs";
 // direction rules out): how input reaches a window. Per Microsoft's documentation:
 //   - Without capture, the target is the window under the pointer: hidden and disabled children
 //     are skipped (WindowFromPoint), and the deepest window gets WM_NCHITTEST. HTTRANSPARENT passes
-//     the point to the window below it, which in this launch is the parent.
+//     the point to the window below it in the same thread: a lower sibling, the parent, or the next
+//     top-level window down the z-order.
 //   - With capture, every mouse message goes to the capture window in its client coordinates,
 //     without WM_NCHITTEST or WM_SETCURSOR.
 //   - HTCLIENT gives the client messages with client coordinates. Any other hit code gives the
@@ -140,8 +141,10 @@ function createMouseState(windows) {
     }
 
     // The pointer is now over hwnd with hit (hwnd 0: over nothing of this launch).
+    const pointerObservers = [];
     function moveOver(hwnd, hit, position) {
         over = { hwnd, hit };
+        for (const observe of pointerObservers) observe(hwnd, hit, position);
         if (!tracking) return;
         if (!live(tracking.hwnd) || !isOver(tracking.hwnd, tracking.nonClient)) {
             if (tracking.leave && live(tracking.hwnd)) postLeave();
@@ -160,27 +163,30 @@ function createMouseState(windows) {
         const order = windows.zOrder();
         const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y))
             .sort((a, b) => order.indexOf(a) - order.indexOf(b));
-        if (tops.length === 0) return null;
-        let target = tops[0];
-        // A disabled top-level window (an owner while its modal dialog is up) gets no mouse input.
-        if (!windows.isWindowEnabled(target)) return { disabled: target };
-        for (;;) {
-            if (!contains(geometry(target).client, x, y)) break;
-            const children = windows.childWindows(target).filter(child => windows.isWindowVisible(child) &&
-                windows.isWindowEnabled(child) && contains(geometry(child).outer, x, y));
-            if (children.length === 0) break;
-            // Siblings come topmost first (window-state's order), so the first is the one on top.
-            target = children[0];
-        }
-        for (;;) {
-            const hit = send(target, ncHitTest, 0, pack(x, y));
-            if (hit !== transparent) {
-                if (hit === errorHit) throw Error("StandardWasm: mouse input on an HTERROR area is not implemented by this host");
-                return { target, hit };
+        // The deepest window under the point answers WM_NCHITTEST. HTTRANSPARENT (documented) hands the point
+        // to the window beneath it in the launch's one thread: a lower sibling, else the parent, and among
+        // top-level windows the next one down the z-order (a TTF_TRANSPARENT tooltip over its tool).
+        function probe(hwnd) {
+            if (contains(geometry(hwnd).client, x, y)) {
+                // Siblings come topmost first (window-state's order).
+                for (const child of windows.childWindows(hwnd))
+                    if (windows.isWindowVisible(child) && windows.isWindowEnabled(child) && contains(geometry(child).outer, x, y)) {
+                        const found = probe(child);
+                        if (found) return found;
+                    }
             }
-            target = parentOf(target);
-            if (target === 0) return null;
+            const hit = send(hwnd, ncHitTest, 0, pack(x, y));
+            if (hit === transparent) return null;
+            if (hit === errorHit) throw Error("StandardWasm: mouse input on an HTERROR area is not implemented by this host");
+            return { target: hwnd, hit };
         }
+        for (const top of tops) {
+            // A disabled top-level window (an owner while its modal dialog is up) gets no mouse input.
+            if (!windows.isWindowEnabled(top)) return { disabled: top };
+            const found = probe(top);
+            if (found) return found;
+        }
+        return null;
     }
 
     function hasDoubleClicks(hwnd) {
@@ -688,6 +694,10 @@ function createMouseState(windows) {
         // Stage 522: WindowFromPoint is this hit test (recorded: the deepest visible, enabled window under
         // the point gets WM_NCHITTEST; HTTRANSPARENT passes it to the parent; nothing gives NULL).
         windowFromPoint: (x, y) => hitTest(x, y)?.target ?? 0,
+        // Win32Web: system-drawn parts (non-client scroll bars) follow the pointer as Windows' own hover
+        // tracking does, without the application's TrackMouseEvent: fn(hwnd, hit, [x, y]) after each move
+        // (hwnd 0 when the pointer left the launch's windows).
+        observePointer(fn) { pointerObservers.push(fn); },
         // Stage 445: the geometry host's SetWindowPos (user32-host.mjs), and strict mode.
         useSetWindowPosition(fn) { setPosition = fn; },
         setStrictModalLoops(strict) { strictLoops = strict === true; },
@@ -748,12 +758,53 @@ export function createMouseRegistry(windows) {
             view.setInt32(at + 4, y, true);
             return 1;
         },
+        // Win32Web: ClipCursor confines the cursor to a screen rectangle; NULL releases it. The browser's own
+        // pointer cannot be confined, so the host clamps the positions it reports (GetCursorPos and each mouse
+        // message's point) to the rectangle, as Windows keeps the cursor inside it. The rectangle is first
+        // limited to the screen, and an empty one confines the cursor to its top-left point (documented).
+        // TO RECORD: Windows' exact rule for empty and off-screen rectangles. GetClipCursor reports the
+        // rectangle, or the whole screen when none is set.
+        "user32!ClipCursor"(state, pointer) {
+            if ((pointer >>> 0) === 0) { cursorClips.delete(windows); return 1; }
+            const at = access(state, pointer, 16);
+            const view = new DataView(state.memory.buffer);
+            const [left, top, right, bottom] = [0, 4, 8, 12].map(offset => view.getInt32(at + offset, true));
+            const [width, height] = screenSize(windows);
+            const clip = [Math.max(0, left), Math.max(0, top), Math.min(width, right), Math.min(height, bottom)];
+            if (clip[2] <= clip[0]) clip[2] = clip[0] + 1;
+            if (clip[3] <= clip[1]) clip[3] = clip[1] + 1;
+            cursorClips.set(windows, clip);
+            const [x, y] = mouse.queue.cursorPosition();
+            mouse.queue.setCursorPosition(...clipPoint(windows, x, y));
+            return 1;
+        },
+        "user32!GetClipCursor"(state, pointer) {
+            const at = access(state, pointer, 16);
+            const [width, height] = screenSize(windows);
+            const clip = cursorClips.get(windows) ?? [0, 0, width, height];
+            const view = new DataView(state.memory.buffer);
+            clip.forEach((value, index) => view.setInt32(at + 4 * index, value, true));
+            return 1;
+        },
         "user32!GetMessagePos"() {
             const [x, y] = mouse.queue.lastMessagePosition();
             return pack(x, y);
         }
     };
 }
+
+// Win32Web: ClipCursor's rectangle per launch (the windows table), in screen coordinates; absent when free.
+const cursorClips = new WeakMap();
+function screenSize(windows) {
+    const capabilities = windows.displayCapabilities?.();
+    const width = capabilities?.[8], height = capabilities?.[10];
+    if (!Number.isInteger(width) || !Number.isInteger(height)) throw Error("StandardWasm: user32!ClipCursor needs the launch's screen size");
+    return [width, height];
+}
+const clipPoint = (windows, x, y) => {
+    const clip = cursorClips.get(windows);
+    return clip ? [Math.min(Math.max(x, clip[0]), clip[2] - 1), Math.min(Math.max(y, clip[1]), clip[3] - 1)] : [x, y];
+};
 
 // Translates browser pointer and wheel events, already in screen coordinates, into raw mouse
 // input. event: { type, x, y, button, buttons, shiftKey, ctrlKey, timeStamp, deltaX, deltaY, deltaMode }.
@@ -778,7 +829,7 @@ export function createMouseInput(windows) {
         return Number.isInteger(size) && size > 0 ? Math.min(Math.max(value, 0), size - 1) : value;
     }
     function post(kind, event, extra = {}) {
-        const x = onScreen(Math.floor(event.x), 0), y = onScreen(Math.floor(event.y), 1);
+        const [x, y] = clipPoint(windows, onScreen(Math.floor(event.x), 0), onScreen(Math.floor(event.y), 1));
         queue.setCursorPosition(x, y);
         const time = Math.floor(event.timeStamp ?? performance.now());
         queue.postMouseInput({ kind, pt: [x, y], time: time >>> 0, keys: keysOf(event),

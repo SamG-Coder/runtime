@@ -33,6 +33,7 @@ const WS_POPUP = 0x80000000;
 const VK = { RETURN: 0x0d, ESCAPE: 0x1b, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28, F4: 0x73 };
 const COLOR_WINDOWTEXT = 8, COLOR_HIGHLIGHT = 13, COLOR_HIGHLIGHTTEXT = 14, COLOR_GRAYTEXT = 17;
 const TRANSPARENT = 1, textLeft = 2, buttonWidth = 17;
+const COLOR_WINDOW = 5, EDGE_SUNKEN = 0xa, BF_RECT = 0xf, DFC_SCROLL = 3, DFCS_SCROLLCOMBOBOX = 0x5, DFCS_INACTIVE = 0x100, DFCS_PUSHED = 0x200;
 
 // The values a field can show, to size it: names by locale, numbers by their widest value.
 function candidates(field) {
@@ -99,27 +100,50 @@ export function createDateTimePickerClass(context) {
     }
     const buttonRect = hwnd => { const [width, height] = clientSize(hwnd); return [width - buttonWidth, 0, width, height]; };
 
+    // Visual styles off: comctl32 v5's picker, the documented classic look (Wine's datetime.c; TO RECORD
+    // against a Windows oracle): a sunken client edge, DrawEdge(EDGE_SUNKEN, BF_RECT), here drawn over the
+    // client area because this host's picker has no WS_EX_CLIENTEDGE non-client edge; the inside in
+    // COLOR_WINDOW (the MCSC_BACKGROUND default Wine erases with); and the combo-style drop button inside the
+    // edge at the right, DrawFrameControl(DFC_SCROLL, DFCS_SCROLLCOMBOBOX), DFCS_PUSHED while the calendar is
+    // dropped and DFCS_INACTIVE when disabled. Fonts of any height use this button (the v6 calendar glyph is
+    // themed only). Returns the left of the button, the right of the date's area.
+    function paintClassicFrame(hwnd, hdc, frame, width, height, enabled) {
+        const picker = stateOf(hwnd);
+        call("user32!DrawEdge", hdc, writeRect(frame, [0, 0, width, height]), EDGE_SUNKEN, BF_RECT);
+        const inner = [2, 2, width - 2, height - 2];
+        const button = [Math.max(inner[0], inner[2] - buttonWidth), inner[1], inner[2], inner[3]];
+        call("user32!FillRect", hdc, writeRect(frame, [inner[0], inner[1], button[0], inner[3]]), call("user32!GetSysColorBrush", COLOR_WINDOW));
+        call("user32!DrawFrameControl", hdc, writeRect(frame, button), DFC_SCROLL,
+            DFCS_SCROLLCOMBOBOX | (picker.dropDown ? DFCS_PUSHED : 0) | (enabled ? 0 : DFCS_INACTIVE));
+        return button[0];
+    }
+
     function paint(hwnd, hdc) {
         checkStyle(hwnd);
         const picker = stateOf(hwnd), [width, height] = clientSize(hwnd), enabled = windows.isWindowEnabled(hwnd);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 400, "DatePicker"));
-            if (!theme) throw failPicker("painting needs the DatePicker theme class (visual styles off is not implemented)");
             const saved = call("gdi32!SaveDC", hdc);
             try {
                 call("gdi32!SelectObject", hdc, picker.font);
                 call("gdi32!GetTextMetricsW", hdc, frame + 64);
                 const textHeight = view().getInt32(frame + 64, true);
-                if (textHeight < 15) throw failPicker("the drop-down button for fonts under 15 pixels high (a calendar glyph) is not recorded");
-                const draw = (part, stateId, rect) => call("uxtheme!DrawThemeBackground", theme, hdc, part, stateId, writeRect(frame, rect), 0);
-                draw(DP_DATEBORDER, !enabled ? 4 : picker.focused ? 3 : 1, [0, 0, width, height]);
-                const combo = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 400, "ComboBox"));
-                if (!combo) throw failPicker("the drop-down button needs the ComboBox theme class");
-                try { call("uxtheme!DrawThemeBackground", combo, hdc, CP_DROPDOWNBUTTONRIGHT, !enabled ? 4 : picker.dropDown ? 3 : 1, writeRect(frame, buttonRect(hwnd)), 0); }
-                finally { call("uxtheme!CloseThemeData", combo); }
+                // The area the date is drawn in, right of which nothing is: up to the button.
+                let textRight;
+                if (!theme) textRight = paintClassicFrame(hwnd, hdc, frame, width, height, enabled);
+                else {
+                    if (textHeight < 15) throw failPicker("the drop-down button for fonts under 15 pixels high (a calendar glyph) is not recorded");
+                    const draw = (part, stateId, rect) => call("uxtheme!DrawThemeBackground", theme, hdc, part, stateId, writeRect(frame, rect), 0);
+                    draw(DP_DATEBORDER, !enabled ? 4 : picker.focused ? 3 : 1, [0, 0, width, height]);
+                    const combo = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 400, "ComboBox"));
+                    if (!combo) throw failPicker("the drop-down button needs the ComboBox theme class");
+                    try { call("uxtheme!DrawThemeBackground", combo, hdc, CP_DROPDOWNBUTTONRIGHT, !enabled ? 4 : picker.dropDown ? 3 : 1, writeRect(frame, buttonRect(hwnd)), 0); }
+                    finally { call("uxtheme!CloseThemeData", combo); }
+                    textRight = buttonRect(hwnd)[0];
+                }
                 if (!picker.valid) return;
                 const top = Math.trunc((height - textHeight) / 2), parts = layout(hwnd, hdc);
-                call("gdi32!IntersectClipRect", hdc, 0, 0, buttonRect(hwnd)[0], height);
+                call("gdi32!IntersectClipRect", hdc, 0, 0, textRight, height);
                 call("gdi32!SetBkMode", hdc, TRANSPARENT);
                 let fieldIndex = -1;
                 for (const part of parts) {
@@ -137,7 +161,7 @@ export function createDateTimePickerClass(context) {
                 }
             } finally {
                 call("gdi32!RestoreDC", hdc, saved);
-                call("uxtheme!CloseThemeData", theme);
+                if (theme) call("uxtheme!CloseThemeData", theme);
             }
         });
     }

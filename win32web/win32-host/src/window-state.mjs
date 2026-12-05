@@ -73,6 +73,11 @@ export function createWindowState() {
     let memory = null;
     let styleScratch = 0, styleDepth = 0; // SetWindowLongW(GWL_STYLE)'s STYLESTRUCT page
     let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
+    const messageObservers = new Map(); // hwnd -> Set of observers (observeWindowMessages)
+    function notifyObservers(handle, message, wparam, lparam) {
+        const observers = messageObservers.get(handle >>> 0);
+        if (observers) for (const observe of [...observers]) observe(message >>> 0, wparam, lparam);
+    }
     let gdi, classState;
     let displayCapabilities;
     const frames = [];
@@ -583,6 +588,14 @@ export function createWindowState() {
         isMessageOnlyWindow(handle) {
             return windows.get(handle >>> 0)?.attributes.messageOnly === true;
         },
+        // A window that loses its frame also loses WS_EX_WINDOWEDGE, which Windows keeps only with WS_DLGFRAME or
+        // WS_THICKFRAME (documented; Wine's fix_exstyle).
+        setFramedWindow(handle, framed) {
+            const window = windows.get(handle >>> 0);
+            if (!window) return;
+            window.attributes.framed = framed;
+            if (!framed && (window.style & 0x00440000) === 0) window.attributes.extendedStyle = (window.attributes.extendedStyle & ~0x100) | 0;
+        },
         hasFramedWindow(handle) {
             return windows.get(handle >>> 0)?.attributes.framed === true;
         },
@@ -650,7 +663,24 @@ export function createWindowState() {
             if (window) window.title = title;
         },
         dispatchWindowMessage(handle, message, wparam, lparam) {
+            // Win32Web: observers see a window's messages before its procedure, as a comctl32 window subclass
+            // (SetWindowSubclass) does, without replacing the procedure the application sees (a tooltip's
+            // TTF_SUBCLASS tools; tooltip-class.mjs).
+            notifyObservers(handle, message, wparam, lparam);
             return windows.get(handle >>> 0)?.dispatch?.(message, wparam, lparam);
+        },
+        // Runs hwnd's observers for a message; a host that calls a window procedure without
+        // dispatchWindowMessage (the probe's direct calls into the app's own procedures) calls this first.
+        notifyMessageObservers(handle, message, wparam, lparam) {
+            notifyObservers(handle, message, wparam, lparam);
+        },
+        // Adds an observer of hwnd's messages; returns the function that removes it.
+        observeWindowMessages(handle, observer) {
+            const key = handle >>> 0;
+            let observers = messageObservers.get(key);
+            if (!observers) messageObservers.set(key, observers = new Set());
+            observers.add(observer);
+            return () => { observers.delete(observer); if (observers.size === 0) messageObservers.delete(key); };
         },
         isWindowEnabled(handle) {
             const window = windows.get(handle >>> 0);
@@ -965,6 +995,7 @@ const clipStyles = clipSiblingsStyle | 0x02000000; // WS_CLIPSIBLINGS | WS_CLIPC
 const windowEdgeStyle = 0x00000100;
 // Win32Web: also WS_VSCROLL / WS_HSCROLL (0x00300000; window-scrollbars.mjs gives any window its bars, an AutoScroll
 // form's included).
+const classStyleBits = 0xffff; // a window's low style word belongs to its class
 const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle | 0x00300000;
 // Win32Web: also WS_EX_DLGMODALFRAME (1) and WS_EX_TOOLWINDOW (0x80), which window-frame.mjs's frames model
 // (FormBorderStyle.FixedDialog and the tool-window styles).
@@ -1060,6 +1091,9 @@ export function createDefaultWindowProcedure(memory, windows) {
             if (message !== 0x0102 && (wparam & 0xffff) === 0x79) throw new Error("StandardWasm: DefWindowProc's F10 menu key (SC_KEYMENU) is not implemented.");
             return 0;
         }
+        // Win32Web: WM_HSCROLL and WM_VSCROLL are notifications to the window that owns the bar; DefWindowProc
+        // does nothing with them and answers 0 (documented).
+        if (message === 0x0114 || message === 0x0115) return 0;
         // Win32Web: WM_SETREDRAW (documented; Wine's DefWindowProc): FALSE clears WS_VISIBLE without hiding
         // the window, so nothing repaints it, and TRUE sets it again without a repaint (the caller
         // invalidates). TO RECORD: Windows also validates the window and its children on FALSE.
@@ -1104,7 +1138,7 @@ export function createDefaultWindowProcedure(memory, windows) {
             if (message === showWindowMessage) return 0;
         }
         // (WS_EX_CONTROLPARENT, which a popup may carry since window creation accepts it, changes no default.)
-        if (!framed && !childWindow && (((style & ~clipStyles) >>> 0) !== popupStyle || (extendedStyle & ~0x10000) !== 0))
+        if (!framed && !childWindow && (((style & ~clipStyles & ~classStyleBits) >>> 0) !== popupStyle || (extendedStyle & ~0x10080) !== 0))
             throw new Error("StandardWasm: default window procedure currently supports hidden borderless popups and child windows.");
         if (childWindow) throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + " for a child window.");
 
@@ -1215,7 +1249,8 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         // Launches with recorded style-0 track sizes keep the recorded path below.
         if (!messageOnly && (style & (childStyle | popupStyle)) === 0 && trackDefaults === null) style = (style | captionStyle | clipSiblingsStyle) | 0;
         // Stage 520: a borderless popup may clip its siblings and children (window-clipping.mjs).
-        const popup = ((style & ~clipStyles) >>> 0) === popupStyle;
+        // Win32Web: the low word is the window class's own style bits (TTS_*, for example) on any window.
+        let popup = ((style & ~clipStyles & ~classStyleBits) >>> 0) === popupStyle;
         // Stage 494: a WS_CHILD window needs a live parent: none fails with ERROR_TLW_WITH_WSCHILD,
         // an invalid one with ERROR_INVALID_WINDOW_HANDLE. Its hMenu is its control ID.
         const child = !messageOnly && (style & childStyle) !== 0;
@@ -1231,7 +1266,7 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
             owner = parent >>> 0;
             while ((windows.getWindowLong(owner, -16, () => {}) & childStyle) !== 0) owner = windows.getWindowAttributes(owner).parent >>> 0;
         }
-        const framed = (parent === 0 || owned) && (style & captionStyle) === captionStyle && (style & ~supportedFramedStyles) === 0;
+        const framed = (parent === 0 || owned) && (style & captionStyle) === captionStyle && (style & ~supportedFramedStyles & ~classStyleBits) === 0;
         const supportedStyle = messageOnly
             ? (style & (visibleOrChildStyle | popupStyle)) === 0
             : child ? (style & ~supportedChildStyles) === 0
@@ -1326,6 +1361,18 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
                 return 0;
             }
             if (!windows.hasWindow(handle)) return 0;
+            // Win32Web (documented; Wine's tooltips.c): a WM_NCCREATE handler may restyle its window, as the
+            // tooltip turns the overlapped window it was created as into a borderless popup. The window then has
+            // the frame its new styles give: such a window is no longer framed. Other restylings keep the frame
+            // the creation chose (TO RECORD: Windows recomputes the non-client area from the styles at
+            // WM_NCCALCSIZE in every case).
+            if (framed && !popup) {
+                const restyled = windows.getWindowLong(handle, -16, () => {});
+                if (((restyled & ~clipStyles & ~classStyleBits) >>> 0) === popupStyle) {
+                    windows.setFramedWindow(handle, false);
+                    popup = true;
+                }
+            }
             writeInts(memory, rect, outer);
             send(ncCalcSizeMessage, rect);
             if (!windows.hasWindow(handle)) return 0;

@@ -49,7 +49,7 @@ export function scrollBarLayout(length, vertical, bar, enabled, systemMetric) {
 
 // Draws a scroll bar (the control's client area, or a window's non-client bar) into rect on hdc with the
 // SCROLLBAR theme opened for themeWindow. bar: { pressed, hot } name the part being pressed or hovered.
-export function drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric }, themeWindow, hdc, rect, v, bar, enabled) {
+export function drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric, classicDither }, themeWindow, hdc, rect, v, bar, enabled) {
     const [left, top, right, bottom] = rect;
     const { length, arrow, trackStart, trackEnd, thumb } = scrollBarLayout(v ? bottom - top : right - left, v, bar, enabled, systemMetric);
     const box = (from, to) => v ? [left, top + from, right, top + to] : [left + from, top, left + to, bottom];
@@ -67,7 +67,20 @@ export function drawScrollBar({ call, withFrame, writeString, writeRect, systemM
     const partState = part => !enabled ? 4 : bar.pressed === part ? 3 : bar.hot === part ? 2 : bar.hot ? 5 : 1;
     withFrame(frame => {
         const theme = call("uxtheme!OpenThemeData", themeWindow, writeString(frame + 96, "ScrollBar"));
-        if (!theme) throw Error("StandardWasm ScrollBar: painting needs the ScrollBar theme class (visual styles off is not implemented)");
+        if (!theme) {
+            // Win32Web: visual styles off (documented classic look; TO RECORD the pixels): DFC_SCROLL arrow
+            // buttons (flat and pushed while pressed, inactive when disabled), the track as the 50%
+            // BTNHIGHLIGHT/BTNFACE checkerboard (Windows' brush when 3D highlight and window colors match, as
+            // in the default scheme; Windows inverts a pressed track part, TO RECORD) and a raised thumb.
+            if (!classicDither) throw Error("StandardWasm ScrollBar: classic painting needs the GDI host");
+            const arrowFlags = which => (enabled ? 0 : 0x100) | (bar.pressed === which ? 0x4200 : 0);
+            const kinds = v ? [0, 1] : [2, 3]; // DFCS_SCROLLUP/DOWN or LEFT/RIGHT
+            call("user32!DrawFrameControl", hdc, writeRect(frame, box(0, arrow)), 3, kinds[0] | arrowFlags("first"));
+            call("user32!DrawFrameControl", hdc, writeRect(frame, box(length - arrow, length)), 3, kinds[1] | arrowFlags("second"));
+            if (trackEnd > trackStart) classicDither(hdc, box(trackStart, trackEnd));
+            if (thumb) call("user32!DrawEdge", hdc, writeRect(frame, box(thumb[0], thumb[1])), 0x5, 0x80f); // EDGE_RAISED, BF_RECT | BF_MIDDLE
+            return;
+        }
         try {
             const draw = (part, state, area) => call("uxtheme!DrawThemeBackground", theme, hdc, part, state, writeRect(frame, area), 0);
             draw(SBP_ARROWBTN, arrowState("first"), box(0, arrow));
@@ -124,7 +137,7 @@ export function createScrollBarClass(context) {
         // The bar's parts are partly transparent (Windows 11's thin tracks), so the parent's background goes
         // behind them first, as uxtheme-drawn controls do (DrawThemeParentBackground).
         call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);
-        drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric }, hwnd, hdc, [0, 0, width, height],
+        drawScrollBar({ call, withFrame, writeString, writeRect, systemMetric, classicDither: windows.gdi?.()?.classicDither }, hwnd, hdc, [0, 0, width, height],
             vertical(hwnd), stateOf(hwnd), windows.isWindowEnabled(hwnd));
     }
 

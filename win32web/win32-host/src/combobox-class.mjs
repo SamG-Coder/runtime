@@ -26,7 +26,9 @@ const WM_CREATE = 0x0001, WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_SETFOCUS = 0
     WM_ERASEBKGND = 0x0014, WM_SETFONT = 0x0030, WM_GETFONT = 0x0031, WM_GETDLGCODE = 0x0087, WM_NCDESTROY = 0x0082,
     WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_COMMAND = 0x0111, WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201,
     WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_CAPTURECHANGED = 0x0215, WM_PRINTCLIENT = 0x0318,
-    WM_CTLCOLOREDIT = 0x0133;
+    WM_CTLCOLOREDIT = 0x0133, WM_CTLCOLORLISTBOX = 0x0134, WM_CTLCOLORSTATIC = 0x0138;
+const EDGE_SUNKEN = 0xa, BF_RECT = 0xf, DFC_SCROLL = 3, DFCS_SCROLLCOMBOBOX = 0x5, DFCS_INACTIVE = 0x100, DFCS_PUSHED = 0x200;
+const COLOR_BTNFACE = 15, COLOR_GRAYTEXT = 17;
 const CB = { GETEDITSEL: 0x140, LIMITTEXT: 0x141, SETEDITSEL: 0x142, ADDSTRING: 0x143, DELETESTRING: 0x144, GETCOUNT: 0x146,
     GETCURSEL: 0x147, GETLBTEXT: 0x148, GETLBTEXTLEN: 0x149, INSERTSTRING: 0x14a, RESETCONTENT: 0x14b, FINDSTRING: 0x14c,
     SELECTSTRING: 0x14d, SETCURSEL: 0x14e, SHOWDROPDOWN: 0x14f, GETITEMDATA: 0x150, SETITEMDATA: 0x151,
@@ -96,13 +98,51 @@ export function createComboBoxClasses(context) {
         changed(hwnd);
     }
 
+    // Visual styles off: comctl32 v5's combo box, the documented classic look with Wine's geometry (combo.c
+    // CBPaintBorder, CBPaintButton, CBPaintText; TO RECORD against a Windows oracle):
+    //   - a sunken client edge, DrawEdge(EDGE_SUNKEN, BF_RECT), over the client area (the combo moved
+    //     WS_EX_CLIENTEDGE off its extended style at WM_NCCREATE and paints the edge itself);
+    //   - the background inside it in the parent's WM_CTLCOLOREDIT (CBS_DROPDOWN), WM_CTLCOLORLISTBOX
+    //     (CBS_DROPDOWNLIST) or, disabled, WM_CTLCOLORSTATIC brush;
+    //   - the button, SM_CXVSCROLL wide inside the edge at the right: DrawFrameControl(DFC_SCROLL,
+    //     DFCS_SCROLLCOMBOBOX), DFCS_PUSHED while dropped or pressed, DFCS_INACTIVE when disabled;
+    //   - CBS_DROPDOWNLIST's text field, the area left of the button inset by one pixel: focused and closed,
+    //     COLOR_HIGHLIGHT with COLOR_HIGHLIGHTTEXT and a focus rectangle; otherwise the text in the DC colour
+    //     (COLOR_GRAYTEXT when disabled). CBS_DROPDOWN's edit child paints its own field.
+    function paintClassicCombo(hwnd, hdc, frame, width, height, enabled) {
+        const combo = stateOf(hwnd), parent = parentOf(hwnd);
+        call("user32!DrawEdge", hdc, writeRect(frame, [0, 0, width, height]), EDGE_SUNKEN, BF_RECT);
+        const inner = [2, 2, width - 2, height - 2];
+        const button = [Math.max(inner[0], inner[2] - buttonWidth()), inner[1], inner[2], inner[3]];
+        const field = [inner[0], inner[1], button[0], inner[3]];
+        const colorMessage = !enabled ? WM_CTLCOLORSTATIC : combo.edit ? WM_CTLCOLOREDIT : WM_CTLCOLORLISTBOX;
+        const brush = (parent ? send(parent, colorMessage, hdc, hwnd) : 0) || call("user32!GetSysColorBrush", enabled ? COLOR_WINDOW : COLOR_BTNFACE);
+        call("user32!FillRect", hdc, writeRect(frame, field), brush);
+        const pushed = combo.list || combo.pressed;
+        call("user32!DrawFrameControl", hdc, writeRect(frame, button), DFC_SCROLL,
+            DFCS_SCROLLCOMBOBOX | (pushed ? DFCS_PUSHED : 0) | (enabled ? 0 : DFCS_INACTIVE));
+        if (kind(hwnd) !== CBS_DROPDOWNLIST) return;
+        const text = selectedText(combo), area = [field[0] + 1, field[1] + 1, field[2] - 1, field[3] - 1];
+        const highlighted = enabled && combo.focused && !combo.list;
+        if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
+        call("gdi32!SetBkMode", hdc, TRANSPARENT);
+        if (highlighted) call("user32!FillRect", hdc, writeRect(frame, area), call("user32!GetSysColorBrush", COLOR_HIGHLIGHT));
+        if (!enabled) call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", COLOR_GRAYTEXT));
+        else if (highlighted) call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", COLOR_HIGHLIGHTTEXT));
+        // The text one pixel in from the field, vertically centred (Win32Web: Wine draws it at the field's top,
+        // which is centred when the combo has its default height).
+        writeRect(frame + 32, [area[0] + 1, area[1], area[2], area[3]]);
+        call("user32!DrawTextW", hdc, writeString(frame + 64, text), text.length, frame + 32, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        if (highlighted) call("user32!DrawFocusRect", hdc, writeRect(frame, area));
+    }
+
     function paintCombo(hwnd, hdc) {
         const combo = stateOf(hwnd);
         const [width, height] = clientSize(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 160, "ComboBox"));
-            if (!theme) throw failCombo("painting needs the ComboBox theme class (visual styles off is not implemented)");
+            if (!theme) { paintClassicCombo(hwnd, hdc, frame, width, height, enabled); return; }
             try {
                 const state = !enabled ? 4 : combo.list || combo.pressed ? 3 : combo.hotSelf ? 2 : 1;
                 call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);

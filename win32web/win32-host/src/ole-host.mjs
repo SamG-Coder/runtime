@@ -40,10 +40,44 @@ const vectorArrayByref = 0x1000 | 0x2000 | 0x4000;
 // neither a value type nor modelled above (VARIANT, VOID, HRESULT, PTR, SAFEARRAY, ...) is diagnosed.
 const isDefinedVariantType = vt => vt <= 14 || vt >= 16 && vt <= 31 || vt >= 36 && vt <= 38 || vt >= 64 && vt <= 73;
 
-export function createOleRegistry({ apartment = "sta" } = {}) {
+// Win32Web: drag-and-drop targets per window (RegisterDragDrop). HRESULTs from winerror.h.
+const dragDropNotRegistered = 0x80040100 | 0, dragDropAlreadyRegistered = 0x80040101 | 0, dragDropInvalidHwnd = 0x80040102 | 0,
+    eOutOfMemory = 0x8007000e | 0;
+
+export function createOleRegistry({ apartment = "sta", windows, callFunction } = {}) {
     if (apartment !== "sta" && apartment !== "mta") throw new TypeError("The launch apartment must be \"sta\" or \"mta\".");
     let oleInitializations = 0;
+    const dropTargets = new Map(); // hwnd -> IDropTarget*
+    // IUnknown::AddRef (slot 1) and Release (slot 2) through the object's vtable.
+    function unknownCall(state, object, slot) {
+        if (!callFunction) throw new Error("StandardWasm: ole32 drag and drop needs the launch's function-pointer calls");
+        const view = new DataView(state.memory.buffer);
+        const vtable = view.getUint32(object >>> 0, true);
+        return callFunction(view.getUint32(vtable + 4 * slot, true), "stdcall:u32(p32)", object >>> 0);
+    }
     return {
+        // Win32Web: RegisterDragDrop and RevokeDragDrop keep each window's IDropTarget, holding a reference as
+        // Windows does, with Windows' results: E_OUTOFMEMORY before OleInitialize (documented), E_INVALIDARG
+        // for a null target, DRAGDROP_E_INVALIDHWND, _ALREADYREGISTERED and _NOTREGISTERED. Destroying a
+        // window does not revoke it (the application must, as on Windows). Nothing in a launch starts an
+        // OLE drag yet, so a registered target is not called (browser drops are not wired; TO DO, not faked).
+        "ole32!RegisterDragDrop": (state, hwnd, target) => {
+            if (oleInitializations === 0) return eOutOfMemory;
+            if ((target >>> 0) === 0) return eInvalidArg;
+            if (!windows?.hasWindow(hwnd >>> 0)) return dragDropInvalidHwnd;
+            if (dropTargets.has(hwnd >>> 0)) return dragDropAlreadyRegistered;
+            unknownCall(state, target, 1);
+            dropTargets.set(hwnd >>> 0, target >>> 0);
+            return sOk;
+        },
+        "ole32!RevokeDragDrop": (state, hwnd) => {
+            if (!windows?.hasWindow(hwnd >>> 0)) return dragDropInvalidHwnd;
+            const target = dropTargets.get(hwnd >>> 0);
+            if (target === undefined) return dragDropNotRegistered;
+            dropTargets.delete(hwnd >>> 0);
+            unknownCall(state, target, 2);
+            return sOk;
+        },
         "ole32!OleInitialize": (state, reserved) => {
             if ((reserved >>> 0) !== 0) return eInvalidArg;
             if (apartment === "mta") return rpcChangedMode;

@@ -48,6 +48,8 @@ const MCHT = { NOWHERE: 0, TITLE: 0x10000, CALENDAR: 0x20000, TODAYLINK: 0x30000
 const VK = { PRIOR: 0x21, NEXT: 0x22, END: 0x23, HOME: 0x24, LEFT: 0x25, UP: 0x26, RIGHT: 0x27, DOWN: 0x28 };
 const DT_CENTER = 0x1, DT_RIGHT = 0x2, DT_VCENTER = 0x4, DT_SINGLELINE = 0x20, DT_NOPREFIX = 0x800, TRANSPARENT = 1;
 const todayCaption = "Today: ";
+const COLOR_ACTIVECAPTION = 2, COLOR_WINDOW = 5, COLOR_WINDOWTEXT = 8, COLOR_GRAYTEXT = 17;
+const DFC_SCROLL = 3, DFCS_SCROLLLEFT = 0x2, DFCS_SCROLLRIGHT = 0x3;
 
 // The recorded one-month layout at 96 DPI.
 export const monthCalendarSize = [225, 160];
@@ -190,12 +192,75 @@ export function createMonthCalendarClass(context) {
         return { hit: MCHT.NOWHERE };
     }
 
+    // Visual styles off: comctl32 v5's calendar colours and parts, the documented classic look with Wine's
+    // drawing (monthcal.c; TO RECORD against a Windows oracle): COLOR_WINDOW behind everything (MCSC_BACKGROUND,
+    // MCSC_MONTHBK); the title row filled in COLOR_ACTIVECAPTION (MCSC_TITLEBK) with the month and year in
+    // COLOR_WINDOW (MCSC_TITLETEXT) in the bold font; the previous and next buttons as DrawFrameControl
+    // (DFC_SCROLL, DFCS_SCROLLLEFT / DFCS_SCROLLRIGHT); the day names in COLOR_ACTIVECAPTION over a one-pixel
+    // COLOR_WINDOWTEXT (MCSC_TEXT) line; dates in COLOR_WINDOWTEXT, other months' in COLOR_GRAYTEXT
+    // (MCSC_TRAILINGTEXT); the selection filled in COLOR_ACTIVECAPTION with its date in COLOR_WINDOW; today
+    // framed by a one-pixel red (RGB 255, 0, 0) rectangle, and the footer's red sample and "Today: " date in
+    // the bold font. No border, no hot cell.
+    // Win32Web: the geometry is the recorded themed layout (225 x 160), not v5's font-dependent one (TO
+    // RECORD: comctl32 v5's MCM_GETMINREQRECT and cell sizes for the control's font).
+    function paintClassic(hwnd, hdc, frame) {
+        const calendar = fonts(hwnd), s = style(hwnd), [width, height] = monthCalendarSize, [ox, oy] = origin(hwnd);
+        const sys = index => call("user32!GetSysColor", index);
+        const saved = call("gdi32!SaveDC", hdc);
+        call("gdi32!OffsetViewportOrgEx", hdc, ox, oy, 0);
+        try {
+            const fill = (rect, color) => { const brush = call("gdi32!CreateSolidBrush", color); call("user32!FillRect", hdc, writeRect(frame + 16, rect), brush); call("gdi32!DeleteObject", brush); };
+            const frameRect = ([l, t, r, b], color) => { for (const edge of [[l, t, r, t + 1], [l, b - 1, r, b], [l, t, l + 1, b], [r - 1, t, r, b]]) fill(edge, color); };
+            const text = (value, rect, format) => call("user32!DrawTextW", hdc, writeString(frame + 200, value), value.length, writeRect(frame + 32, rect), format | DT_SINGLELINE | DT_NOPREFIX);
+            const red = 0x0000ff;
+            fill([0, 0, width, height], sys(COLOR_WINDOW));
+            fill(layout.title, sys(COLOR_ACTIVECAPTION));
+            call("gdi32!SetBkMode", hdc, TRANSPARENT);
+            call("gdi32!SelectObject", hdc, calendar.bold);
+            call("gdi32!SetTextColor", hdc, sys(COLOR_WINDOW));
+            text(Dates.formatDate(calendar.shown, Dates.yearMonthPicture()), layout.title, DT_CENTER | DT_VCENTER);
+            call("user32!DrawFrameControl", hdc, writeRect(frame, layout.previous), DFC_SCROLL, DFCS_SCROLLLEFT);
+            call("user32!DrawFrameControl", hdc, writeRect(frame, layout.next), DFC_SCROLL, DFCS_SCROLLRIGHT);
+            call("gdi32!SelectObject", hdc, calendar.font);
+            call("gdi32!SetTextColor", hdc, sys(COLOR_ACTIVECAPTION));
+            for (let column = 0; column < 7; column++) {
+                const [l, , r] = cellRect(0, column);
+                const day = (firstDay(calendar) + column) % 7;
+                const name = s & MCS_SHORTDAYSOFWEEK ? Dates.shortestDayName(day) : Dates.abbreviatedDayName(day);
+                text(name, [l, layout.dayRow[1], r, layout.dayRow[3]], DT_CENTER | DT_VCENTER);
+            }
+            fill(layout.splitter, sys(COLOR_WINDOWTEXT));
+            const numberWidth = withFrame(inner => { call("gdi32!GetTextExtentPoint32W", hdc, writeString(inner, "00"), 2, inner + 16); return view().getInt32(inner + 16, true); });
+            for (let row = 0; row < 6; row++) for (let column = 0; column < 7; column++) {
+                const date = dateAt(calendar, row, column), rect = cellRect(row, column);
+                const trailing = date.month !== calendar.shown.month || date.year !== calendar.shown.year;
+                if (trailing && (s & MCS_NOTRAILINGDATES)) continue;
+                const isSelected = selected(calendar, date);
+                if (isSelected) fill(rect, sys(COLOR_ACTIVECAPTION));
+                if (Dates.sameDay(date, calendar.today) && !(s & MCS_NOTODAYCIRCLE)) frameRect(rect, red);
+                call("gdi32!SelectObject", hdc, bold(calendar, date) ? calendar.bold : calendar.font);
+                call("gdi32!SetTextColor", hdc, sys(isSelected ? COLOR_WINDOW : trailing ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+                const right = rect[2] - Math.floor((layout.cellWidth - numberWidth) / 2);
+                text(String(date.day), [right - numberWidth, rect[1], right, rect[3]], DT_RIGHT | DT_VCENTER | 0x100); // DT_NOCLIP
+            }
+            if (!(s & MCS_NOTODAY)) {
+                if (!(s & MCS_NOTODAYCIRCLE)) frameRect(layout.todayFrame, red);
+                call("gdi32!SelectObject", hdc, calendar.bold);
+                call("gdi32!SetTextColor", hdc, sys(COLOR_WINDOWTEXT));
+                const caption = todayCaption + Dates.formatDate(calendar.today, Dates.shortDatePicture());
+                text(caption, [layout.todayFrame[2] + layout.todayTextGap, layout.footer[1], width, layout.footer[3]], DT_VCENTER);
+            }
+        } finally {
+            call("gdi32!RestoreDC", hdc, saved);
+        }
+    }
+
     function paint(hwnd, hdc) {
         checkSupported(hwnd);
         const calendar = fonts(hwnd), s = style(hwnd), [width, height] = monthCalendarSize, [ox, oy] = origin(hwnd);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 400, "MonthCal"));
-            if (!theme) throw failCalendar("painting needs the MonthCal theme class (visual styles off is not implemented)");
+            if (!theme) { paintClassic(hwnd, hdc, frame); return; }
             const saved = call("gdi32!SaveDC", hdc);
             // The layout's coordinates from here on (the client may be larger than 225 x 160).
             call("gdi32!OffsetViewportOrgEx", hdc, ox, oy, 0);

@@ -22,7 +22,8 @@ const PBM_SETRANGE = 0x401, PBM_SETPOS = 0x402, PBM_DELTAPOS = 0x403, PBM_SETSTE
     PBM_SETRANGE32 = 0x406, PBM_GETRANGE = 0x407, PBM_GETPOS = 0x408, PBM_SETBARCOLOR = 0x409, PBM_SETMARQUEE = 0x40a,
     PBM_GETSTEP = 0x40d, PBM_GETBKCOLOR = 0x40e, PBM_GETBARCOLOR = 0x40f, PBM_SETSTATE = 0x410, PBM_GETSTATE = 0x411,
     PBM_SETBKCOLOR = 0x2001; // CCM_SETBKCOLOR
-const PBS_VERTICAL = 0x04, PBS_MARQUEE = 0x08;
+const PBS_SMOOTH = 0x01, PBS_VERTICAL = 0x04, PBS_MARQUEE = 0x08;
+const COLOR_HIGHLIGHT = 13, COLOR_3DFACE = 15;
 const PP_BAR = 1, PP_BARVERT = 2, PP_FILL = 5, PP_FILLVERT = 6;
 const CLR_DEFAULT = 0xff000000 | 0;
 
@@ -37,7 +38,45 @@ export function createProgressClass(context) {
     };
     const pack = (low, high) => ((low & 0xffff) | ((high & 0xffff) << 16)) | 0;
     const clamp = bar => { bar.position = Math.min(Math.max(bar.position, bar.low), bar.high); };
+    const themed = hwnd => withFrame(frame => {
+        const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame, "Progress"));
+        if (theme) call("uxtheme!CloseThemeData", theme);
+        return theme !== 0;
+    });
     const changed = hwnd => { if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd); };
+
+    // Visual styles off: comctl32 v5's progress bar, the documented classic look with Wine's geometry
+    // (progress.c PROGRESS_Draw; TO RECORD against a Windows oracle). The BDR_SUNKENOUTER border is the
+    // non-client WS_EX_STATICEDGE set at WM_NCCREATE. Inside the client area, inset by one pixel of the
+    // background: the bar from the left (the bottom under PBS_VERTICAL) to MulDiv(position - low, extent,
+    // high - low), in PBM_SETBARCOLOR's colour (COLOR_HIGHLIGHT by default), the rest in PBM_SETBKCOLOR's
+    // (COLOR_3DFACE by default). Without PBS_SMOOTH the bar is separate chunks: each MulDiv(thickness, 2, 3)
+    // long followed by a 2-pixel gap in the background colour, the bar's end rounded up to whole chunks
+    // (at most the extent). PBM_SETSTATE's colours are themed only; the classic bar ignores them.
+    function paintClassic(hwnd, hdc, frame, width, height, vertical) {
+        const bar = stateOf(hwnd), smooth = (style(hwnd) & PBS_SMOOTH) !== 0;
+        const colorOf = (value, systemIndex) => value === CLR_DEFAULT ? call("user32!GetSysColor", systemIndex) : value >>> 0;
+        const barBrush = call("gdi32!CreateSolidBrush", colorOf(bar.barColor, COLOR_HIGHLIGHT));
+        const backBrush = call("gdi32!CreateSolidBrush", colorOf(bar.backColor, COLOR_3DFACE));
+        try {
+            const fill = (rect, brush) => { if (rect[2] > rect[0] && rect[3] > rect[1]) call("user32!FillRect", hdc, writeRect(frame, rect), brush); };
+            fill([0, 0, width, height], backBrush);
+            const [left, top, right, bottom] = [1, 1, width - 1, height - 1];
+            const extent = vertical ? bottom - top : right - left, thickness = vertical ? right - left : bottom - top;
+            if (extent <= 0 || thickness <= 0) return;
+            const span = bar.high - bar.low;
+            let end = span <= 0 ? 0 : Math.trunc((bar.position - bar.low) * extent / span);
+            // A run [from, to) along the bar, measured from its start (the left, or the bottom).
+            const run = (from, to) => vertical ? [left, bottom - to, right, bottom - from] : [left + from, top, left + to, bottom];
+            if (smooth) { fill(run(0, end), barBrush); return; }
+            const chunk = Math.max(1, Math.trunc(thickness * 2 / 3)), gap = 2;
+            end = Math.min(Math.ceil(end / (chunk + gap)) * (chunk + gap), extent);
+            for (let at = 0; at < end; at += chunk + gap) fill(run(at, Math.min(at + chunk, end)), barBrush);
+        } finally {
+            call("gdi32!DeleteObject", barBrush);
+            call("gdi32!DeleteObject", backBrush);
+        }
+    }
 
     function paint(hwnd, hdc) {
         const bar = stateOf(hwnd);
@@ -46,7 +85,7 @@ export function createProgressClass(context) {
         const [width, height] = clientSize(hwnd);
         withFrame(frame => {
             const theme = call("uxtheme!OpenThemeData", hwnd, writeString(frame + 64, "Progress"));
-            if (!theme) throw failProgress("painting needs the Progress theme class (visual styles off is not implemented)");
+            if (!theme) { paintClassic(hwnd, hdc, frame, width, height, vertical); return; }
             try {
                 const client = writeRect(frame, [0, 0, width, height]);
                 call("uxtheme!DrawThemeBackground", theme, hdc, vertical ? PP_BARVERT : PP_BAR, 0, client, 0);
@@ -70,6 +109,13 @@ export function createProgressClass(context) {
     function procedure(hwnd, message, wparam, lparam) {
         const bar = stateOf(hwnd);
         switch (message) {
+            case 0x0081: // WM_NCCREATE
+                // Visual styles off, the bar's border is a static edge: WS_EX_CLIENTEDGE and WS_EX_WINDOWEDGE come
+                // off the extended style and WS_EX_STATICEDGE goes on, before the non-client area is calculated
+                // (Wine's progress.c WM_NCCREATE; documented classic look, TO RECORD).
+                if (!themed(hwnd) && windows.setWindowLongValue)
+                    windows.setWindowLongValue(hwnd, -20, (windows.getWindowLong(hwnd, -20, () => {}) & ~(0x200 | 0x100)) | 0x20000, () => {});
+                break;
             case WM_CREATE: stateOf(hwnd); break;
             case WM_ERASEBKGND: return 1; // the paint covers the whole client area
             case WM_PAINT: return paintWindow(hwnd, hdc => paint(hwnd, hdc));
