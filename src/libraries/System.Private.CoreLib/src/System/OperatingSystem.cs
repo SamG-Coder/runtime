@@ -131,7 +131,9 @@ namespace System
             ArgumentNullException.ThrowIfNull(platform);
 
             return platform.Equals(OSPlatformName, StringComparison.OrdinalIgnoreCase)
-#if TARGET_OSX
+#if TARGET_BROWSER
+            || (Win32WebWindowsPersonality && platform.Equals("WINDOWS", StringComparison.OrdinalIgnoreCase))
+#elif TARGET_OSX
             || platform.Equals("MACOS", StringComparison.OrdinalIgnoreCase)
 #elif TARGET_MACCATALYST
             || platform.Equals("IOS", StringComparison.OrdinalIgnoreCase)
@@ -139,6 +141,26 @@ namespace System
             ;
         }
 
+#if TARGET_BROWSER
+        /// <summary>
+        /// Win32Web: the app runs Windows code (unchanged WinForms apps and the Windows libraries they use)
+        /// over Win32 hosts on the browser runtime. With the <c>Win32Web.WindowsPersonality</c> runtime
+        /// property set to true, it also sees the Windows those hosts emulate: <see cref="IsOSPlatform"/>
+        /// answers true for "Windows" (as well as "Browser") and <see cref="Environment.OSVersion"/> is
+        /// Win32NT at <see cref="Win32WebWindowsVersion"/>. Off by default. <see cref="IsWindows"/> is
+        /// unchanged: it describes how the runtime itself was built.
+        /// </summary>
+        internal static bool Win32WebWindowsPersonality => Win32WebPersonality.Enabled;
+
+        /// <summary>The Windows version the Win32Web hosts record their reference values on (10.0.26100).</summary>
+        internal static Version Win32WebWindowsVersion => new Version(10, 0, 26100, 0);
+
+        private static class Win32WebPersonality
+        {
+            internal static readonly bool Enabled = AppContextConfigHelper.GetBooleanConfig("Win32Web.WindowsPersonality", false);
+        }
+
+#endif
         /// <summary>
         /// Check for the OS with a >= version comparison. Used to guard APIs that were added in the given OS release.
         /// </summary>

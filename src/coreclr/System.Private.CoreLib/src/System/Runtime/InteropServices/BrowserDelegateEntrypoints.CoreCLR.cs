@@ -28,8 +28,12 @@ namespace System.Runtime.InteropServices
     // enums, and structs whose layout is a single such scalar (handles like HWND), and `ref`, `in` and `out`
     // parameters of those (Win32Web: natively a pointer, as the interop marshaler pins one; the pointee is read
     // before the call unless `out`, and written back after it unless `in`; a null pointer reads as the default
-    // and is not written). Anything else needs marshaling this path does not perform, and throws
-    // NotSupportedException rather than guessing.
+    // and is not written), and `string` parameters (Win32Web: natively a pointer to a NUL-terminated string,
+    // read before the call: UTF-16 for [MarshalAs(LPWStr)] or a delegate with CharSet.Unicode, UTF-8 for
+    // LPStr, LPUTF8Str or the default ANSI, which is UTF-8 off Windows; a null pointer is a null string).
+    // Anything else needs marshaling this path does not perform, and throws NotSupportedException rather
+    // than guessing. `bool` parameters and return values are Win32 BOOL (or one byte with [MarshalAs(U1)] or
+    // [MarshalAs(I1)]): an i32 natively, nonzero is true.
     internal static unsafe partial class BrowserDelegateEntrypoints
     {
         private sealed class Entry
@@ -39,6 +43,8 @@ namespace System.Runtime.InteropServices
             public Entry(IntPtr pointer, GCHandle handle) { Pointer = pointer; Handle = handle; }
             ~Entry() => Handle.Free();
         }
+
+        private enum Converted : byte { None, Utf8, Utf16, Bool }
 
         // One wasm-level kind per parameter or return value.
         private enum Kind : byte { Void, I32, I64, F32, F64 }
@@ -53,10 +59,12 @@ namespace System.Runtime.InteropServices
             // Per parameter: 0 by value, else a byref's element type with what crosses: ReadsIn, WritesBack.
             public readonly Type?[] ByRefElements;
             public readonly bool[] ReadsIn, WritesBack;
-            public Shape(Kind ret, Type returnType, Kind[] parameters, Type[] parameterTypes, string signature, Type?[] byRefElements, bool[] readsIn, bool[] writesBack)
+            // Per parameter: how a string or bool crosses, or None.
+            public readonly Converted[] Conversions;
+            public Shape(Kind ret, Type returnType, Kind[] parameters, Type[] parameterTypes, string signature, Type?[] byRefElements, bool[] readsIn, bool[] writesBack, Converted[] strings)
             {
                 Return = ret; ReturnType = returnType; Parameters = parameters; ParameterTypes = parameterTypes; Signature = signature;
-                ByRefElements = byRefElements; ReadsIn = readsIn; WritesBack = writesBack;
+                ByRefElements = byRefElements; ReadsIn = readsIn; WritesBack = writesBack; Conversions = strings;
             }
         }
 
@@ -109,7 +117,9 @@ namespace System.Runtime.InteropServices
             if (s_shapes.TryGetValue(delegateType, out Shape? cached))
                 return cached;
             MethodInfo invoke = delegateType.GetMethod("Invoke")!;
-            if (invoke.ReturnParameter.GetCustomAttributesData().Count != 0)
+            if (invoke.ReturnType == typeof(bool))
+                BoolMarshaling(delegateType, invoke.ReturnParameter, "return value");
+            else if (invoke.ReturnParameter.GetCustomAttributesData().Count != 0)
                 throw NotBlittable(delegateType, "return value");
             ParameterInfo[] parameters = invoke.GetParameters();
             var kinds = new Kind[parameters.Length];
@@ -118,7 +128,10 @@ namespace System.Runtime.InteropServices
             var byRefElements = new Type?[parameters.Length];
             var readsIn = new bool[parameters.Length];
             var writesBack = new bool[parameters.Length];
-            Kind ret = invoke.ReturnType == typeof(void) ? Kind.Void : KindOf(invoke.ReturnType, delegateType, "return value");
+            var strings = new Converted[parameters.Length];
+            Kind ret = invoke.ReturnType == typeof(void) ? Kind.Void
+                : invoke.ReturnType == typeof(bool) ? Kind.I32
+                : KindOf(invoke.ReturnType, delegateType, "return value");
             signature.Append(Letter(ret));
             for (int i = 0; i < parameters.Length; i++)
             {
@@ -142,15 +155,66 @@ namespace System.Runtime.InteropServices
                     signature.Append(Letter(kinds[i]));
                     continue;
                 }
+                if (p.ParameterType == typeof(string) || p.ParameterType == typeof(bool))
+                {
+                    strings[i] = p.ParameterType == typeof(bool) ? BoolMarshaling(delegateType, p, "parameter " + p.Name) : StringParameter(delegateType, p);
+                    kinds[i] = Kind.I32;
+                    types[i] = p.ParameterType;
+                    signature.Append(Letter(kinds[i]));
+                    continue;
+                }
                 if (p.GetCustomAttributesData().Count != 0)
                     throw NotBlittable(delegateType, "parameter " + p.Name);
                 kinds[i] = KindOf(p.ParameterType, delegateType, "parameter " + p.Name);
                 types[i] = p.ParameterType;
                 signature.Append(Letter(kinds[i]));
             }
-            var shape = new Shape(ret, invoke.ReturnType, kinds, types, signature.ToString(), byRefElements, readsIn, writesBack);
+            var shape = new Shape(ret, invoke.ReturnType, kinds, types, signature.ToString(), byRefElements, readsIn, writesBack, strings);
             s_shapes[delegateType] = shape;
             return shape;
+        }
+
+        // A string parameter's native encoding: its [MarshalAs] if any (LPWStr, LPStr, LPUTF8Str), else the
+        // delegate's [UnmanagedFunctionPointer] CharSet (Unicode: UTF-16; Ansi, Auto or none: ANSI, which the
+        // runtime marshals as UTF-8 off Windows). [Out], [In, Out] and other forms need marshaling back.
+        private static Converted StringParameter(Type delegateType, ParameterInfo p)
+        {
+            if (p.IsOut || p.IsDefined(typeof(OutAttribute), false))
+                throw NotBlittable(delegateType, "parameter " + p.Name);
+            foreach (CustomAttributeData attribute in p.GetCustomAttributesData())
+            {
+                if (attribute.AttributeType == typeof(InAttribute))
+                    continue;
+                if (attribute.AttributeType != typeof(MarshalAsAttribute) || attribute.ConstructorArguments.Count != 1 || attribute.NamedArguments.Count != 0)
+                    throw NotBlittable(delegateType, "parameter " + p.Name);
+                object? value = attribute.ConstructorArguments[0].Value;
+                switch (value is null ? -1 : Convert.ToInt32(value))
+                {
+                    case (int)UnmanagedType.LPWStr: return Converted.Utf16;
+                    case (int)UnmanagedType.LPStr: case (int)UnmanagedType.LPUTF8Str: return Converted.Utf8;
+                    default: throw NotBlittable(delegateType, "parameter " + p.Name);
+                }
+            }
+            return delegateType.GetCustomAttribute<UnmanagedFunctionPointerAttribute>()?.CharSet == CharSet.Unicode
+                ? Converted.Utf16 : Converted.Utf8;
+        }
+
+        // A bool's native form: BOOL by default, or [MarshalAs(Bool)], [MarshalAs(U1)], [MarshalAs(I1)]; each is
+        // an i32 in the wasm32 C ABI (a one-byte value zero-extended), so the conversion is the same.
+        private static Converted BoolMarshaling(Type delegateType, ParameterInfo p, string what)
+        {
+            foreach (CustomAttributeData attribute in p.GetCustomAttributesData())
+            {
+                if (attribute.AttributeType == typeof(InAttribute))
+                    continue;
+                int value = attribute.AttributeType == typeof(MarshalAsAttribute) && attribute.ConstructorArguments.Count == 1 && attribute.NamedArguments.Count == 0
+                    && attribute.ConstructorArguments[0].Value is object v ? Convert.ToInt32(v) : -1;
+                if (value != (int)UnmanagedType.Bool && value != (int)UnmanagedType.U1 && value != (int)UnmanagedType.I1)
+                    throw NotBlittable(delegateType, what);
+            }
+            if (p.ParameterType.IsByRef)
+                throw NotBlittable(delegateType, what);
+            return Converted.Bool;
         }
 
         private static char Letter(Kind kind) => kind switch { Kind.Void => 'v', Kind.I64 => 'l', Kind.F32 => 'f', Kind.F64 => 'd', _ => 'i' };
@@ -207,6 +271,14 @@ namespace System.Runtime.InteropServices
                 for (int i = 0; i < count; i++)
                 {
                     Type? element = shape.ByRefElements[i];
+                    if (shape.Conversions[i] == Converted.Bool) { values[i] = *(int*)&args[i] != 0; continue; }
+                    if (shape.Conversions[i] != Converted.None)
+                    {
+                        // wasm32: the string's address is the slot's low 32 bits.
+                        IntPtr address = (nint)(*(int*)&args[i]);
+                        values[i] = shape.Conversions[i] == Converted.Utf16 ? Marshal.PtrToStringUni(address) : Marshal.PtrToStringUTF8(address);
+                        continue;
+                    }
                     if (element is null) { values[i] = Box(shape.ParameterTypes[i], shape.Parameters[i], &args[i]); continue; }
                     // A byref: the slot holds the native pointer (wasm32: its low 32 bits).
                     byte* pointee = (byte*)(nint)(*(int*)&args[i]);
@@ -272,6 +344,7 @@ namespace System.Runtime.InteropServices
             *slot = 0;
             if (value is null) return;
             if (value is Pointer p) { *(IntPtr*)slot = (IntPtr)Pointer.Unbox(p); return; }
+            if (value is bool b) { *slot = b ? 1 : 0; return; }
             ref byte data = ref RuntimeHelpers.GetRawData(value);
             int size = RuntimeHelpers.SizeOf(value.GetType().TypeHandle);
             switch (kind)

@@ -390,3 +390,12 @@ now in the runtime and the hosts:
   font from `system-font-widths.json` (`tools/SystemFontWidths`); GDI glyphs and metrics for Segoe UI Light and
   Webdings, Segoe UI at 14, 15, 20 and 24 px (the StandardWasm tools; existing records regenerate identically);
   DefWindowProc answers WM_FONTCHANGE and WM_TIMECHANGE with 0.
+
+## GPU graphics: OpenTK GLControl on WebGL2 (2026-12-05)
+
+Which library and which browser API, with measurements: [docs/graphics-backend.md](docs/graphics-backend.md).
+OpenTK 4's WinForms `GLControl` runs unchanged (`?demo=opengl`): glfw3.dll is `win32-host/src/glfw-host.mjs`,
+OpenGL 3.3 core is `win32-host/src/opengl-host.mjs` on WebGL2, each GL entry point a table function that calls
+WebGL2 directly. The benchmark is `tools/gpu-bench` (WebGL2 beats WebGPU 3-5x on GL-shaped workloads).
+`glfwSwapBuffers` waits for the browser's next animation frame (`native/win32-graphics.c`, the swap barrier), so
+render loops that never wait for a message (an `Application.Idle` + `PeekMessage` game loop, `?loop=idle`) work.

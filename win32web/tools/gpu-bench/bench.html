@@ -1,0 +1,155 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>WebGL2 vs WebGPU</title></head>
+<body><canvas id="c" width="1280" height="720"></canvas><pre id="out"></pre>
+<script type="module">
+// Win32Web graphics backend benchmark: the same three workloads on WebGL2 and on WebGPU.
+//  sprites: N textured quads, vertices written by the CPU every frame into one buffer (a sprite
+//           batch: MonoGame SpriteBatch / an immediate-mode GL emulator), one draw call.
+//  draws:   N draw calls per frame, each with its own uniform (per-object transform), the cost of a
+//           chatty GL app (one gl* call per state change).
+//  upload:  a WxH RGBA texture re-uploaded every frame from a wasm-memory-like ArrayBuffer (a GDI
+//           surface or video frame presented through the GPU), then drawn full screen.
+// Each case runs K frames back to back, then waits for the GPU (readPixels / onSubmittedWorkDone):
+// ms/frame = CPU submission + GPU work, the throughput the app can reach.
+const out = document.getElementById('out');
+const log = s => { out.textContent += s + '\n'; console.log(s); };
+const W = 1280, H = 720, TEX = 64;
+const texels = new Uint8Array(TEX * TEX * 4).map((_, i) => (i * 37) & 255);
+const memory = new ArrayBuffer(64 << 20); // "wasm memory"
+const rand = (i => () => (i = (i * 1103515245 + 12345) >>> 0) / 4294967296)(7);
+const spriteData = n => { const f = new Float32Array(n * 4); for (let i = 0; i < f.length; i++) f[i] = rand(); return f; };
+
+function fillSprites(f32, sprites, n, t) { // 6 vertices x (x,y,u,v) per sprite, clip space
+  let o = 0;
+  for (let i = 0; i < n; i++) {
+    const x = sprites[4 * i] * 2 - 1 + Math.sin(t + i) * 0.01, y = sprites[4 * i + 1] * 2 - 1, s = 0.01 + sprites[4 * i + 2] * 0.02;
+    const x1 = x + s, y1 = y + s;
+    f32[o++] = x; f32[o++] = y; f32[o++] = 0; f32[o++] = 0;  f32[o++] = x1; f32[o++] = y; f32[o++] = 1; f32[o++] = 0;  f32[o++] = x; f32[o++] = y1; f32[o++] = 0; f32[o++] = 1;
+    f32[o++] = x1; f32[o++] = y; f32[o++] = 1; f32[o++] = 0;  f32[o++] = x1; f32[o++] = y1; f32[o++] = 1; f32[o++] = 1;  f32[o++] = x; f32[o++] = y1; f32[o++] = 0; f32[o++] = 1;
+  }
+}
+
+async function webgl2(canvas) {
+  const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return p; };
+  const pSprite = prog(`#version 300 es
+in vec4 a; out vec2 uv; void main(){ uv=a.zw; gl_Position=vec4(a.xy,0,1); }`, `#version 300 es
+precision mediump float; in vec2 uv; uniform sampler2D t; out vec4 o; void main(){ o=texture(t,uv); }`);
+  const pDraw = prog(`#version 300 es
+in vec4 a; uniform vec4 m; out vec2 uv; void main(){ uv=a.zw; gl_Position=vec4(a.xy*m.z+m.xy,0,1); }`, `#version 300 es
+precision mediump float; in vec2 uv; uniform sampler2D t; out vec4 o; void main(){ o=texture(t,uv); }`);
+  const uM = gl.getUniformLocation(pDraw, 'm');
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, TEX, TEX, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const quad = new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1, 1, -1, 1, 0, 1]);
+  const px = new Uint8Array(4);
+  const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return {
+    name: 'WebGL2',
+    sprites(n) {
+      const sprites = spriteData(n), f32 = new Float32Array(memory, 0, n * 24);
+      gl.useProgram(pSprite); gl.bufferData(gl.ARRAY_BUFFER, f32.byteLength, gl.DYNAMIC_DRAW);
+      return t => { fillSprites(f32, sprites, n, t); gl.clear(gl.COLOR_BUFFER_BIT); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f32); gl.drawArrays(gl.TRIANGLES, 0, n * 6); };
+    },
+    draws(n) {
+      const pos = spriteData(n);
+      gl.useProgram(pDraw); gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+      return t => { gl.clear(gl.COLOR_BUFFER_BIT); for (let i = 0; i < n; i++) { gl.uniform4f(uM, pos[4 * i] * 2 - 1, pos[4 * i + 1] * 2 - 1, 0.02, 0); gl.drawArrays(gl.TRIANGLES, 0, 6); } };
+    },
+    upload(w, h) {
+      const big = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, big); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const src = new Uint8Array(memory, 0, w * h * 4);
+      gl.useProgram(pSprite); gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+      return t => { src[(t * 1000 | 0) % src.length] = 255; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.drawArrays(gl.TRIANGLES, 0, 6); };
+    },
+    reset() { gl.bindTexture(gl.TEXTURE_2D, tex); },
+    finish: async () => sync(),
+  };
+}
+
+async function webgpu(canvas) {
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  const device = await adapter.requestDevice();
+  const ctx = canvas.getContext('webgpu'); const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+  const code = `
+struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f };
+@group(0) @binding(0) var t: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
+@group(1) @binding(0) var<uniform> m: vec4f;
+@vertex fn vs(@location(0) a: vec4f) -> V { return V(vec4f(a.xy, 0, 1), a.zw); }
+@vertex fn vsm(@location(0) a: vec4f) -> V { return V(vec4f(a.xy * m.z + m.xy, 0, 1), a.zw); }
+@fragment fn fs(v: V) -> @location(0) vec4f { return textureSample(t, s, v.uv); }`;
+  const module = device.createShaderModule({ code });
+  const bgl0 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] });
+  const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true } }] });
+  const blend = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+  const pipe = (entry, layouts) => device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+    vertex: { module, entryPoint: entry, buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: [{ format, blend }] }, primitive: { topology: 'triangle-list' } });
+  const pSprite = pipe('vs', [bgl0]), pDraw = pipe('vsm', [bgl0, bgl1]);
+  const sampler = device.createSampler({ minFilter: 'linear' });
+  const mkTex = (w, h) => device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const tex = mkTex(TEX, TEX); device.queue.writeTexture({ texture: tex }, texels, { bytesPerRow: TEX * 4 }, [TEX, TEX]);
+  const bg = t => device.createBindGroup({ layout: bgl0, entries: [{ binding: 0, resource: t.createView() }, { binding: 1, resource: sampler }] });
+  const bgTex = bg(tex);
+  const quad = new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1, 1, -1, 1, 0, 1]);
+  const quadBuf = device.createBuffer({ size: quad.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(quadBuf, 0, quad);
+  const pass = (enc, clear) => enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: clear ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+  return {
+    name: 'WebGPU',
+    sprites(n) {
+      const sprites = spriteData(n), f32 = new Float32Array(memory, 0, n * 24);
+      const vb = device.createBuffer({ size: f32.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      return t => { fillSprites(f32, sprites, n, t); device.queue.writeBuffer(vb, 0, f32);
+        const enc = device.createCommandEncoder(), p = pass(enc, true); p.setPipeline(pSprite); p.setBindGroup(0, bgTex); p.setVertexBuffer(0, vb); p.draw(n * 6); p.end(); device.queue.submit([enc.finish()]); };
+    },
+    draws(n) {
+      // One uniform buffer, 256-byte slots, dynamic offsets: what a GL-to-WebGPU layer must do for per-draw uniforms.
+      const pos = spriteData(n), ub = device.createBuffer({ size: n * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const staging = new Float32Array(n * 64);
+      const bg1 = device.createBindGroup({ layout: bgl1, entries: [{ binding: 0, resource: { buffer: ub, size: 16 } }] });
+      return t => { for (let i = 0; i < n; i++) { staging[64 * i] = pos[4 * i] * 2 - 1; staging[64 * i + 1] = pos[4 * i + 1] * 2 - 1; staging[64 * i + 2] = 0.02; }
+        device.queue.writeBuffer(ub, 0, staging);
+        const enc = device.createCommandEncoder(), p = pass(enc, true); p.setPipeline(pDraw); p.setBindGroup(0, bgTex); p.setVertexBuffer(0, quadBuf);
+        for (let i = 0; i < n; i++) { p.setBindGroup(1, bg1, [i * 256]); p.draw(6); }
+        p.end(); device.queue.submit([enc.finish()]); };
+    },
+    upload(w, h) {
+      const big = mkTex(w, h), bgBig = bg(big), src = new Uint8Array(memory, 0, w * h * 4);
+      return t => { src[(t * 1000 | 0) % src.length] = 255; device.queue.writeTexture({ texture: big }, src, { bytesPerRow: w * 4 }, [w, h]);
+        const enc = device.createCommandEncoder(), p = pass(enc, false); p.setPipeline(pSprite); p.setBindGroup(0, bgBig); p.setVertexBuffer(0, quadBuf); p.draw(6); p.end(); device.queue.submit([enc.finish()]); };
+    },
+    reset() {},
+    finish: () => device.queue.onSubmittedWorkDone(),
+  };
+}
+
+async function run(api) {
+  const K = 200, results = {};
+  const cases = [['sprites 10k', a => a.sprites(10000)], ['sprites 100k', a => a.sprites(100000)],
+    ['draws 1k', a => a.draws(1000)], ['draws 10k', a => a.draws(10000)],
+    ['upload 512x512', a => a.upload(512, 512)], ['upload 1920x1080', a => a.upload(1920, 1080)]];
+  for (const [name, make] of cases) {
+    api.reset(); const frame = make(api);
+    for (let i = 0; i < 20; i++) frame(i / 60); await api.finish();           // warm-up
+    let cpu = 0; const t0 = performance.now();
+    for (let i = 0; i < K; i++) { const c0 = performance.now(); frame(i / 60); cpu += performance.now() - c0; }
+    await api.finish(); const ms = (performance.now() - t0) / K;
+    results[name] = { msPerFrame: +ms.toFixed(3), cpuMs: +(cpu / K).toFixed(3), fps: Math.round(1000 / ms) };
+    log(`${api.name.padEnd(7)} ${name.padEnd(18)} ${ms.toFixed(3).padStart(8)} ms/frame  cpu ${(cpu / K).toFixed(3).padStart(8)} ms  ${Math.round(1000 / ms)} fps`);
+  }
+  return results;
+}
+const which = new URLSearchParams(location.search).get('api') ?? 'webgl2';
+const canvas = document.getElementById('c');
+const api = which === 'webgpu' ? await webgpu(canvas) : await webgl2(canvas);
+window.benchResult = await run(api);
+log('DONE');
+</script></body></html>
