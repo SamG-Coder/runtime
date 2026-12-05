@@ -32,7 +32,7 @@ export function createPresenterSource({ adapter, post }) {
         for (const hwnd of adapter.topLevelWindows()) {
             const info = adapter.windowInfo(hwnd);
             if (!info) continue;
-            windows.push({ hwnd: hwnd >>> 0, visible: !!info.visible, outer: [...info.outer], client: [...info.client] });
+            windows.push({ hwnd: hwnd >>> 0, visible: !!info.visible, outer: [...info.outer], client: [...info.client], frameMargin: info.frameMargin ?? 0 });
         }
         return windows;
     }

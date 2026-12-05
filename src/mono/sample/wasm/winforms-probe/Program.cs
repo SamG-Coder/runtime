@@ -26,6 +26,8 @@ static class Program
         }
     }
 
+    // Every WinForms app's Main is [STAThread]; WinWAM's runtime reports the main thread as an STA for it.
+    [STAThread]
     static int Main()
     {
         Console.WriteLine($"Runtime: {RuntimeInformation.FrameworkDescription}");
@@ -64,8 +66,14 @@ static class Program
             catch (NotSupportedException e) { return "refused: " + e.Message; }
             throw new InvalidOperationException("a non-blittable delegate became a function pointer");
         });
+        Step("main thread apartment ([STAThread] Main)", () => System.Threading.Thread.CurrentThread.GetApartmentState());
         Step("load System.Windows.Forms", () => typeof(Form).Assembly.FullName);
         Step("Color/Rectangle (managed)", () => Rectangle.Inflate(new Rectangle(0, 0, 10, 10), 2, 2));
+        // As the .NET WinForms templates' ApplicationConfiguration.Initialize does, when the page asks for
+        // it (?highdpi=SystemAware): the app opts into DPI awareness before creating any window.
+        string highDpi = Environment.GetEnvironmentVariable("WINWAM_HIGHDPI");
+        if (!string.IsNullOrEmpty(highDpi))
+            Step("Application.SetHighDpiMode(" + highDpi + ")", () => Application.SetHighDpiMode(Enum.Parse<HighDpiMode>(highDpi)));
         Step("Application.EnableVisualStyles", () => { Application.EnableVisualStyles(); return "done"; });
         Step("Application.SetCompatibleTextRenderingDefault", () => { Application.SetCompatibleTextRenderingDefault(false); return "done"; });
         // An exception in a window procedure goes to Application.ThreadException (WinForms' default would

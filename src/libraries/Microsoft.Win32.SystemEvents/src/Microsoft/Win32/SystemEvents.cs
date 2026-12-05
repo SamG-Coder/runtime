@@ -482,7 +482,20 @@ namespace Microsoft.Win32
                     IsBackground = true,
                     Name = ".NET System Events"
                 };
-                s_windowThread.Start();
+                try
+                {
+                    s_windowThread.Start();
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    // WinWAM: a runtime without threads (single-threaded browser WebAssembly). The window
+                    // is created on the calling thread instead, the app's UI thread, whose own message loop
+                    // (Application.Run, DoEvents) pumps its messages; the events then fire on that thread.
+                    // There is no pumping thread to shut down, so OnShutdown runs only at process exit.
+                    s_windowThread = null;
+                    systemEvents.Initialize();
+                    s_eventWindowReady.Set();
+                }
                 s_eventWindowReady.WaitOne();
 
                 // Ensure this is initialized last as that will force concurrent threads calling

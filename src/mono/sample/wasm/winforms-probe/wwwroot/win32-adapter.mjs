@@ -32,9 +32,13 @@ const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'nati
 const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
 const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
-const { addSystemMetrics, systemMetric } = await import(base + 'system-metrics.mjs');
+const { resolveDisplay, processView } = await import('./win32-display.mjs');
+const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
 
-export function createWin32Bridge({ log, desktop } = {}) {
+// desktop: the page element the app's windows appear in. display: { width, height, dpi, style }, the
+// virtual display the app runs on (win32-display.mjs; every field has a default).
+export function createWin32Bridge({ log, desktop, display: displayOptions } = {}) {
+    const display = resolveDisplay(displayOptions);
     const rt = globalThis.win32Runtime;
     if (!rt) throw Error('win32Runtime was not published (native/win32runtime.c)');
     // The hosts read memory.buffer and reserve space with memory.grow(pages). Give them the runtime's
@@ -105,15 +109,32 @@ export function createWin32Bridge({ log, desktop } = {}) {
     Object.assign(registry, createUser32Registry(windows, {}));
     Object.assign(registry, createWindowClassQueries(windows));
     windows.useMemory(memory);
-    const gdi = createGdiHost({ extensions: [createGdiPalettes] });
+    // The screen's device capabilities as this process sees them (DPI virtualization until it is aware).
+    const screen = processView(display, () => isProcessDpiAware(windows));
+    windows.useDisplayCapabilities(screen.capabilities);
+    const gdi = createGdiHost({ displayCapabilities: screen.capabilities, extensions: [createGdiPalettes] });
     Object.assign(registry, gdi.registry);
     windows.useGdi(gdi);
-    Object.assign(registry, createUxThemeHost({ gdi, appThemed: true, dpi: 96, windows }).registry);
+    // Style: visual styles on (the Windows 11 theme snapshot) or off (IsAppThemed FALSE: classic controls).
+    Object.assign(registry, createUxThemeHost({ gdi, appThemed: display.style === 'windows11', dpi: 96, windows }).registry);
+    // A DPI-aware process on a display above or below 96 DPI gets its themes at the display's DPI, as
+    // Windows opens them for the process DPI; an unaware one keeps 96 (it is stretched as a whole).
+    const openThemeData = registry['uxtheme!OpenThemeData'];
+    registry['uxtheme!OpenThemeData'] = (state, hwnd, classList) =>
+        isProcessDpiAware(windows) && display.dpi !== 96
+            ? registry['uxtheme!OpenThemeDataForDpi'](state, hwnd, classList, display.dpi)
+            : openThemeData(state, hwnd, classList);
     // Presenting: each visible top-level window's surface goes to a canvas in `desktop` (StandardWasm's
     // presenter, decision 0128). EndPaint and ReleaseDC are the paint completion points. The app runs on
     // the page's thread here, so the presenter's messages go straight to the view.
     if (desktop) {
-        const view = createPresenterView(desktop);
+        // The screen at its logical size (width * 96 / dpi CSS pixels). A window surface is in device
+        // pixels for a DPI-aware process (dpi / 96 of them per CSS pixel) and in 96-DPI pixels for an
+        // unaware one (one per CSS pixel; the browser stretches it, like Windows' DPI virtualization).
+        desktop.style.width = display.width * 96 / display.dpi + 'px';
+        desktop.style.height = display.height * 96 / display.dpi + 'px';
+        desktop.dataset.win32Display = `${display.width}x${display.height}@${display.dpi} ${display.style}`;
+        const view = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
         const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
         gdi.onWindowDCReleased(surface => { presenter.surfaceReleased(surface); presenter.flush(); });
     }
@@ -128,7 +149,7 @@ export function createWin32Bridge({ log, desktop } = {}) {
     Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage,
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
-    applyHostExtras(registry, memory, { addSystemMetrics, systemMetric });
+    applyHostExtras(registry, memory, { display, windows });
 
     // user32.dll's exports through GetProcAddress are the same functions its P/Invokes reach, as on
     // Windows: WinForms takes DefWindowProcW's address as every window's default procedure. (Without
@@ -138,8 +159,10 @@ export function createWin32Bridge({ log, desktop } = {}) {
         invoke: (hwnd, message, wParam, lParam) => registry['user32!DefWindowProcW'](errors, hwnd, message, wParam, lParam),
     }]]), true);
     const win32 = createWin32Host(memory, 'C:\\StandardWasm\\App\\App.exe', [], windows, errors, libraries,
-        undefined, undefined, true, undefined, undefined, gdi);
+        undefined, undefined, true, screen.capabilities, undefined, gdi);
     win32.useNativeRegistry?.(registry);
+    // Files the app wrote with System.IO live in the runtime's filesystem (CreateActCtxW reads one).
+    win32.useRuntimeFiles({ read: path => rt.readFile(path) });
     // GetProcAddress: a host token becomes a table slot with the export's own signature.
     const moduleNames = new Map();          // module handle -> library name, from GetModuleHandleW/LoadLibraryExW
     const hostGetProcAddress = win32.getProcAddress;

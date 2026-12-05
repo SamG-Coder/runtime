@@ -8,6 +8,8 @@ static unsafe class Program
     [DllImport("user32.dll", SetLastError = true)] static extern int SystemParametersInfoW(uint action, uint param, void* pv, uint winIni);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+    [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll", SetLastError = true)] static extern int SystemParametersInfoForDpi(uint action, uint param, void* pv, uint winIni, uint dpi);
 
     static int Main()
     {
@@ -34,6 +36,26 @@ static unsafe class Program
             ["lfStatusFont"] = LogFont(ncm, 316), ["lfMessageFont"] = LogFont(ncm, 408),
             ["iPaddedBorderWidth"] = BitConverter.ToInt32(ncm, 500),
         };
+
+        // SPI_GETNONCLIENTMETRICS at each DPI the host has recorded system metrics for: what a DPI-aware
+        // process sees on a display at that DPI (SystemParametersInfoForDpi).
+        var byDpi = new Dictionary<string, string>();
+        foreach (uint dpi in new uint[] { 72, 96, 120, 144, 168, 192, 240, 288 })
+        {
+            byte[] scaled = new byte[504];
+            fixed (byte* p = scaled)
+            {
+                *(uint*)p = 504;
+                if (SystemParametersInfoForDpi(0x29, 504, p, 0, dpi) == 0) throw new Exception($"SystemParametersInfoForDpi({dpi}) failed " + Marshal.GetLastWin32Error());
+            }
+            byDpi[dpi.ToString()] = Convert.ToBase64String(scaled);
+        }
+        o["nonClientMetricsByDpi"] = byDpi;
+        // SM_CXMAXTRACK/SM_CYMAXTRACK (59/60) per DPI, with the virtual screen (78/79) they extend.
+        var maxTrack = new Dictionary<string, int[]>();
+        foreach (uint dpi in new uint[] { 72, 96, 120, 144, 168, 192, 240, 288 })
+            maxTrack[dpi.ToString()] = new[] { GetSystemMetricsForDpi(59, dpi), GetSystemMetricsForDpi(60, dpi), GetSystemMetricsForDpi(78, dpi), GetSystemMetricsForDpi(79, dpi) };
+        o["maxTrackByDpi"] = maxTrack;
 
         // SPI_GETHIGHCONTRAST (0x42): HIGHCONTRASTW { cbSize; dwFlags; lpszDefaultScheme } (x64: 16 bytes).
         byte[] hc = new byte[16];

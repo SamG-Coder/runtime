@@ -82,10 +82,35 @@ namespace System.Threading
             return ThreadState.Unstarted | (_isBackground ? ThreadState.Background : (ThreadState)0);
         }
 
-        public ApartmentState GetApartmentState() => ApartmentState.Unknown;
+        // WinWAM: the apartment the entry point declares. There is no COM here, but the only thread is the
+        // one that runs Main and pumps its messages, which is what [STAThread] promises; code that picks a
+        // thread by apartment (Microsoft.Win32.SystemEvents creates its window on an STA caller and would
+        // otherwise start a thread, which this runtime cannot) then behaves as on Windows. No attribute:
+        // Unknown, as before. Every thread object here is the main thread.
+        private static ApartmentState? s_entryPointApartment;
+
+        public ApartmentState GetApartmentState() => s_entryPointApartment ??= EntryPointApartment();
+
+        private static ApartmentState EntryPointApartment()
+        {
+            System.Reflection.MethodInfo? main = System.Reflection.Assembly.GetEntryAssembly()?.EntryPoint;
+            if (main is null) return ApartmentState.Unknown;
+            if (main.IsDefined(typeof(STAThreadAttribute), inherit: false)) return ApartmentState.STA;
+            if (main.IsDefined(typeof(MTAThreadAttribute), inherit: false)) return ApartmentState.MTA;
+            return ApartmentState.Unknown;
+        }
 
         private static bool SetApartmentStateUnchecked(ApartmentState state, bool throwOnError)
         {
+            // The thread has started, so its apartment can only be confirmed, as on Windows.
+            ApartmentState current = s_entryPointApartment ??= EntryPointApartment();
+            if (state == current) return true;
+            if (current != ApartmentState.Unknown)
+            {
+                if (throwOnError)
+                    throw new InvalidOperationException(SR.Format(SR.Thread_ApartmentState_ChangeFailed, current));
+                return false;
+            }
             if (state != ApartmentState.Unknown)
             {
                 if (throwOnError)

@@ -75,6 +75,13 @@ function captionButton(x, w, { systemMenu, boxes }) {
 }
 
 // Hit code for a point (x, y) relative to the window's top-left corner of a w x h window.
+// The margin, in pixels from each edge of the window rectangle, that the browser-drawn frame leaves
+// undrawn (the resize area outside its 1-pixel border, which DWM shows as transparent): 7 for a
+// window this module frames, 0 for any other.
+export function undrawnFrameMargin(style, extendedStyle) {
+    return frameFamily(style, extendedStyle) ? 7 : 0;
+}
+
 export function frameHitCode(family, x, y, w, h, { systemMenu, boxes, client }) {
     if (x < 0 || y < 0 || x >= w || y >= h) return HT.nowhere;
     const inClient = x >= client[0] && x < client[2] && y >= client[1] && y < client[3];

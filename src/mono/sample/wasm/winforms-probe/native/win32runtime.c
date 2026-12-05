@@ -2,7 +2,8 @@
 // scope (EM_JS bodies see its internals): the function table (managed callbacks such as WNDPROCs are
 // table indices), the linear memory (pointers in Win32 calls are addresses in it), a way to set
 // errno (which .NET on browser-wasm reads as the "last P/Invoke error" after a SetLastError call),
-// and a page allocator.
+// a page allocator, and read access to the runtime's filesystem (where System.IO writes, e.g. the
+// visual-styles manifest WinForms passes to CreateActCtxW by path).
 //
 // The StandardWasm hosts reserve memory by appending whole pages (memory.grow). Under emscripten that
 // would both detach emscripten's cached heap views and hand the allocator pages it does not know
@@ -30,6 +31,14 @@ EM_JS(void, publish_runtime, (void), {
         memory: wasmMemory,
         setLastError: value => _Win32SetErrno(value | 0),
         allocPages: pages => _Win32AllocPages(pages | 0) >>> 0,
+        // A file's bytes, or the Win32 error for a missing one. Any other failure is reported as is.
+        readFile: path => {
+            try { return { bytes: FS.readFile(path) }; }
+            catch (e) {
+                if (e && e.errno === 44) return { error: 2 }; // ENOENT: ERROR_FILE_NOT_FOUND
+                throw new Error('win32Runtime.readFile(' + path + '): ' + (e && e.message || e));
+            }
+        },
     };
 });
 

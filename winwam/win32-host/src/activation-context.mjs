@@ -31,8 +31,11 @@ function classifyManifest(bytes) {
 }
 
 // filesystem: the launch's platform.win32FileSystem, whose mount (long-path-host.mjs) holds the
-// manifest files that the lpSource form names. Without one that form fails with ERROR_NOT_SUPPORTED.
-export function createActivationContexts(memory, findManifest, setSystemError, filesystem) {
+// manifest files that the lpSource form names.
+// runtimeFiles(): when there is no such mount (WinWAM), the files the app's own runtime wrote, such as
+// the manifest .NET 12 WinForms writes with System.IO before CreateActCtxW: { read(path) } returning
+// { bytes } or { error: <Win32 error> }. With neither, the lpSource form fails with ERROR_NOT_SUPPORTED.
+export function createActivationContexts(memory, findManifest, setSystemError, filesystem, runtimeFiles = () => undefined) {
     const contexts = new Map();
     const stack = [];
     let nextHandle = 1;
@@ -68,9 +71,20 @@ export function createActivationContexts(memory, findManifest, setSystemError, f
 
     // The context keeps the manifest text, so deleting the file afterwards changes nothing.
     function createFromFile(source) {
-        if (!filesystem) return fail(notSupported, -1);
+        const files = runtimeFiles();
+        if (!filesystem && !files) return fail(notSupported, -1);
         const input = readPath(new DataView(memory.buffer), source >>> 0);
         if (input.error) return fail(input.error, -1);
+        if (!filesystem) {
+            // The path is the runtime's own (System.IO's), so it is passed through unchanged.
+            const file = files.read(input.path);
+            if (file.error) return fail(file.error, -1);
+            const parsed = classifyManifest(file.bytes);
+            if (parsed.error) return fail(parsed.error, -1);
+            const handle = nextHandle++;
+            contexts.set(handle, { manifest: parsed.manifest, references: 1 });
+            return handle;
+        }
         const absolute = resolveFullPath(input.path, filesystem.currentDirectory);
         if (absolute.error) return fail(absolute.error, -1);
         const found = resolveMountPath(absolute.result, launchMount(memory, filesystem));

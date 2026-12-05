@@ -75,6 +75,17 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         element.style.height = (bottom - top) / scale + "px";
         canvas.style.width = canvas.width / scale + "px";
         canvas.style.height = canvas.height / scale + "px";
+        // The frame's undrawn resize margin is transparent, as DWM shows it; the shadow DWM draws there
+        // is a page-side approximation (CSS drop-shadow), not part of any window's pixels.
+        const margin = (window.frameMargin ?? 0) / scale;
+        canvas.style.clipPath = margin ? `inset(${margin}px)` : "";
+        element.style.filter = margin ? "drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35))" : "";
+        element.style.overflow = margin ? "visible" : "hidden";
+        // With a browser-drawn frame, the close button is an invisible target over the frame's own
+        // close box (window-frame.mjs: 34 x 23 pixels, 8 from the top and right edges).
+        const { close } = entry;
+        if (margin) Object.assign(close.style, { top: 8 / scale + "px", right: 8 / scale + "px", width: 34 / scale + "px",
+            height: 23 / scale + "px", padding: "0", color: "transparent" });
         client.style.left = (clientLeft - left) / scale + "px";
         client.style.top = (clientTop - top) / scale + "px";
         client.style.width = (clientRight - clientLeft) / scale + "px";

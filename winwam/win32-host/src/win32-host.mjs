@@ -69,6 +69,7 @@ let nextSystemClassLibrary = 1;
 export function createWin32Host(memory, executablePath, assets = [], windows = createWindowState(),
     errors = { system: 0, pinvoke: 0 }, dynamicLibraries, windowCreationMetrics, win32FileSystem, desktop = false,
     displayCapabilities, onWinEvent, gdi) {
+    let runtimeFiles; // WinWAM: set by useRuntimeFiles
     if (desktop && dynamicLibraries && !dynamicLibraries.hasLibrary("user32.dll")) {
         dynamicLibraries.registerLibrary("user32.dll", new Map([["DefWindowProcW", {
             signature: windowProcedureSignature,
@@ -232,6 +233,9 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     return {
         // Lane D2 (decision 0170): connects the launch's native registry (gdi32, user32 DrawTextW,
         // uxtheme) for the system classes' painting. Not a Wasm import.
+        // WinWAM: the app runtime's own files ({ read(path) }, see activation-context.mjs), for a host
+        // with no launch filesystem.
+        useRuntimeFiles(files) { runtimeFiles = files; },
         useNativeRegistry(registry) {
             systemClasses?.useNativeRegistry(registry);
         },
@@ -253,7 +257,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         callWindowProcW(token, hwnd, message, wparam, lparam) {
             return dynamicLibraries.invoke(token, windowProcedureSignature, hwnd, message, wparam, lparam);
         },
-        ...createActivationContexts(memory, findManifest, value => { errors.system = value; }, win32FileSystem),
+        ...createActivationContexts(memory, findManifest, value => { errors.system = value; }, win32FileSystem, () => runtimeFiles),
         ...createDpiAwareness(value => { errors.system = value; }, windows),
         getDC: hwnd => displayContexts.getDC(hwnd),
         releaseDC: displayContexts.releaseDC,

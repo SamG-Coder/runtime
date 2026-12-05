@@ -1,4 +1,5 @@
 import { sharedWindowSurfaces } from "./window-surfaces.mjs";
+import { undrawnFrameMargin } from "./window-frame.mjs";
 
 // The read-only window-manager adapter lane D's presenter consumes (#329, decision 0128). Everything
 // comes from the launch's window state; nothing here changes it.
@@ -6,7 +7,9 @@ import { sharedWindowSurfaces } from "./window-surfaces.mjs";
 //                       shown or hidden
 //   windowInfo(hwnd)    { visible, outer, client } with [l, t, r, b] rectangles in the guest's screen
 //                       coordinates (device pixels of the launch's virtual display); visible is
-//                       IsWindowVisible. undefined for a destroyed window.
+//                       IsWindowVisible; frameMargin is the undrawn resize margin of a browser-drawn
+//                       frame (window-frame.mjs), which the page shows as transparent. undefined for
+//                       a destroyed window.
 //   windowSurface(hwnd) the top-level window's backing surface, shared with the client DCs, or
 //                       undefined before anything drew to it
 //   onTopLevelChange(listener(hwnd, kind)) called synchronously after a top-level create,
@@ -21,7 +24,8 @@ export function createWindowManagerAdapter(windows) {
             if (!windows.hasWindow(hwnd)) return undefined;
             const geometry = windows.getWindowGeometry(hwnd);
             const empty = [0, 0, 0, 0];
-            return { visible: windows.isWindowVisible(hwnd), outer: geometry?.outer ?? empty, client: geometry?.client ?? empty };
+            const frameMargin = undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
+            return { visible: windows.isWindowVisible(hwnd), outer: geometry?.outer ?? empty, client: geometry?.client ?? empty, frameMargin };
         },
         windowSurface: hwnd => windows.hasWindow(hwnd >>> 0) ? surfaces.windowSurface(hwnd >>> 0) : undefined,
         onTopLevelChange: listener => windows.onTopLevelChange(listener)

@@ -1,4 +1,5 @@
 import { dotnet } from './_framework/dotnet.js'
+import { displayOptionsFromQuery } from './win32-display.mjs';
 const out = document.getElementById('out');
 const log = t => { out.textContent += t + '\n'; };
 const t0 = performance.now();
@@ -18,14 +19,22 @@ globalThis.win32Host = {
 };
 
 try {
-    await dotnet.withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
+    // ?highdpi=SystemAware (or PerMonitorV2...): the probe app calls Application.SetHighDpiMode first.
+    const highDpi = new URLSearchParams(location.search).get('highdpi') ?? '';
+    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
     log(`[startup] runtime ready after ${Math.round(performance.now() - t0)} ms`);
     const { createWin32Bridge } = await import('./win32-adapter.mjs');
-    bridge = createWin32Bridge({ log, desktop: document.getElementById('desktop') });
+    // The virtual display comes from the page URL: ?width=1280&height=720&dpi=120&style=classic.
+    bridge = createWin32Bridge({ log, desktop: document.getElementById('desktop'), display: displayOptionsFromQuery(location.search) });
+    log(`[display] ${document.getElementById('desktop').dataset.win32Display}`);
     const code = await dotnet.run();
     log(`== exit ${code}`);
 } catch (err) { log('== threw: ' + (err?.stack ?? err)); }
 log(`host calls: ${calls.length}`);
 for (const c of calls.slice(-90)) log(`  ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
+// ?trace=<regex>: every host call whose name matches, in order (e.g. trace=comctl|uxtheme).
+const trace = new URLSearchParams(location.search).get('trace');
+if (trace) for (const c of calls.filter(c => new RegExp(trace, 'i').test(c.name)))
+    log(`  trace ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
 if (bridge) log('missing: ' + [...bridge.missing.keys()].join(', '));
 window.__probeDone = true;
