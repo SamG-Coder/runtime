@@ -16,6 +16,16 @@
 //     disabled window (one with a modal dialog open) activates its enabled owned pop-up instead, as
 //     Windows activates the last active pop-up.
 //
+// More windows than fit: every task button keeps a minimum width (Windows 11 112 CSS pixels, classic 80)
+// and shrinks to it before anything is hidden. Past that:
+//   - windows11: the bar shows as many as fit and a "..." button; it opens a flyout listing the rest,
+//     whose entries act as their buttons would. The active window always keeps a button on the bar
+//     (it takes the last visible place), as Windows 11 keeps the active app in view.
+//   - classic: the buttons are split into pages of as many as fit, with the classic up/down arrows
+//     to the right of them; the page that holds the active window is shown when it changes.
+// The space is the bar less the start button and the tray (Windows 11 keeps the buttons centred, so
+// the tray's width is left free on both sides).
+//
 // The buttons follow the window manager's top-level change notifications (onTopLevelChange) and the
 // window-state changes the caller reports (refresh()), coalesced to one update per animation frame so
 // the taskbar never reads window state in the middle of one of the app's calls. Activation of a window
@@ -48,7 +58,7 @@ const css = `
   border-radius:2px; background:#8a8a8a; transition:width 167ms cubic-bezier(.17,.17,0,1), margin-left 167ms cubic-bezier(.17,.17,0,1); }
 .w32-taskbar-button.w32-active::after { width:16px; margin-left:-8px; background:#005fb8; }
 .w32-taskbar-button.w32-minimized .w32-taskbar-label { opacity:0.72; }
-.w32-taskbar-start { padding:0; width:40px; justify-content:center; }
+.w32-taskbar-start { flex:none; padding:0; width:40px; justify-content:center; }
 .w32-taskbar:not(.w32-classic) .w32-taskbar-start .w32-taskbar-label { display:none; }
 .w32-taskbar-side { flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; height:100%; }
 .w32-taskbar-start::after, .w32-taskbar-tray .w32-taskbar-button::after { display:none; }
@@ -71,6 +81,29 @@ const css = `
 .w32-start-footer { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 28px; background:rgba(0,0,0,0.035);
   border-top:1px solid rgba(0,0,0,0.06); color:#3d3d3d; }
 .w32-start-footer .w32-start-item { height:32px; }
+.w32-taskbar-apps > .w32-taskbar-button[data-win32-taskbutton] { flex:0 1 auto; min-width:112px; }
+.w32-taskbar-more { width:40px; min-width:40px; padding:0; justify-content:center; font-size:16px; letter-spacing:1px; }
+.w32-taskbar-more::after { display:none; }
+.w32-taskbar-more.w32-has-active::after { display:block; width:16px; margin-left:-8px; background:#005fb8; }
+.w32-overflow { position:absolute; z-index:2147483001; display:none; flex-direction:column; gap:2px; padding:8px; max-height:60%; overflow:auto;
+  min-width:220px; max-width:320px; box-sizing:border-box; transform:translateX(-50%);
+  font:12px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; color:#1a1a1a; background:rgba(243,243,243,0.92);
+  backdrop-filter:blur(40px) saturate(1.6); -webkit-backdrop-filter:blur(40px) saturate(1.6);
+  border:1px solid rgba(0,0,0,0.1); border-radius:8px; box-shadow:0 16px 48px rgba(0,0,0,0.22); user-select:none; }
+.w32-overflow.w32-open { display:flex; }
+.w32-overflow .w32-start-item { width:100%; }
+.w32-overflow .w32-start-item > span:last-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.w32-overflow .w32-start-item.w32-active { background:rgba(0,0,0,0.06); font-weight:600; }
+.w32-taskbar-pager { flex:none; display:none; flex-direction:column; gap:0; height:22px; width:16px; }
+.w32-taskbar-pager.w32-open { display:flex; }
+.w32-taskbar-pager button { flex:1; width:16px; padding:0; margin:0; border:0; background:#d4d0c8; display:grid; place-items:center;
+  box-shadow:inset -1px -1px #404040, inset 1px 1px #fff, inset -2px -2px #808080; }
+.w32-taskbar-pager button:active:not(:disabled) { box-shadow:inset 1px 1px #404040, inset -1px -1px #fff; }
+.w32-taskbar-pager button::before { content:""; border:3px solid transparent; }
+.w32-taskbar-pager button:first-child::before { border-bottom:3px solid #000; border-top:0; }
+.w32-taskbar-pager button:last-child::before { border-top:3px solid #000; border-bottom:0; }
+.w32-taskbar-pager button:disabled::before { border-bottom-color:#808080; border-top-color:#808080; filter:drop-shadow(1px 1px #fff); }
+
 /* The classic look: the classic theme's 3D face colours and bevels, Tahoma 8 pt. */
 .w32-taskbar.w32-classic { font:11px Tahoma,"Microsoft Sans Serif","Segoe UI",sans-serif; color:#000; background:#d4d0c8;
   backdrop-filter:none; -webkit-backdrop-filter:none; border:0; box-shadow:inset 0 1px #d4d0c8, inset 0 2px #fff; padding:4px 2px 2px; }
@@ -79,7 +112,9 @@ const css = `
 .w32-classic .w32-taskbar-apps { justify-content:flex-start; gap:3px; padding:0; }
 .w32-classic .w32-taskbar-button { height:22px; min-width:0; gap:4px; padding:0 5px 0 4px; border:0; border-radius:0; background:#d4d0c8; transition:none;
   box-shadow:inset -1px -1px #404040, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #d4d0c8; }
-.w32-classic .w32-taskbar-apps > .w32-taskbar-button:not(.w32-taskbar-start) { flex:0 1 160px; }
+.w32-classic .w32-taskbar-apps { flex:1 1 0; min-width:0; }
+.w32-classic .w32-taskbar-apps > .w32-taskbar-button[data-win32-taskbutton] { flex:0 1 160px; min-width:80px; }
+.w32-classic .w32-taskbar-pager { margin-left:auto; }
 .w32-classic .w32-taskbar-button:hover { background:#d4d0c8; border:0; }
 .w32-classic .w32-taskbar-button::after { display:none; }
 .w32-classic .w32-taskbar-button.w32-active, .w32-classic .w32-taskbar-button:active {
@@ -97,7 +132,7 @@ const css = `
 .w32-classic .w32-taskbar-tray .w32-taskbar-button:not(.w32-taskbar-clock) { width:18px; justify-content:center; }
 .w32-classic .w32-taskbar-clock { flex-direction:row; line-height:18px; }
 .w32-classic .w32-taskbar-clock > :last-child { display:none; }
-.w32-start-menu.w32-classic { left:2px; width:240px; transform:none; transition:none; border:0; border-radius:0; padding:2px 2px 2px 26px;
+.w32-start-menu.w32-classic { left:2px; width:240px; min-height:104px; box-sizing:border-box; transform:none; transition:none; border:0; border-radius:0; padding:2px 2px 2px 26px;
   font:11px Tahoma,"Microsoft Sans Serif","Segoe UI",sans-serif; color:#000; background:#d4d0c8; backdrop-filter:none; -webkit-backdrop-filter:none;
   box-shadow:inset -1px -1px #404040, inset 1px 1px #d4d0c8, inset -2px -2px #808080, inset 2px 2px #fff, 2px 2px 0 rgba(0,0,0,0.15); }
 .w32-start-menu.w32-classic.w32-open { transform:none; }
@@ -265,7 +300,61 @@ export function createTaskbar({ desktop, windows, height = 48, theme = "windows1
         menu.replaceChildren(heading, list, footer);
     }
 
-    desktop.append(menu, bar);
+    // More windows than fit (see the top of the file): Windows 11's "..." button and its flyout, and
+    // the classic page arrows.
+    const more = button("Show more windows", "");
+    more.classList.add("w32-taskbar-more");
+    more.dataset.win32More = "";
+    more.querySelector(".w32-taskbar-icon").remove();
+    more.querySelector(".w32-taskbar-label").replaceWith(doc.createTextNode("\u2026"));
+    const overflow = doc.createElement("div");
+    overflow.className = "w32-overflow";
+    overflow.dataset.win32Overflow = "";
+    overflow.style.bottom = height + 12 + "px";
+    overflow.setAttribute("role", "menu");
+    for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "mousemove", "click", "dblclick", "wheel", "contextmenu"])
+        overflow.addEventListener(type, event => event.stopPropagation());
+    let hidden = []; // the windows behind the "..." button
+    const setOverflow = open => {
+        overflow.classList.toggle("w32-open", open);
+        more.classList.toggle("w32-active", open);
+        if (open) fillOverflow();
+    };
+    more.addEventListener("click", () => setOverflow(!overflow.classList.contains("w32-open")));
+    desktop.addEventListener("pointerdown", event => { if (!more.contains(event.target) && !overflow.contains(event.target)) setOverflow(false); }, true);
+    function fillOverflow() {
+        const active = activeButtonWindow();
+        overflow.replaceChildren(...hidden.map(hwnd => {
+            const item = doc.createElement("button");
+            item.type = "button";
+            item.className = "w32-start-item" + (hwnd === active ? " w32-active" : "");
+            item.dataset.win32Overflowbutton = String(hwnd);
+            const text = doc.createElement("span");
+            text.textContent = windows.getWindowTitle(hwnd) || "(untitled)";
+            item.append(iconElement(hwnd), text);
+            item.addEventListener("click", () => { setOverflow(false); toggle(hwnd); });
+            return item;
+        }));
+        // Centred over the "..." button, kept on the screen.
+        const box = more.getBoundingClientRect(), screen = desktop.getBoundingClientRect();
+        const scale = screen.width / desktop.offsetWidth || 1;
+        const centre = (box.left + box.width / 2 - screen.left) / scale;
+        const half = overflow.offsetWidth / 2;
+        overflow.style.left = Math.min(Math.max(centre, half + 8), desktop.offsetWidth - half - 8) + "px";
+    }
+    const pager = doc.createElement("div");
+    pager.className = "w32-taskbar-pager";
+    pager.dataset.win32Pager = "";
+    const pageUp = doc.createElement("button"), pageDown = doc.createElement("button");
+    pageUp.type = pageDown.type = "button";
+    pageUp.setAttribute("aria-label", "Previous taskbar page");
+    pageDown.setAttribute("aria-label", "Next taskbar page");
+    pager.append(pageUp, pageDown);
+    let page = 0, pageFollows = 0; // the classic page shown, and the active window it was last moved to
+    pageUp.addEventListener("click", () => { page--; pageFollows = activeButtonWindow(); update(); });
+    pageDown.addEventListener("click", () => { page++; pageFollows = activeButtonWindow(); update(); });
+
+    desktop.append(menu, overflow, bar);
 
     function button(label, glyph) {
         const element = doc.createElement("button");
@@ -335,8 +424,9 @@ export function createTaskbar({ desktop, windows, height = 48, theme = "windows1
         const shown = taskWindows();
         const active = activeButtonWindow();
         for (const [hwnd, element] of buttons) if (!shown.includes(hwnd)) { element.remove(); buttons.delete(hwnd); }
+        const onBar = fit(shown, active);
         const children = [start];
-        for (const hwnd of shown) {
+        for (const hwnd of onBar) {
             let element = buttons.get(hwnd);
             if (!element) {
                 element = button("", windowGlyph);
@@ -354,9 +444,52 @@ export function createTaskbar({ desktop, windows, height = 48, theme = "windows1
             element.setAttribute("aria-pressed", String(hwnd === active && !minimized));
             children.push(element);
         }
+        if (!classic && hidden.length) {
+            more.classList.toggle("w32-has-active", hidden.includes(active));
+            children.push(more);
+        }
+        if (classic) children.push(pager);
         // Reorder only when the order changed, so hover and focus survive an update.
         if (children.length !== apps.children.length || children.some((child, i) => apps.children[i] !== child)) apps.replaceChildren(...children);
         if (menu.classList.contains("w32-open")) fillMenu();
+        if (overflow.classList.contains("w32-open")) { if (hidden.length) fillOverflow(); else setOverflow(false); }
+    }
+    // The windows that get a button on the bar now; sets `hidden` (Windows 11) or the page (classic).
+    function fit(shown, active) {
+        const minimum = classic ? 80 : 112, gap = classic ? 3 : 4;
+        let space;
+        if (classic) space = apps.clientWidth - start.offsetWidth - 3;
+        else {
+            // Centred between equal sides, each at least the tray's width.
+            const width = bar.clientWidth - 2 * tray.offsetWidth - 16;
+            apps.style.maxWidth = Math.max(0, width) + "px";
+            space = width - 16 - start.offsetWidth;
+        }
+        const fits = count => count * minimum + count * gap <= space;
+        let all = 0;
+        while (all < shown.length && fits(all + 1)) all++;
+        if (all >= shown.length) { hidden = []; page = 0; pager.classList.remove("w32-open"); return shown; }
+        // Not all fit: room for the "..." button (40) or the page arrows (16).
+        const extra = (classic ? 16 : 40) + gap;
+        let count = 0;
+        while (fits(count + 1) && (count + 1) * (minimum + gap) + extra <= space) count++;
+        count = Math.max(1, count);
+        if (classic) {
+            const pages = Math.ceil(shown.length / count);
+            const activePage = shown.indexOf(active) >= 0 ? Math.floor(shown.indexOf(active) / count) : -1;
+            // A newly active window brings its page into view; the arrows move freely otherwise.
+            if (active !== pageFollows) { pageFollows = active; if (activePage >= 0) page = activePage; }
+            page = Math.min(Math.max(page, 0), pages - 1);
+            pageUp.disabled = page === 0;
+            pageDown.disabled = page === pages - 1;
+            pager.classList.add("w32-open");
+            hidden = [];
+            return shown.slice(page * count, page * count + count);
+        }
+        const onBar = shown.slice(0, count);
+        if (active && shown.includes(active) && !onBar.includes(active)) onBar[count - 1] = active;
+        hidden = shown.filter(hwnd => !onBar.includes(hwnd));
+        return onBar;
     }
     let pending = false;
     function schedule() {
@@ -379,7 +512,7 @@ export function createTaskbar({ desktop, windows, height = 48, theme = "windows1
             unsubscribe();
             clearTimeout(clockTimer);
             for (const type of ["pointerup", "keyup"]) desktop.removeEventListener(type, afterInput, true);
-            bar.remove(); menu.remove();
+            bar.remove(); menu.remove(); overflow.remove();
         },
     };
 }

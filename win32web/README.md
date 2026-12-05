@@ -113,6 +113,15 @@ desktop:
     key input. Nothing is polled.
   - The start menu lists the open windows and has "Display settings...".
   - The taskbar's own pointer input never reaches the app.
+  - More windows than fit: each task button keeps a minimum width (112 pixels for Windows 11, 80 for
+    classic) and shrinks to it before anything is hidden. Past that:
+    - Windows 11 shows as many as fit, plus a "..." button. Its flyout lists the rest, and its entries
+      act as their buttons would. The active window always keeps a place on the bar.
+    - Classic splits the buttons into pages with the classic up/down arrows. A newly active window
+      brings its page into view.
+    - The space is the bar less the Start button and the tray. Windows 11 keeps the buttons centred,
+      so it leaves the tray's width free on both sides.
+    - Checked with a fake window manager (20 windows) in headless Edge, since the probe opens only two.
   - Window title bars do not follow `style` yet. `style=classic` turns the app's visual styles off, and
     on Windows 11 such an app still gets the modern frame from DWM. A real classic frame (an 18-pixel
     gradient caption, beveled caption buttons, different border metrics) belongs to the old Classic
