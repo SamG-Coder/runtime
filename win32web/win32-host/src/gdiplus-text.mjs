@@ -113,6 +113,7 @@ export function createGdiplusText(context) {
         };
         const scaled = units => F(F(units * em) / metrics.emHeight);
         const characters = [...text];
+        const unitList = characters.map(unitsOf);
         let width = scaled(characters.reduce((sum, character) => sum + unitsOf(character), 0));
         // Without MeasureTrailingSpaces GDI+ measures the whole line, then takes off each trailing
         // space's width in turn, from the end (float32 at each step: not the width of the trimmed text).
@@ -121,12 +122,14 @@ export function createGdiplusText(context) {
         // The line's height is the cell (ascent + descent), not the line spacing: they differ for
         // faces with a line gap, such as Arial.
         let height = scaled(metrics.cellAscent + metrics.cellDescent);
+        const pad = format.typographic ? 0 : F(em * sixth);
         if (!format.typographic) {
-            const pad = F(em * sixth);
             width = F(F(width + pad) + pad);
             height = F(height + F(em / 8));
         }
-        return { width, height };
+        // Win32Web: where the first `count` characters end, from the line's left (after the leading pad).
+        const prefix = count => F(pad + scaled(unitList.slice(0, count).reduce((sum, units) => sum + units, 0)));
+        return { width, height, prefix, characters };
     }
 
     // Offset of a box of `size` within a layout extent: near, center or far; an extent of 0 is a
@@ -170,6 +173,45 @@ export function createGdiplusText(context) {
         ...accessors("Trimming", "trimming", value => value >= 0 && value <= 5),
         ...accessors("HotkeyPrefix", "hotkeyPrefix", value => value >= 0 && value <= 2),
 
+        // Win32Web: measurable character ranges (GdipSetStringFormatMeasurableCharacterRanges, at most 32, as GDI+
+        // allows) and GdipMeasureCharacterRanges: each range's region is the rectangle from where the characters
+        // before it end to where its own end, at the measured line's height, in the measured line's box. TO RECORD:
+        // derived from the recorded advance model, not compared with GDI+'s own range regions yet.
+        GdipSetStringFormatMeasurableCharacterRanges: entry("GdipSetStringFormatMeasurableCharacterRanges", (state, handle, count, ranges) => {
+            const format = formatOf(handle);
+            if (!format || (count | 0) < 0 || ((count | 0) > 0 && (ranges >>> 0) === 0)) return InvalidParameter;
+            if ((count | 0) > 32) return 11; // ValueOverflow
+            const data = view(state, "GdipSetStringFormatMeasurableCharacterRanges", ranges, 8 * Math.max(1, count | 0));
+            format.ranges = Array.from({ length: count | 0 }, (_, i) => [data.getInt32(8 * i, true), data.getInt32(8 * i + 4, true)]);
+            return Ok;
+        }),
+        GdipGetStringFormatMeasurableCharacterRangeCount: entry("GdipGetStringFormatMeasurableCharacterRangeCount", (state, handle, out) => {
+            const format = formatOf(handle);
+            if (!format || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetStringFormatMeasurableCharacterRangeCount", out, format.ranges?.length ?? 0);
+            return Ok;
+        }),
+        GdipMeasureCharacterRanges: withGraphics("GdipMeasureCharacterRanges", (state, graphics, text, length, fontHandle, layout, formatHandle, regionCount, regions) => {
+            const name = "GdipMeasureCharacterRanges";
+            const font = context.fontOf(fontHandle), format = formatOf(formatHandle);
+            if ((text >>> 0) === 0 || !font || (layout >>> 0) === 0 || !format || (regions >>> 0) === 0) return InvalidParameter;
+            const ranges = format.ranges ?? [];
+            if ((regionCount | 0) < ranges.length) return InvalidParameter;
+            const string = readText(state, name, text, length | 0);
+            const [x, y, layoutWidth, layoutHeight] = readFloats(state, name, layout, 4);
+            const line = string.length > 0 ? measureLine(name, graphics, font, string, format) : { width: 0, height: 0, prefix: () => 0, characters: [] };
+            if (layoutWidth > 0 && line.width > layoutWidth) throw fail(name, "wrapping text to the layout rectangle is not implemented");
+            const boxX = aligned(x, layoutWidth, line.width, format.align), boxY = aligned(y, layoutHeight, line.height, format.lineAlign);
+            const handles = view(state, name, regions, 4 * ranges.length);
+            ranges.forEach(([first, count], i) => {
+                const region = objectOf(handles.getUint32(4 * i, true), "region");
+                if (!region) throw fail(name, "region " + i + " is not a region");
+                const start = Math.max(0, Math.min(first, line.characters.length)), end = Math.max(start, Math.min(first + count, line.characters.length));
+                const left = F(boxX + line.prefix(start)), right = F(boxX + line.prefix(end));
+                region.shape = count > 0 && end > start ? { rect: [left, boxY, F(right - left), line.height] } : { rect: [0, 0, 0, 0] };
+            });
+            return Ok;
+        }),
         // (graphics, text, length, font, layoutRect, format, boundingBox, codepointsFitted, linesFilled)
         GdipMeasureString: withGraphics("GdipMeasureString", (state, graphics, text, length, fontHandle, layout, formatHandle, box, fitted, lines) => {
             const name = "GdipMeasureString";
