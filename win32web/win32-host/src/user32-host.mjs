@@ -1,3 +1,4 @@
+import { createWindowScroll } from "./window-scroll.mjs";
 import { keyboardState, mapVirtualKey, translateKey } from "./keyboard-layout.mjs";
 import { createDpiMetricsRegistry } from "./dpi-metrics.mjs";
 import { usKeyboardLayout } from "./keyboard-layout.mjs";
@@ -158,7 +159,7 @@ export function createUser32Registry(windows, { onIdle } = {}) {
     };
     systemMenuState(windows).repaint = repaintFrame;
     const text = createWindowText(windows, repaintFrame);
-    return {
+    const entries = {
         ...geometry.entries,
         // Stage 522: GetDlgItem looks among the window's direct children, hidden ones included, for the
         // control ID; none is ERROR_CONTROL_ID_NOT_FOUND (1421) and an invalid window 1400 (recorded).
@@ -401,4 +402,10 @@ export function createUser32Registry(windows, { onIdle } = {}) {
             return queue.killTimer(hwnd, id) ? 1 : 0;
         }
     };
+    // ScrollWindowEx (window-scroll.mjs) moves children with this registry's SetWindowPos.
+    Object.assign(entries, createWindowScroll(windows, {
+        setWindowPos: (state, ...args) => entries["user32!SetWindowPos"](state, ...args),
+        setRectRegion: (state, ...args) => windows.gdi().registry["gdi32!SetRectRgn"](state, ...args),
+    }));
+    return entries;
 }
