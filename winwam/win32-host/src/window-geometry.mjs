@@ -100,9 +100,16 @@ export function createWindowGeometry(windows) {
         requireSupported("SetWindowPos", hwnd, true);
         if ((flags & ~supportedFlags) !== 0) throw diagnostic("SetWindowPos", "with flags 0x" + flags.toString(16));
         // Stage 494: a child restacks among its siblings: HWND_TOP, HWND_BOTTOM or after a sibling.
-        // A top-level z-order change through SetWindowPos stays a diagnostic.
-        if ((flags & noZOrder) === 0) {
-            if (!isChild(hwnd)) throw diagnostic("SetWindowPos", "z-order change of a top-level window");
+        // WinWAM: a top-level window restacks in the tracked z-order: HWND_TOP, HWND_BOTTOM or after another
+        // top-level window; HWND_TOPMOST and HWND_NOTOPMOST (the topmost band) are not implemented.
+        if ((flags & noZOrder) === 0 && !isChild(hwnd)) {
+            const target = after >>> 0;
+            if (target === 0xffffffff || target === 0xfffffffe)
+                throw diagnostic("SetWindowPos", "HWND_TOPMOST / HWND_NOTOPMOST (the topmost band)");
+            if (target !== 0 && target !== 1 && (!windows.hasWindow(target) || isChild(target) || target === hwnd))
+                throw diagnostic("SetWindowPos", "insert-after 0x" + target.toString(16) + " for a top-level window");
+        }
+        if ((flags & noZOrder) === 0 && isChild(hwnd)) {
             const target = after >>> 0;
             if (target !== 0 && target !== 1 &&
                 (!windows.hasWindow(target) || !isChild(target) || parentOf(target) !== parentOf(hwnd) || target === hwnd))
@@ -134,7 +141,12 @@ export function createWindowGeometry(windows) {
                 throw diagnostic("SetWindowPos", "moving a visible child window");
             if (visibleChild && (requestFlags & noZOrder) === 0)
                 throw diagnostic("SetWindowPos", "restacking a visible child window");
-            const restacked = (requestFlags & noZOrder) === 0 && windows.restackChild(hwnd, after >>> 0);
+            const restacked = (requestFlags & noZOrder) === 0 &&
+                (isChild(hwnd) ? windows.restackChild(hwnd, after >>> 0) : windows.restackTopLevel(hwnd, after >>> 0));
+            // A restacked shown top-level window and those it overlaps repaint what changed; the host
+            // invalidates every shown top-level window, a superset (decision 0134).
+            if (restacked && !isChild(hwnd))
+                for (const top of windows.zOrder()) if (windows.isWindowVisible(top)) windows.invalidateShownWindow(top);
             // SWP_FRAMECHANGED: the window recomputes its non-client area (WM_NCCALCSIZE with
             // NCCALCSIZE_PARAMS) even when it neither moves nor changes size, as after a style change.
             const reframed = (requestFlags & frameChanged) !== 0;

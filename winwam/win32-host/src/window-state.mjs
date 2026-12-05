@@ -522,6 +522,19 @@ export function createWindowState() {
             rest.forEach((sibling, index) => { windows.get(sibling).order = index; });
             return true;
         },
+        // WinWAM: SetWindowPos z-order for a top-level window: HWND_TOP (0), HWND_BOTTOM (1) or after another
+        // top-level window, in the tracked z-order (topmost first). True when the order changed.
+        restackTopLevel(handle, insertAfter) {
+            handle >>>= 0;
+            const rest = zOrder.filter(window => window !== handle);
+            const at = insertAfter === 0 ? 0 : insertAfter === 1 ? rest.length : rest.indexOf(insertAfter >>> 0) + 1;
+            rest.splice(at, 0, handle);
+            if (rest.every((window, index) => window === zOrder[index])) return false;
+            zOrder.splice(0, zOrder.length, ...rest);
+            reorderedWindows = true;
+            notifyTopLevel(handle, "zorder");
+            return true;
+        },
         getWindowAttributes(handle) {
             return windows.get(handle >>> 0)?.attributes;
         },
