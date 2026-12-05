@@ -29,14 +29,15 @@ these hosts are maintained here.
 ## Host options: the virtual display
 
 `createWin32Bridge({ log, desktop, display })` (the probe's `wwwroot/win32-adapter.mjs`) takes the
-display the app runs on. The probe page reads it from its URL:
-`index.html?width=2560&height=1440&dpi=144&style=windows11`.
+display the app runs on. The probe page takes it from its start-up chooser (see "The host shell"
+below) or from its URL: `index.html?width=2560&height=1440&dpi=144&style=windows11`.
 
 | option | default | meaning |
 | --- | --- | --- |
 | `width`, `height` | 1920, 1080 | the screen in device pixels (320-16384) |
 | `dpi` | 96 | the display DPI; one of 72, 96, 120, 144, 168, 192, 240, 288 (the DPIs with recorded Windows metrics) |
 | `style` | `windows11` | `windows11`: visual styles on; `classic`: visual styles off (IsAppThemed FALSE) |
+| `taskbar` | `true` (`?taskbar=1`) | the Windows 11-style taskbar along the bottom; `false` (`?taskbar=0`): none, and the work area is the whole screen |
 
 How the app sees it (`wwwroot/win32-display.mjs`, `win32-host-extras.mjs`):
 - A **DPI-aware** app (it called SetProcessDpiAwarenessContext, e.g. `Application.SetHighDpiMode`)
@@ -50,6 +51,79 @@ How the app sees it (`wwwroot/win32-display.mjs`, `win32-host-extras.mjs`):
 
 Not recorded yet, so diagnosed: SM_CXMAXTRACK/SM_CYMAXTRACK for an aware app at a DPI other than 96
 (GetSystemMetricsForDpi does not rescale them; it needs a recording on a display at that DPI).
+
+## The host shell (2026-12-05)
+
+The probe page (`wwwroot/index.html`, `main.js`, `host-shell.mjs`) looks and works like a Windows 11
+desktop:
+
+- **Start-up chooser.** Before the runtime loads, a dialog asks for the screen:
+  - resolution: presets from 1024 x 768 to 3840 x 2160, "Fit this browser window", or a custom
+    width x height;
+  - scale: 100% to 300%, the recorded DPIs 96, 120, 144, 168, 192, 240, 288;
+  - style: Windows 11 (visual styles on) or Classic;
+  - whether to show the taskbar.
+
+  It refuses a size that a DPI-unaware app would see as fractional (for example, at 125% the width
+  and height must be multiples of 5). The last choice is remembered in `localStorage`
+  (`win32web.display`) and prefills the chooser next time. The choice becomes
+  `createWin32Bridge({ display })`.
+  - URL display options (`width`, `height`, `dpi`, `style`, `taskbar`) skip the chooser and are used
+    as given.
+  - An automated browser (`navigator.webdriver`) skips it too, so scripted runs keep working as before.
+  - `?chooser=1` shows it anyway, prefilled from the URL. `?chooser=0` never shows it.
+  - The start menu's "Display settings..." entry reloads the page with the chooser.
+- **Borderless.** The screen sits alone in a stage that fills the browser window: no margin, border,
+  outline or scroll bars.
+  - When the screen's CSS size (width * 96 / dpi) differs from the window, a CSS transform scales it
+    to fit, keeping the aspect ratio and centring it. The scale is
+    `s = min(window width / screen width, window height / screen height)`, and the rest of the stage
+    is a dark letterbox.
+  - The windows' own pixels are unchanged. A whole-number scale keeps them pixelated (sharp); any
+    other scale resamples them smoothly.
+  - Mouse input divides the same scale out (`win32-adapter.mjs` passes
+    `scale / (rendered width / CSS width)` to `attachMouseInput`), so clicks land on the same guest
+    pixels at any fit.
+  - `?fit=contain` scales (the default). `?fit=none` shows the screen unscaled at the top left. That
+    is the default for an automated browser that skips the chooser, whose click coordinates are screen
+    coordinates. Without the old 8-pixel body margin, those coordinates are now exactly screen pixels.
+- **Taskbar** (`win32-host/src/taskbar.mjs`). A 48-pixel strip (in CSS pixels at any scale) along
+  the bottom of the screen:
+  - A centred start button, and one button per task window with its title and icon. The icon is the
+    class icon when there is one, otherwise a generic window glyph.
+  - The active window's button is highlighted with the accent indicator. Running windows get a
+    short grey one, and buttons have the Windows 11 hover and press look.
+  - On the right: a console button and a clock.
+  - Windows get a button by Windows' rules: visible, top-level, unowned or `WS_EX_APPWINDOW`, and
+    not `WS_EX_TOOLWINDOW`. WinForms' ShowDialog forms get one, as they do on Windows.
+  - A click restores a minimized window (WM_SYSCOMMAND SC_RESTORE posted to it). On the active
+    window, or on the window whose owned pop-up is active, it minimizes it (SC_MINIMIZE). On any
+    other window it activates it through the window manager (`activateTopLevel`, as a caption click
+    does). A disabled window activates its enabled owned pop-up instead, its modal dialog.
+  - Buttons follow the window manager's `onTopLevelChange` notifications and `window-states.mjs`'s
+    `onChange`, coalesced to one update per animation frame. Activating a window that is already on
+    top, and title changes, send no notification, so the taskbar also looks again after pointer and
+    key input. Nothing is polled.
+  - The start menu lists the open windows and has "Display settings...".
+  - The taskbar's own pointer input never reaches the app.
+- **Work area.** The taskbar is part of the screen, so the app's work area excludes it. There is one
+  definition, `processView(display).workArea()` in `win32-display.mjs`: the screen less
+  48 * dpi / 96 pixels for a DPI-aware process, and less 48 pixels for an unaware one, whose screen is
+  the 96-DPI virtualized one. Every consumer uses it:
+  - `GetMonitorInfoW` rcWork (rcMonitor stays the whole screen) and `SystemParametersInfoW`
+    SPI_GETWORKAREA, in `win32-host-extras.mjs`;
+  - the maximized rectangle, in `window-states.mjs`. WM_GETMINMAXINFO still offers the procedure
+    Windows' whole-monitor defaults. If the answer still covers the whole monitor, it is shrunk by the
+    part of the monitor outside the work area, Windows' documented adjustment for a monitor with a
+    taskbar. A maximized form so ends at the work area's bottom plus its hidden sizing frame, as on
+    Windows. A procedure that asks for a smaller size keeps it.
+- **Console.** The log (`<pre id="out">`) is hidden and drops down over the screen like a game
+  console:
+  - The `` ` `` (Backquote) key or the taskbar's console button toggles it, and Esc closes it. While
+    the shell uses that key, the app never receives `` ` ``.
+  - It follows new output while scrolled to the bottom.
+  - When hidden, it is moved out of view, not removed, so the probe's step output and `?trace=` lines
+    are still in the page's text for scripted runs.
 
 The probe also takes `?highdpi=SystemAware` (the app calls Application.SetHighDpiMode first) and
 `?trace=<regex>` (prints every matching host call).
@@ -119,7 +193,7 @@ procedures from wasm so nested loops suspend too.
     snapshot now has the STATUS class (the size grip), via `tools/GdiThemes`.
 - **Maximize, minimize and restore** (`win32-host/src/window-states.mjs`), with WM_SIZE reporting the
   state:
-  - Minimized windows appear in a small taskbar under the desktop; a click posts SC_RESTORE.
+  - Minimized windows appear in the taskbar (now the Windows 11-style one; see "The host shell").
   - Dragging a maximized window's caption restores it under the cursor.
   - Exact message order and activation are TO RECORD.
 - **Mouse:**

@@ -12,8 +12,8 @@
 //   viewport height / screen height), centred, the rest of the stage is a dark letterbox. The screen
 //   keeps its own CSS size (width * 96 / dpi), so the windows' pixels are unchanged; only the
 //   browser's compositing scales them. The mouse input divides the same scale out (win32-adapter.mjs).
-//   ?fit=none shows the screen unscaled at the top left (the default for an automated browser, whose
-//   click coordinates are screen coordinates); ?fit=contain scales it.
+//   ?fit=none shows the screen unscaled at the top left (the default for an automated browser that
+//   skips the chooser, whose click coordinates are screen coordinates); ?fit=contain scales it.
 // - attachConsole(): the log (<pre id="out">) is a drop-down console over the screen, hidden until the
 //   ` (Backquote) key or the taskbar's console button toggles it, like a game console. Hidden, it is
 //   moved out of view, not removed from the page, so its text stays in the page's text. While the
@@ -47,7 +47,7 @@ function gcd(a, b) { while (b) [a, b] = [b, a % b]; return a; }
 export function fitMode(search) {
     const value = new URLSearchParams(search).get("fit");
     if (value === "none" || value === "contain") return value;
-    return navigator.webdriver ? "none" : "contain";
+    return navigator.webdriver && new URLSearchParams(search).get("chooser") !== "1" ? "none" : "contain";
 }
 
 // Resolves to the display options for createWin32Bridge. queryOptions: displayOptionsFromQuery's.
