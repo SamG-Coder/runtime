@@ -73,8 +73,8 @@ export function createWindowGeometry(windows) {
     // Stage 445: visible and framed top-level windows move and size (the frame's WM_NCCALCSIZE is
     // window-frame.mjs's). A visible child may be sized in place (Stage 632): its whole client is
     // invalidated, as for a top-level window (decision 0134), and what a shrinking child uncovers is
-    // repainted by its parent. Moving or restacking a visible child would have to carry its pixels, so
-    // it stays a diagnostic, as do framed children.
+    // repainted by its parent. Win32Web: moving or restacking a visible child repaints a superset (its old
+    // rectangle in the parent, then the child); framed children stay a diagnostic.
     // Stage 494: hidden children with WS_BORDER, WS_EX_CLIENTEDGE or WS_EX_STATICEDGE (edgeInset).
     // Stage 632: SetWindowPos may size a visible child in place (visibleChild), as WinForms' AutoSize labels do.
     function requireSupported(entry, hwnd, visibleChild = false) {
@@ -136,13 +136,10 @@ export function createWindowGeometry(windows) {
             const newHeight = requestFlags & noSize ? outer[3] - outer[1] : Math.max(0, requestHeight);
             const moved = left !== outer[0] || top !== outer[1];
             const sized = newWidth !== outer[2] - outer[0] || newHeight !== outer[3] - outer[1];
-            // A visible child that moves or restacks would have to carry its pixels or uncover its siblings,
-            // which is not modelled: only sizing it in place is.
+            // Win32Web: a visible child that moves or restacks: Windows carries its pixels and repaints what it uncovers;
+            // the host repaints a superset instead (decision 0134): its parent under its old rectangle (siblings
+            // included) and the whole child where it now is.
             const visibleChild = isChild(hwnd) && windows.isWindowVisible(hwnd);
-            if (visibleChild && (left !== outer[0] || top !== outer[1]))
-                throw diagnostic("SetWindowPos", "moving a visible child window");
-            if (visibleChild && (requestFlags & noZOrder) === 0)
-                throw diagnostic("SetWindowPos", "restacking a visible child window");
             const restacked = (requestFlags & noZOrder) === 0 &&
                 (isChild(hwnd) ? windows.restackChild(hwnd, after >>> 0) : windows.restackTopLevel(hwnd, after >>> 0));
             // A restacked shown top-level window and those it overlaps repaint what changed; the host
@@ -189,6 +186,11 @@ export function createWindowGeometry(windows) {
                     if (uncovered.length !== 0) windows.visibilityPainter?.()?.hidden(hwnd, uncovered);
                     if (!windows.hasWindow(hwnd)) return 1;
                 }
+            }
+            if (visibleChild && (moved || restacked) && (requestFlags & noRedraw) === 0) {
+                windows.visibilityPainter?.()?.hidden(hwnd, [screenOuter]);
+                if (!windows.hasWindow(hwnd)) return 1;
+                windows.invalidateShownWindow(hwnd);
             }
             writeInts(memory, frame, [hwnd, after, left, top, newWidth, newHeight, changed]);
             windows.dispatchWindowMessage(hwnd, windowPosChanged, 0, frame);

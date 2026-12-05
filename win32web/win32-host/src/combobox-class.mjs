@@ -18,8 +18,13 @@
 //     COLOR_WINDOWTEXT and the CP_DROPDOWNBUTTONRIGHT glyph; CBS_DROPDOWN is CP_BORDER around the edit with
 //     the same button. The list is the items as ListBox paints them, inside a one-pixel COLOR_WINDOWFRAME
 //     border.
-// Not implemented, so diagnosed: CBS_SIMPLE, owner-drawn combos, CBS_SORT, and a list longer than its
-// visible rows (its scroll bar).
+//   - Win32Web, owner-drawn combos (CBS_OWNERDRAWFIXED / CBS_OWNERDRAWVARIABLE, documented, TO RECORD): the parent
+//     gets WM_MEASUREITEM (CtlType ODT_COMBOBOX) for the list's item height (fixed: once, itemID 0; variable: per
+//     item as it is added) and for the selection field (itemID -1); without CBS_HASSTRINGS an item's lParam is its
+//     item data. The selection field and each list item are drawn by the parent through WM_DRAWITEM
+//     (ODA_DRAWENTIRE; the field with ODS_COMBOBOXEDIT, and ODS_SELECTED | ODS_FOCUS while the combo has focus;
+//     a list item with ODS_SELECTED when highlighted).
+// Not implemented, so diagnosed: CBS_SIMPLE, CBS_SORT, and a list longer than its visible rows (its scroll bar).
 
 const WM_CREATE = 0x0001, WM_DESTROY = 0x0002, WM_SIZE = 0x0005, WM_SETFOCUS = 0x0007, WM_KILLFOCUS = 0x0008,
     WM_ENABLE = 0x000a, WM_SETTEXT = 0x000c, WM_GETTEXT = 0x000d, WM_GETTEXTLENGTH = 0x000e, WM_PAINT = 0x000f,
@@ -40,6 +45,8 @@ const CBS_SIMPLE = 1, CBS_DROPDOWN = 2, CBS_DROPDOWNLIST = 3, CBS_OWNERDRAWFIXED
 const EN_CHANGE = 0x300, EN_UPDATE = 0x400;
 const CB_ERR = -1;
 const CP_BORDER = 4, CP_READONLY = 5, CP_DROPDOWNBUTTONRIGHT = 6;
+const WM_DRAWITEM = 0x002b, WM_MEASUREITEM = 0x002c, ODT_COMBOBOX = 3, ODA_DRAWENTIRE = 1,
+    ODS_SELECTED = 0x1, ODS_DISABLED = 0x4, ODS_FOCUS = 0x10, ODS_COMBOBOXEDIT = 0x1000;
 const COLOR_WINDOW = 5, COLOR_WINDOWTEXT = 8, COLOR_HIGHLIGHT = 13, COLOR_HIGHLIGHTTEXT = 14, COLOR_WINDOWFRAME = 6;
 const ETO_OPAQUE = 2, ETO_CLIPPED = 4, TRANSPARENT = 1, DT_SINGLELINE = 0x20, DT_VCENTER = 0x4, DT_NOPREFIX = 0x800, DT_LEFT = 0;
 const WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_POPUP = 0x80000000 | 0, WS_BORDER = 0x00800000, ES_AUTOHSCROLL = 0x80;
@@ -82,6 +89,36 @@ export function createComboBoxClasses(context) {
     }
     const buttonWidth = () => systemMetric(2); // SM_CXVSCROLL
     const selectedText = combo => combo.cursel >= 0 ? combo.items[combo.cursel].text : "";
+    const ownerDrawn = hwnd => (style(hwnd) & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) !== 0;
+    const variable = hwnd => (style(hwnd) & CBS_OWNERDRAWVARIABLE) !== 0;
+    const hasStrings = hwnd => !ownerDrawn(hwnd) || (style(hwnd) & CBS_HASSTRINGS) !== 0;
+    // WM_MEASUREITEM to the parent: MEASUREITEMSTRUCT { CtlType, CtlID, itemID, itemWidth, itemHeight, itemData }.
+    function measureItem(hwnd, itemID, itemData, height) {
+        const parent = parentOf(hwnd);
+        return withFrame(frame => {
+            [ODT_COMBOBOX, idOf(hwnd), itemID, clientSize(hwnd)[0], height, itemData].forEach((v, i) => view().setInt32(frame + 4 * i, v, true));
+            if (parent) send(parent, WM_MEASUREITEM, idOf(hwnd), frame);
+            return view().getInt32(frame + 16, true);
+        });
+    }
+    // WM_DRAWITEM to the parent: DRAWITEMSTRUCT { CtlType, CtlID, itemID, itemAction, itemState, hwndItem, hDC,
+    // rcItem, itemData }.
+    function drawItem(hwnd, hwndItem, hdc, itemID, state, rect) {
+        const combo = stateOf(hwnd), parent = parentOf(hwnd);
+        if (!parent) return;
+        withFrame(frame => {
+            const data = itemID >= 0 && itemID < combo.items.length ? combo.items[itemID].data : 0;
+            [ODT_COMBOBOX, idOf(hwnd), itemID, ODA_DRAWENTIRE, state, hwndItem, hdc].forEach((v, i) => view().setInt32(frame + 4 * i, v, true));
+            writeRect(frame + 28, rect);
+            view().setInt32(frame + 44, data, true);
+            send(parent, WM_DRAWITEM, idOf(hwnd), frame);
+        });
+    }
+    // A list item's height: its own for CBS_OWNERDRAWVARIABLE, else the list's.
+    const rowHeight_ = (hwnd, index) => variable(hwnd) ? (stateOf(hwnd).items[index]?.height ?? itemHeight(hwnd)) : itemHeight(hwnd);
+    const rowTop = (hwnd, index) => { let top = 0; for (let i = 0; i < index; i++) top += rowHeight_(hwnd, i); return top; };
+    const listHeight = (hwnd, rows) => { let total = 0; for (let i = 0; i < rows; i++) total += rowHeight_(hwnd, i); return total; };
+    const rowAt = (hwnd, y) => { let top = 0; const items = stateOf(hwnd).items; for (let i = 0; i < items.length; i++) { top += rowHeight_(hwnd, i); if (y < top) return i; } return items.length - 1; };
 
     // The edit of a CBS_DROPDOWN combo shows the selection's text.
     function syncEdit(hwnd) {
@@ -112,7 +149,11 @@ export function createComboBoxClasses(context) {
                 // needs the height (10 x 19 plus a 1-pixel content margin).
                 const button = [width - buttonWidth(), 0, width, height];
                 call("uxtheme!DrawThemeBackground", theme, hdc, CP_DROPDOWNBUTTONRIGHT, state, writeRect(frame + 16, button), 0);
-                if (kind(hwnd) === CBS_DROPDOWNLIST) {
+                if (kind(hwnd) === CBS_DROPDOWNLIST && ownerDrawn(hwnd)) {
+                    const state = ODS_COMBOBOXEDIT | (enabled ? 0 : ODS_DISABLED) | (combo.focused && !combo.list ? ODS_SELECTED | ODS_FOCUS : 0);
+                    if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
+                    drawItem(hwnd, hwnd, hdc, combo.cursel, state, [3, 3, button[0] - 3, height - 3]); // COMBOBOXINFO's rcItem
+                } else if (kind(hwnd) === CBS_DROPDOWNLIST) {
                     if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
                     call("gdi32!SetBkMode", hdc, TRANSPARENT);
                     call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", enabled ? COLOR_WINDOWTEXT : 17));
@@ -135,7 +176,7 @@ export function createComboBoxClasses(context) {
         const rows = Math.max(1, Math.min(combo.items.length, combo.minVisible));
         if (combo.items.length > rows) throw failCombo("a drop-down list longer than its visible rows (its scroll bar) is not implemented");
         const width = Math.max(combo.droppedWidth, right - left);
-        const height = rows * itemHeight(hwnd) + 2;
+        const height = listHeight(hwnd, rows) + 2;
         combo.hot = combo.cursel;
         // A borderless WS_POPUP (the host's window manager supports those); the list draws its one-pixel
         // COLOR_WINDOWFRAME border itself, the pixels WS_BORDER would give it.
@@ -179,7 +220,11 @@ export function createComboBoxClasses(context) {
                 break;
             case WM_CREATE: {
                 if (kind(hwnd) === CBS_SIMPLE) throw failCombo("CBS_SIMPLE is not implemented");
-                if (style(hwnd) & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) throw failCombo("owner-drawn combo boxes are not implemented");
+                if (ownerDrawn(hwnd)) {
+                    // The selection field's height (itemID -1), then the list's item height (fixed: itemID 0).
+                    combo.fieldHeight = measureItem(hwnd, -1, 0, itemHeight(hwnd));
+                    if (!variable(hwnd)) combo.itemHeight = measureItem(hwnd, 0, 0, itemHeight(hwnd)) || itemHeight(hwnd);
+                }
                 if (style(hwnd) & CBS_SORT) throw failCombo("CBS_SORT is not implemented");
                 if (kind(hwnd) === CBS_DROPDOWN) {
                     const [width, height] = clientSize(hwnd);
@@ -262,8 +307,9 @@ export function createComboBoxClasses(context) {
             case WM_NCDESTROY: if (combo.list) call("user32!DestroyWindow", combo.list); combos.delete(hwnd >>> 0); break;
 
             case CB.ADDSTRING: case CB.INSERTSTRING: {
-                const item = { text: readString(lparam), data: 0 };
+                const item = hasStrings(hwnd) ? { text: readString(lparam), data: 0 } : { text: "", data: lparam | 0 };
                 const at = message === CB.ADDSTRING || (wparam | 0) < 0 || (wparam | 0) > count ? count : wparam | 0;
+                if (variable(hwnd)) item.height = measureItem(hwnd, at, item.data, itemHeight(hwnd));
                 combo.items.splice(at, 0, item);
                 if (combo.cursel >= at) combo.cursel++;
                 return at;
@@ -300,11 +346,17 @@ export function createComboBoxClasses(context) {
             case CB.GETDROPPEDCONTROLRECT: {
                 const [left, , right, bottom] = windows.getWindowGeometry(hwnd).outer;
                 const rows = Math.max(1, Math.min(count, combo.minVisible));
-                writeRect(lparam >>> 0, [left, bottom, left + Math.max(combo.droppedWidth, right - left), bottom + rows * itemHeight(hwnd) + 2]);
+                writeRect(lparam >>> 0, [left, bottom, left + Math.max(combo.droppedWidth, right - left), bottom + listHeight(hwnd, rows) + 2]);
                 return 1;
             }
-            case CB.SETITEMHEIGHT: if ((wparam | 0) !== -1) combo.itemHeight = lparam & 0xffff; changed(hwnd); return 0;
-            case CB.GETITEMHEIGHT: return (wparam | 0) === -1 ? clientSize(hwnd)[1] - 6 : itemHeight(hwnd);
+            case CB.SETITEMHEIGHT:
+                if ((wparam | 0) === -1) combo.fieldHeight = lparam & 0xffff;
+                else if (variable(hwnd) && combo.items[wparam | 0]) combo.items[wparam | 0].height = lparam & 0xffff;
+                else combo.itemHeight = lparam & 0xffff;
+                changed(hwnd); return 0;
+            case CB.GETITEMHEIGHT:
+                if ((wparam | 0) === -1) return combo.fieldHeight ?? clientSize(hwnd)[1] - 6;
+                return variable(hwnd) ? rowHeight_(hwnd, wparam | 0) : itemHeight(hwnd);
             case CB.SETEXTENDEDUI: combo.extendedUI = wparam !== 0; return 0;
             case CB.GETEXTENDEDUI: return combo.extendedUI ? 1 : 0;
             case CB.SETLOCALE: { const previous = combo.locale; combo.locale = wparam >>> 0; return previous; }
@@ -344,13 +396,16 @@ export function createComboBoxClasses(context) {
                 return paintWindow(hwnd, hdc => {
                     if (!combo) return;
                     const [width, height] = clientSize(hwnd);
-                    const rowHeight = itemHeight(comboHwnd);
                     withFrame(frame => {
                         call("user32!FillRect", hdc, writeRect(frame, [0, 0, width, height]), call("user32!GetSysColorBrush", COLOR_WINDOWFRAME));
                         call("user32!FillRect", hdc, writeRect(frame, [1, 1, width - 1, height - 1]), call("user32!GetSysColorBrush", COLOR_WINDOW));
                         if (combo.font) call("gdi32!SelectObject", hdc, combo.font);
                         combo.items.forEach((item, index) => {
-                            const top = 1 + index * rowHeight, hot = index === combo.hot;
+                            const top = 1 + rowTop(comboHwnd, index), hot = index === combo.hot, rowHeight = rowHeight_(comboHwnd, index);
+                            if (ownerDrawn(comboHwnd)) {
+                                drawItem(comboHwnd, hwnd, hdc, index, hot ? ODS_SELECTED : 0, [1, top, width - 1, top + rowHeight]);
+                                return;
+                            }
                             call("gdi32!SetBkColor", hdc, call("user32!GetSysColor", hot ? COLOR_HIGHLIGHT : COLOR_WINDOW));
                             call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", hot ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
                             call("gdi32!ExtTextOutW", hdc, 2, top, ETO_OPAQUE | ETO_CLIPPED, writeRect(frame + 16, [1, top, width - 1, top + rowHeight]),
@@ -362,7 +417,7 @@ export function createComboBoxClasses(context) {
                 if (!combo) return 0;
                 const [width, height] = clientSize(hwnd), x = lparam << 16 >> 16, y = lparam >> 16;
                 if (x < 0 || y < 0 || x >= width || y >= height) return 0;
-                const index = Math.floor((y - 1) / itemHeight(comboHwnd));
+                const index = rowAt(comboHwnd, y - 1);
                 if (index !== combo.hot && index >= 0 && index < combo.items.length) { combo.hot = index; windows.invalidateShownWindow(hwnd); }
                 return 0;
             }
@@ -376,7 +431,7 @@ export function createComboBoxClasses(context) {
                     if (message === WM_LBUTTONDOWN) closeUp(comboHwnd, false);
                     return 0;
                 }
-                combo.hot = Math.max(0, Math.min(Math.floor((y - 1) / itemHeight(comboHwnd)), combo.items.length - 1));
+                combo.hot = Math.max(0, Math.min(rowAt(comboHwnd, y - 1), combo.items.length - 1));
                 closeUp(comboHwnd, true);
                 return 0;
             }

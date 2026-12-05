@@ -159,7 +159,10 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
         if (shape.infinite) return [[...infiniteRect]];
         if (shape.rect) { const [x, y, w, h] = shape.rect; return w > 0 && h > 0 ? [[x, y, x + w, y + h]] : []; }
         if (shape.rects) return shape.rects;
-        throw Error("StandardWasm gdiplus!" + entryName + ": combining regions made under rotation or shear is not implemented");
+        // Win32Web: a polygon region (a path's, or a rotated one) combines through its pixel runs, the membership its
+        // own bounds and HRGN use (polygonPixelRuns), so the result is a rectangle region.
+        if (shape.polygons) return polygonPixelRuns(shape, entryName);
+        throw Error("StandardWasm gdiplus!" + entryName + ": combining this region is not implemented");
     }
 
     function combineRegions(first, second, mode, entryName) {
@@ -278,6 +281,17 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
     const pixelShift = graphics => graphics.pixelOffset === 2 || graphics.pixelOffset === 4 ? -0.5 : 0;
 
     // A brush's color at device pixel (x, y) as [a, r, g, b, straight].
+    // The factor of a blend ({ factors, positions }, positions from 0 to 1) at position t, linear between points.
+    function blendFactor({ factors, positions }, t) {
+        for (let i = 1; i < positions.length; i++) {
+            if (t <= positions[i]) {
+                const span = positions[i] - positions[i - 1];
+                return span > 0 ? factors[i - 1] + (factors[i] - factors[i - 1]) * (t - positions[i - 1]) / span : factors[i];
+            }
+        }
+        return factors[factors.length - 1];
+    }
+
     function shaderOf(graphics, brush, entryName) {
         if (brush.kind === "solid") {
             const c = brush.color;
@@ -297,6 +311,9 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
                 let t = brush.mode === 0 ? u : brush.mode === 1 ? v : brush.mode === 2 ? (u + v) / 2 : (1 - u + v) / 2;
                 if (brush.wrap === 0) t -= Math.floor(t);
                 else { t = Math.abs(t) % 2; if (t > 1) t = 2 - t; }
+                // Win32Web: a blend (GdipSetLineBlend) maps the position to a factor, piecewise linear between its
+                // points (documented), within the same declared approximation.
+                if (brush.blend) t = blendFactor(brush.blend, t);
                 // GDI+ interpolates premultiplied colors through a 256-entry table.
                 const k = Math.min(255, Math.floor(f32(t * 256) + 0.5));
                 return [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8)).concat(false);
@@ -964,6 +981,31 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
                 colors: [color1 >>> 0, color2 >>> 0], mode, wrap, transform: Raster.identity() }));
             return Ok;
         }),
+        // Win32Web: a line gradient from an angle. At 0 and 90 degrees (scalable or not) GDI+ draws exactly the
+        // Horizontal and Vertical modes' brush (measured pixel for pixel by tools/GdiPlusLineAngle), so those are that
+        // brush; other angles are a named error.
+        GdipCreateLineBrushFromRectWithAngle: entry("GdipCreateLineBrushFromRectWithAngle", (state, rect, color1, color2, angle, _scalable, wrap, out) => {
+            const degrees = ((angle % 360) + 360) % 360;
+            if (degrees !== 0 && degrees !== 90)
+                throw Error("StandardWasm gdiplus!GdipCreateLineBrushFromRectWithAngle: angle " + angle + " (not 0 or 90 degrees) is not implemented");
+            return api.GdipCreateLineBrushFromRect(state, rect, color1, color2, degrees === 0 ? 0 : 1, wrap, out);
+        }),
+        // Win32Web: a line gradient's blend: count factors and positions, positions from 0 to 1 (documented; else
+        // InvalidParameter).
+        GdipSetLineBlend: entry("GdipSetLineBlend", (state, handle, factors, positions, count) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (factors >>> 0) === 0 || (positions >>> 0) === 0 || count < 2) return InvalidParameter;
+            const f = readFloats(state, "GdipSetLineBlend", factors, count), p = readFloats(state, "GdipSetLineBlend", positions, count);
+            if (p[0] !== 0 || p[count - 1] !== 1 || p.some((v, i) => i > 0 && v < p[i - 1])) return InvalidParameter;
+            brush.blend = { factors: f, positions: p };
+            return Ok;
+        }),
+        GdipGetLineBlendCount: entry("GdipGetLineBlendCount", (state, handle, out) => {
+            const brush = objectOf(handle, "linear");
+            if (!brush || (out >>> 0) === 0) return InvalidParameter;
+            writeInt(state, "GdipGetLineBlendCount", out, brush.blend ? brush.blend.factors.length : 1);
+            return Ok;
+        }),
         GdipTranslateLineTransform: entry("GdipTranslateLineTransform", (state, handle, dx, dy, mode) => {
             const brush = objectOf(handle, "linear");
             if (!brush || (mode !== 0 && mode !== 1)) return InvalidParameter;
@@ -1198,6 +1240,18 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
                 throw Error("StandardWasm gdiplus!GdipCreateRegionPath: a region from a winding-fill path is not implemented");
             const polygons = path.figures.filter(f => f.points.length > 0).map(f => Raster.flattenFigure(f).map(([x, y]) => [x, y]));
             writeUint(state, "GdipCreateRegionPath", out, mint({ kind: "region", shape: { polygons } }));
+            return Ok;
+        }),
+        // Win32Web: GdipCombineRegionPath, the region combined with a path's region (GdipCreateRegionPath's shape).
+        GdipCombineRegionPath: entry("GdipCombineRegionPath", (state, handle, pathHandle, mode) => {
+            const region = objectOf(handle, "region"), path = objectOf(pathHandle, "path");
+            if (!region || !path) return InvalidParameter;
+            if (path.fillMode === 1 && path.figures.length > 0)
+                throw Error("StandardWasm gdiplus!GdipCombineRegionPath: a region from a winding-fill path is not implemented");
+            const shape = { polygons: path.figures.filter(f => f.points.length > 0).map(f => Raster.flattenFigure(f).map(([x, y]) => [x, y])) };
+            const combined = combineRegions(region.shape, shape, mode, "GdipCombineRegionPath");
+            if (!combined) return InvalidParameter;
+            region.shape = combined;
             return Ok;
         }),
         GdipCloneRegion: entry("GdipCloneRegion", (state, handle, out) => {

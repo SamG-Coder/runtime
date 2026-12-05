@@ -1,4 +1,4 @@
-import { intersectRegions, subtractRegions } from "./gdi-region.mjs";
+import { intersectRegions, offsetRegion, subtractRegions } from "./gdi-region.mjs";
 
 // Stage 520 (#329 lane C3): which parts of the screen a window may draw on, in screen coordinates.
 // Window rectangles are stored in screen coordinates for children too (window-geometry.mjs), so every
@@ -28,21 +28,30 @@ export function createWindowClipping(windows) {
     const outer = hwnd => windows.getWindowGeometry(hwnd)?.outer ?? [0, 0, 0, 0];
     const client = hwnd => windows.getWindowGeometry(hwnd)?.client ?? [0, 0, 0, 0];
 
+    // Win32Web: a window's shape on the screen: its window rectangle, or its window region there (SetWindowRgn,
+    // window-region.mjs) within it. A window region clips the window and, as a parent's, its children (documented).
+    function shape(hwnd) {
+        const rect = outer(hwnd);
+        const region = windows.getWindowAttributes(hwnd)?.windowRegion;
+        return region ? intersectRegions(offsetRegion(region, rect[0], rect[1]), [rect]) : [rect];
+    }
+
     // The visible children of hwnd, top of the sibling z-order first.
     const visibleChildren = hwnd => windows.childWindows(hwnd).filter(hasVisibleStyle);
 
     // The part of hwnd's window rectangle that its ancestors and (WS_CLIPSIBLINGS) higher siblings
     // leave visible, at every level of the chain.
     function windowRegion(hwnd) {
-        let region = [outer(hwnd)];
+        let region = shape(hwnd);
         for (let current = hwnd; isChild(current);) {
             const parent = parentOf(current);
             if ((style(current) & clipSiblingsStyle) !== 0)
                 for (const sibling of windows.childWindows(parent)) {
                     if (sibling === current) break;
-                    if (hasVisibleStyle(sibling)) region = subtractRegions(region, [outer(sibling)]);
+                    if (hasVisibleStyle(sibling)) region = subtractRegions(region, shape(sibling));
                 }
             region = intersectRegions(region, [client(parent)]);
+            if (windows.getWindowAttributes(parent)?.windowRegion) region = intersectRegions(region, shape(parent));
             current = parent;
         }
         return region;
@@ -62,9 +71,9 @@ export function createWindowClipping(windows) {
     // Removes hwnd's visible children from a region when hwnd has WS_CLIPCHILDREN.
     function excludeClippedChildren(hwnd, region) {
         if ((style(hwnd) & clipChildrenStyle) === 0) return region;
-        for (const child of visibleChildren(hwnd)) region = subtractRegions(region, [outer(child)]);
+        for (const child of visibleChildren(hwnd)) region = subtractRegions(region, shape(child));
         return region;
     }
 
-    return { windowRegion, clientRegion, excludeClippedChildren, visibleChildren, outer, client, isChild, parentOf };
+    return { windowRegion, clientRegion, excludeClippedChildren, visibleChildren, outer, client, isChild, parentOf, shape };
 }

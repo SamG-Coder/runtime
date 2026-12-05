@@ -173,7 +173,8 @@ function createMouseState(windows) {
         for (;;) {
             if (!contains(geometry(target).client, x, y)) break;
             const children = windows.childWindows(target).filter(child => windows.isWindowVisible(child) &&
-                windows.isWindowEnabled(child) && contains(geometry(child).outer, x, y));
+                windows.isWindowEnabled(child) && contains(geometry(child).outer, x, y) &&
+                !outsideWindowRegion(windows, child, geometry(child).outer, x, y));
             if (children.length === 0) break;
             // Siblings come topmost first (window-state's order), so the first is the one on top.
             target = children[0];

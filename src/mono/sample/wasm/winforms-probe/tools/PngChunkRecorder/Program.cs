@@ -22,6 +22,18 @@ static class Program
         U32(System.IO.Hashing.Crc32.HashToUInt32(typeBytes.Concat(data).ToArray()));
         return ms.ToArray();
     }
+    // An iCCP chunk: name, NUL, compression method 0, zlib-compressed profile.
+    static byte[] Iccp(string path) => Iccp(File.ReadAllBytes(path));
+    static byte[] Iccp(byte[] profile)
+    {
+        var z = new MemoryStream();
+        using (var zl = new ZLibStream(z, CompressionLevel.Optimal, true)) zl.Write(profile);
+        return System.Text.Encoding.ASCII.GetBytes("icc").Concat(new byte[] { 0, 0 }).Concat(z.ToArray()).ToArray();
+    }
+    // A wide-gamut profile: the first .icm/.icc in the colour directory that is not sRGB, else the sRGB one.
+    static byte[] WideProfile() => File.ReadAllBytes(Directory.GetFiles("C:/Windows/System32/spool/drivers/color")
+        .Where(f => (f.EndsWith(".icm", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".icc", StringComparison.OrdinalIgnoreCase)) && !f.Contains("sRGB"))
+        .DefaultIfEmpty("C:/Windows/System32/spool/drivers/color/sRGB Color Space Profile.icm").First());
     static byte[] BE(params uint[] values) => values.SelectMany(v => new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v }).ToArray();
 
     static byte[] Png(int colorType, params (string type, byte[] data)[] extra)
@@ -55,6 +67,8 @@ static class Program
             ("cHRM-srgb+gAMA45455", Png(2, ("cHRM", BE(31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000)), ("gAMA", BE(45455)))),
             ("cHRM-wide", Png(2, ("cHRM", BE(31270, 32900, 73470, 26530, 0, 100000, 1000, 1000)))),
             ("rgba-gAMA100000", Png(6, ("gAMA", BE(100000)))),
+            ("iCCP-srgb", Png(2, ("iCCP", Iccp("C:/Windows/System32/spool/drivers/color/sRGB Color Space Profile.icm")))),
+            ("iCCP-wide", Png(2, ("iCCP", Iccp(WideProfile())))),
         };
         var results = new Dictionary<string, object>();
         foreach (var (name, png) in cases)

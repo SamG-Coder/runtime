@@ -8,8 +8,9 @@
 //   - Outside its region a window is neither drawn nor hit (the mouse reaches what is behind it).
 //   - GetWindowRgn(hwnd, hrgn) copies the region into hrgn and returns its type (SIMPLEREGION 2, COMPLEXREGION 3,
 //     NULLREGION 1), or ERROR (0) when the window has no region.
-// The presenter clips the composed window to the region; hit testing skips a top-level window outside it. A region
-// on a child window (its clipping among its siblings) is a named error.
+// The presenter clips a composed top-level window to the region; hit testing skips a window outside it. A child's
+// region clips it among its siblings and its parent (window-clipping.mjs); setting one on a shown child repaints a
+// superset, its parent under its rectangle and then the child (decision 0134).
 
 const invalidWindow = 1400, invalidParameter = 87, childStyle = 0x40000000;
 
@@ -31,8 +32,6 @@ export function createWindowRegions(windows, { gdi, registry }) {
         "user32!SetWindowRgn"(state, hwnd, hrgn, _redraw) {
             hwnd >>>= 0;
             if (!windows.hasWindow(hwnd)) { state.system = invalidWindow; return 0; }
-            if ((windows.getWindowLong(hwnd, -16, () => {}) & childStyle) !== 0)
-                throw Error("Win32Web: user32!SetWindowRgn on a child window is not implemented");
             let rects = null;
             if ((hrgn >>> 0) !== 0) {
                 rects = gdi.regionRects(hrgn);
@@ -42,6 +41,11 @@ export function createWindowRegions(windows, { gdi, registry }) {
             }
             windows.getWindowAttributes(hwnd).windowRegion = rects;
             windows.notifyTopLevelChange(hwnd, "region");
+            if ((windows.getWindowLong(hwnd, -16, () => {}) & childStyle) !== 0 && windows.isWindowVisible(hwnd) && _redraw) {
+                const outer = windows.getWindowGeometry(hwnd)?.outer;
+                if (outer) windows.visibilityPainter?.()?.hidden(hwnd, [outer]);
+                if (windows.hasWindow(hwnd)) windows.invalidateShownWindow(hwnd);
+            }
             return 1;
         },
         "user32!GetWindowRgn"(state, hwnd, hrgn) {
