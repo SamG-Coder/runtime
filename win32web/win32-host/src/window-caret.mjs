@@ -198,6 +198,13 @@ function createCaretState(windows) {
         position() {
             return position.slice();
         },
+        // The caret's top-left corner and height in screen coordinates (its owner's client origin plus
+        // SetCaretPos's point), or null without a caret. The input method's window opens there.
+        screenPosition() {
+            if (!current()) return null;
+            const client = windows.getWindowGeometry(caret.owner)?.client;
+            return client ? [client[0] + position[0], client[1] + position[1], caret.height] : null;
+        },
         // BeginPaint and EndPaint on hwnd (window-paint.mjs).
         paintBegins(hwnd) {
             if (!current() || caret.owner !== (hwnd >>> 0) || caret.painting) return;

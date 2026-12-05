@@ -192,7 +192,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         // host-shell.mjs); pointer offsets are then in scaled CSS pixels, so divide that scale out.
         const fitScale = () => desktop.getBoundingClientRect().width / desktop.offsetWidth || 1;
         attachMouseInput(desktop, windows, { scale: () => (isProcessDpiAware(windows) ? display.dpi / 96 : 1) / fitScale(), onUnsupported: reportInput });
-        attachKeyboardInput(desktop, windows, reportInput);
+        // The text area that takes composed text sits in the desktop's own (untransformed) CSS pixels.
+        attachKeyboardInput(desktop, windows, reportInput, { scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
     }
     // Icons (LoadIconW, CreateIconFromResourceEx...) and memory streams. No module images yet: an
     // hInstance-relative icon lookup fails with the host's named error.

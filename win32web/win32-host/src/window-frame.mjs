@@ -262,7 +262,8 @@ export function createWindowFrame(windows) {
                 const closeLeft = width - 42;
                 boxes.push({ left: closeLeft, right: width - 8, glyph: "close", enabled: closable });
                 if (family === "sizable" && (minimize || maximize)) {
-                    boxes.push({ left: closeLeft - 34, right: closeLeft, glyph: "maximize", enabled: maximize });
+                    // A maximized window's middle box restores it (SC_RESTORE), and shows the restore glyph.
+                    boxes.push({ left: closeLeft - 34, right: closeLeft, glyph: (windowStyle & 0x01000000) !== 0 ? "restore" : "maximize", enabled: maximize });
                     boxes.push({ left: closeLeft - 68, right: closeLeft - 36, glyph: "minimize", enabled: minimize });
                 }
             }
@@ -273,6 +274,13 @@ export function createWindowFrame(windows) {
                 else if (box.glyph === "maximize") {
                     line(cx - 5, cy - 5, cx + 5, cy - 5); line(cx + 4, cy - 5, cx + 4, cy + 5);
                     line(cx + 4, cy + 4, cx - 5, cy + 4); line(cx - 5, cy + 4, cx - 5, cy - 5);
+                } else if (box.glyph === "restore") {
+                    // Win32Web, TO RECORD against Windows 11's pixels (its glyph has rounded corners): an 8-pixel front
+                    // square at the lower left, and the visible top and right edges of a back square 2 pixels up and right.
+                    line(cx - 5, cy - 3, cx + 3, cy - 3); line(cx + 2, cy - 3, cx + 2, cy + 5);
+                    line(cx + 2, cy + 4, cx - 5, cy + 4); line(cx - 5, cy + 4, cx - 5, cy - 3);
+                    line(cx - 3, cy - 3, cx - 3, cy - 5); line(cx - 3, cy - 5, cx + 5, cy - 5);
+                    line(cx + 4, cy - 5, cx + 4, cy + 3); line(cx + 4, cy + 2, cx + 2, cy + 2);
                 } else { line(cx - 5, cy - 5, cx + 5, cy + 5); line(cx + 4, cy - 5, cx - 6, cy + 5); }
                 call("gdi32!SelectObject", hdc, previous);
             }

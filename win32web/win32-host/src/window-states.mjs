@@ -153,8 +153,15 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
             // Show it first in its current state (the host's own show), then change the state.
             const bits = style(hwnd) & (minimizeStyle | maximizeStyle);
             windows.setWindowStyle(hwnd, style(hwnd) & ~bits);
+            // A window created maximized or minimized restores to the rectangle it was created with (documented:
+            // CreateWindowEx's position and size are the normal rectangle), saved before it first takes its state.
+            if (bits !== 0 && !states.get(hwnd)?.normal) saveNormal(hwnd);
             showWindow(state, hwnd, command === 7 ? 4 : 5);
             windows.setWindowStyle(hwnd, style(hwnd) | bits);
+            // A window created maximized or minimized was framed for the plain state while shown; its frame (the
+            // restore box) follows the state bits once they are back. act() below may find nothing left to change.
+            if (bits !== 0 && windows.hasWindow(hwnd))
+                registry["user32!SetWindowPos"](state, hwnd, 0, 0, 0, 0, 0, 0x37); // NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
         }
         act(state, hwnd);
         return wasVisible ? 24 : 0;

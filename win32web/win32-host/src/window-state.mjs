@@ -1291,6 +1291,9 @@ export function createDefaultWindowProcedure(memory, windows) {
         if (!framed && !childWindow && (((style & ~clipStyles & ~classStyleBits & ~0x00800000) >>> 0) !== popupStyle ||
             (extendedStyle & ~(0x10080 | 0x8 | 0x200 | 0x20000)) !== 0))
             throw new Error("StandardWasm: default window procedure currently supports popups with at most a border, and child windows.");
+        // WM_GETMINMAXINFO: DefWindowProc leaves the proposed MINMAXINFO as it is and answers 0 for any window (documented;
+        // recorded for framed windows in Stage 445). A child gets it when SC_SIZE sizes the child itself.
+        if (message === getMinMaxInfoMessage) return 0;
         if (childWindow) throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + " for a child window.");
 
         // The hidden-popup defaults leave their incoming structures unchanged.

@@ -312,7 +312,7 @@ function createMouseState(windows) {
     // Caption buttons: the box is tracked with capture; a release over the same box releases capture
     // and sends WM_SYSCOMMAND (SC_CLOSE, SC_MINIMIZE or SC_MAXIMIZE).
     const enterSizeMove = 0x0231, exitSizeMove = 0x0232, moving = 0x0216, sizing = 0x0214, getMinMaxInfo = 0x0024;
-    const sysCommandMessage = 0x0112;
+    const sysCommandMessage = 0x0112, thickFrameStyle = 0x00040000;
     function warnLoop(what) {
         if (strictLoops)
             throw Error(`StandardWasm: ${what} is a modal loop on Windows; DefWindowProcW would return before it ends (#420, strict mode)`);
@@ -337,6 +337,16 @@ function createMouseState(windows) {
     // WM_SYSCOMMAND SC_MOVE / SC_SIZE from DefWindowProcW.
     function beginSizeMove(hwnd, command) {
         const size = (command & 0xfff0) === 0xf000;
+        // A child without a sizing frame that answers a sizing hit test (WinForms' StatusStrip grip answers
+        // HTBOTTOMRIGHT only when it sits at its top-level window's client corner, and relies on Windows sizing that
+        // window; comctl32 size grips likewise) sizes its top-level window. A child with WS_THICKFRAME (an MDI child)
+        // sizes itself. Win32Web, TO RECORD against Windows: Wine sizes the child instead; the redirection is inferred
+        // from the controls that depend on it. A maximized or unsizable top-level window is not sized.
+        if (size && (style(hwnd) & childStyle) !== 0 && (style(hwnd) & thickFrameStyle) === 0) {
+            const root = topLevel(hwnd);
+            if ((style(root) & thickFrameStyle) === 0 || (style(root) & 0x01000000) !== 0) return;
+            hwnd = root;
+        }
         warnLoop(size ? "WM_SYSCOMMAND(SC_SIZE)" : "WM_SYSCOMMAND(SC_MOVE)");
         if ((keys & 0x01) === 0)
             throw Error("StandardWasm: SC_MOVE/SC_SIZE without the left button down (the keyboard move/size loop) is not implemented by this host");

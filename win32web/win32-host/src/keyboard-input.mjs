@@ -1,5 +1,7 @@
 import { keyboardState, mapVirtualKey } from "./keyboard-layout.mjs";
 import { threadMessageQueue } from "./window-messages.mjs";
+import { caretState } from "./window-caret.mjs";
+import { offerBrowserClipboardText } from "./clipboard-host.mjs";
 
 // Stage 374 (#329 lane C): browser keyboard events become the guest's keyboard input. Each
 // keydown or keyup updates the thread key state and posts WM_KEYDOWN/WM_KEYUP (or the WM_SYS*
@@ -11,7 +13,8 @@ import { threadMessageQueue } from "./window-messages.mjs";
 // extended-key flag (24), the context code for Alt (29), the previous key state (30) and the
 // transition state (31).
 
-const keyDown = 0x0100, keyUp = 0x0101, systemKeyDown = 0x0104, systemKeyUp = 0x0105;
+const keyDown = 0x0100, keyUp = 0x0101, character = 0x0102, systemKeyDown = 0x0104, systemKeyUp = 0x0105;
+const processKey = 0xe5; // VK_PROCESSKEY
 const shift = 0x10, control = 0x11, alt = 0x12, caps = 0x14, numLock = 0x90, f10 = 0x79;
 
 // KeyboardEvent.code to [virtual key, extended]. The generic modifier is posted, and the left and
@@ -59,12 +62,18 @@ export function createKeyboardInput(windows) {
             if (side) target[side] &= ~0x80;
         }
     }
-    return function deliver({ type, code, repeat = false, numLock: numLockOn }) {
+    const target = () => windows.keyboardCapture?.() || windows.getFocus() || windows.getActiveWindow();
+    // before (optional) runs as the key is retrieved, ahead of the thread key state change (a paste's clipboard import).
+    function deliver({ type, code, repeat = false, numLock: numLockOn, composing = false, before }) {
         const entry = codes.get(code);
         if (!entry) throw Error(`StandardWasm: keyboard input has no virtual key for the browser key code "${code}"`);
         let [key, extended = false, side] = entry;
         // The scan code comes from the key's own virtual key (a keypad key keeps its scan code).
         const scan = mapVirtualKey(key, 0);
+        // A key pressed while an input method composes reaches the window as VK_PROCESSKEY with the key's own
+        // scan code, as on Windows with an IME open; the composed text arrives later as characters (text()).
+        // Its release is the real key. The physical state still tracks the real key.
+        const composed = composing && type === "keydown";
         if (key >= 0x60 && key <= 0x6e && keypadNavigation.has(key) &&
             !(numLockOn ?? (state[numLock] & 1) !== 0)) key = keypadNavigation.get(key);
         const down = type === "keydown";
@@ -79,29 +88,119 @@ export function createKeyboardInput(windows) {
         const message = down ? (system ? systemKeyDown : keyDown) : (system ? systemKeyUp : keyUp);
         const lParam = 1 | (scan << 16) | (extended ? 1 << 24 : 0) | (altDown && !controlDown ? 1 << 29 : 0) |
             (down ? (repeat || wasDown ? 1 << 30 : 0) : (1 << 30) | (1 << 31));
-        const target = windows.keyboardCapture?.() || windows.getFocus() || windows.getActiveWindow();
-        if (!target) return null;
-        queue.postInput(target, message, key, lParam | 0, () => apply(thread, down, key, side, toggles));
-        return { hwnd: target, message, wParam: key, lParam: lParam | 0 };
-    };
+        const hwnd = target();
+        if (!hwnd) return null;
+        const wParam = composed ? processKey : key;
+        queue.postInput(hwnd, message, wParam, lParam | 0, () => { before?.(); apply(thread, down, key, side, toggles); });
+        return { hwnd, message, wParam, lParam: lParam | 0 };
+    }
+    // Text that arrives without key strokes of its own: an input method's result, dictation, an on-screen
+    // keyboard. Each UTF-16 unit is posted as WM_CHAR (a surrogate pair as two, as Windows posts them) with
+    // repeat count 1 and no scan code. Win32Web divergence, TO RECORD: an IME-aware window on Windows sees
+    // WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION / WM_IME_CHAR first, and DefWindowProc turns WM_IME_CHAR
+    // into WM_CHAR; this host posts the WM_CHAR result only, which is what an IME-unaware window receives.
+    function text(value) {
+        const hwnd = target();
+        if (!hwnd || !value) return null;
+        for (let i = 0; i < value.length; i++) queue.postInput(hwnd, character, value.charCodeAt(i), 1, () => {});
+        return { hwnd, length: value.length };
+    }
+    deliver.text = text;
+    return deliver;
 }
 
 // Feeds a DOM element's keyboard events to the guest. Browser defaults such as Tab focus moves and
 // shortcuts are suppressed for mapped keys, because the guest window owns the keyboard.
-export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }) {
+//
+// Text without key strokes (an IME, dictation, an on-screen keyboard) only reaches an editable element, so the
+// element's keyboard focus is handed to an invisible text area inside it: its key events bubble to the element
+// as before, and the text it receives is posted as characters and cleared. A key pressed while an input method
+// composes is not suppressed, or the composition would never start; it is posted as VK_PROCESSKEY. The text
+// area moves to the guest's caret when a composition starts, so the browser opens the input method's candidate
+// window there; scale() is screen pixels per element CSS pixel (as the mouse input's scale, inverted).
+//
+// Pasting: the browser's clipboard is only readable from a paste event, so the paste keys (Ctrl+V, Ctrl+Shift+V,
+// Shift+Insert) are not suppressed. Their key-down waits for the paste event the browser fires as the key's default action;
+// its text is offered to the launch's clipboard (clipboard-host.mjs) as the app retrieves that key-down, and the browser's
+// own paste is cancelled. Without a paste event (no text area focus) the key-down goes on at once.
+export function attachKeyboardInput(element, windows, onUnsupported = error => { throw error; }, { scale = () => 1 } = {}) {
     const deliver = createKeyboardInput(windows);
+    let pendingPaste = null; // the held paste key-down: { fields, timer }
+    const releasePaste = text => {
+        const pending = pendingPaste;
+        if (!pending) return;
+        pendingPaste = null;
+        clearTimeout(pending.timer);
+        const before = typeof text === "string" ? () => offerBrowserClipboardText(windows, text) : undefined;
+        try { deliver({ ...pending.fields, before }); } catch (error) { onUnsupported(error); }
+    };
+    const isPasteKey = event => event.type === "keydown" && !event.altKey &&
+        ((event.code === "KeyV" && event.ctrlKey) || (event.code === "Insert" && event.shiftKey && !event.ctrlKey));
     const listener = event => {
+        // A key event after a held paste key-down follows it.
+        if (pendingPaste) releasePaste();
+        if (area && isPasteKey(event) && doc.activeElement === area && !(event.isComposing || event.keyCode === 229)) {
+            pendingPaste = { fields: { type: event.type, code: event.code, repeat: event.repeat, numLock: event.getModifierState?.("NumLock") },
+                timer: setTimeout(() => releasePaste(), 0) };
+            return;
+        }
         try {
+            // keyCode 229 marks a key an input method took (Chrome and Edge send it for the key that starts a
+            // composition, before isComposing is set).
+            const composing = event.isComposing || event.keyCode === 229;
+            if (composing && area) followCaret();
             if (deliver({ type: event.type, code: event.code, repeat: event.repeat,
-                numLock: event.getModifierState?.("NumLock") }) !== null) event.preventDefault();
+                numLock: event.getModifierState?.("NumLock"), composing }) !== null && !composing) event.preventDefault();
         } catch (error) {
             onUnsupported(error);
         }
     };
+    const doc = element.ownerDocument;
+    const area = doc?.createElement?.("textarea");
+    let composing = false;
+    const flush = () => {
+        const value = area.value;
+        area.value = "";
+        try { deliver.text(value); } catch (error) { onUnsupported(error); }
+    };
+    const onInput = event => { if (!composing && !event.isComposing) flush(); };
+    const followCaret = () => {
+        const point = caretState(windows).screenPosition();
+        if (!point) return;
+        const factor = scale() || 1;
+        Object.assign(area.style, { left: point[0] / factor + "px", top: point[1] / factor + "px", height: Math.max(1, point[2] / factor) + "px" });
+    };
+    const onCompositionStart = () => { composing = true; followCaret(); };
+    const onCompositionEnd = () => { composing = false; flush(); };
+    const onPaste = event => {
+        event.preventDefault();
+        releasePaste(event.clipboardData?.getData("text/plain") ?? "");
+    };
+    const onFocus = event => { if (event.target === element) { followCaret(); area.focus({ preventScroll: true }); } };
+    if (area) {
+        area.setAttribute("aria-hidden", "true");
+        area.setAttribute("autocomplete", "off");
+        area.setAttribute("autocorrect", "off");
+        area.setAttribute("autocapitalize", "off");
+        area.spellcheck = false;
+        area.tabIndex = -1;
+        Object.assign(area.style, { position: "absolute", left: "0", top: "0", width: "1px", height: "1px", padding: "0",
+            border: "0", opacity: "0", resize: "none", overflow: "hidden", pointerEvents: "none", zIndex: "-1" });
+        element.appendChild(area);
+        area.addEventListener("input", onInput);
+        area.addEventListener("paste", onPaste);
+        area.addEventListener("compositionstart", onCompositionStart);
+        area.addEventListener("compositionend", onCompositionEnd);
+        element.addEventListener("focus", onFocus);
+    }
     element.addEventListener("keydown", listener);
     element.addEventListener("keyup", listener);
     return () => {
         element.removeEventListener("keydown", listener);
         element.removeEventListener("keyup", listener);
+        if (area) {
+            element.removeEventListener("focus", onFocus);
+            area.remove();
+        }
     };
 }

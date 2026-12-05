@@ -553,9 +553,11 @@ export function createEditClass(context) {
 
     // A multiline edit's window scroll bars (WS_VSCROLL, WS_HSCROLL), always shown, disabled when nothing scrolls.
     function updateScrollBars(hwnd) {
-        const editStyle = style(hwnd);
+        const state = stateOf(hwnd);
+        // The bars asked for at creation, plus any the style gained since (SetWindowLong).
+        const editStyle = style(hwnd) | state.bars;
         if (!(editStyle & ES_MULTILINE) || !(editStyle & (WS_VSCROLL | WS_HSCROLL))) return;
-        const state = stateOf(hwnd), lay = layout(hwnd);
+        const lay = layout(hwnd);
         withFrame(frame => {
             const set = (bar, max, page, pos) => {
                 // SIF_DISABLENOSCROLL keeps EDIT's bars shown; a variant's may hide while nothing scrolls.
@@ -1199,7 +1201,11 @@ export function createEditClass(context) {
                 edits.set(hwnd, { anchor: 0, caret: 0, limit: defaultLimit, modified: false, undo: null, margins: [0, 0],
                     font: 0, focused: false, passwordChar: style(hwnd) & ES_PASSWORD && !(style(hwnd) & ES_MULTILINE) ? defaultPasswordChar : 0,
                     firstLine: 0, scrollX: 0, scrollChar: 0, fonts: new Map(), plainStyle: null, selecting: false, drag: [0, 0],
-                    tabs: [], cue: null, caretHeight: 0 });
+                    tabs: [], cue: null, caretHeight: 0,
+                    // The window scroll bars asked for at creation. A variant whose bars hide while nothing scrolls
+                    // (rich edit) loses WS_VSCROLL / WS_HSCROLL from its style when SetScrollInfo hides them, and
+                    // must still bring them back once the text outgrows the view (riched20 keeps its own flags).
+                    bars: style(hwnd) & (WS_VSCROLL | WS_HSCROLL) });
                 const result = defWindowProc(hwnd, message, wparam, lparam);
                 // ES_UPPERCASE / ES_LOWERCASE apply to the creation text too.
                 const text = textOf(hwnd), converted = cased(hwnd, text);
