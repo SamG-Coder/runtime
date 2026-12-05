@@ -639,8 +639,13 @@ function createMouseState(windows) {
             case contextMenu: {
                 const parent = parentOf(hwnd);
                 if (parent !== 0) return send(parent, contextMenu, wParam, lParam);
-                if ((style(hwnd) & systemMenuStyle) !== 0)
-                    throw Error("StandardWasm: DefWindowProcW(WM_CONTEXTMENU) on a window with a system menu is not implemented by this host");
+                // A top-level window opens its system menu only for a point on the caption or the system menu box
+                // (documented; Wine's DefWindowProc hit-tests the point, so the keyboard's (-1, -1) does nothing).
+                if ((style(hwnd) & systemMenuStyle) !== 0 && (lParam | 0) !== -1) {
+                    const hit = send(hwnd, ncHitTest, 0, lParam);
+                    if (hit === 2 || hit === 3)
+                        throw Error("StandardWasm: the system menu (DefWindowProcW(WM_CONTEXTMENU) on the caption) is not implemented by this host");
+                }
                 return 0;
             }
             case getIcon:
@@ -690,7 +695,8 @@ function createMouseState(windows) {
         // WS_EX_CLIENTEDGE, WS_EX_STATICEDGE) answers HTBORDER (18) there; scroll bars are answered before
         // this by window-scrollbars.mjs.
         // On a child, 0x00030000 is WS_GROUP / WS_TABSTOP, not the minimize and maximize boxes.
-        if ((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~(0x00800000 | 0x00030000)) === 0 &&
+        if (((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~(0x00800000 | 0x00030000)) === 0 ||
+            (windowStyle & 0x80000000) !== 0 && (windowStyle & nonClientStyles & ~0x00800000) === 0) &&
             (windows.getWindowLong(hwnd, -20, () => {}) & 0x00000001) === 0) return 18;
         if ((windowStyle & nonClientStyles) !== 0 || (windows.getWindowLong(hwnd, -20, () => {}) & 0x00020201) !== 0)
             throw Error("StandardWasm: DefWindowProcW(WM_NCHITTEST) in this non-client frame style (style 0x" + (windowStyle >>> 0).toString(16) +

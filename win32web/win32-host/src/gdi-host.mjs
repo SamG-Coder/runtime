@@ -1677,6 +1677,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         fillRectWithBrush,
         // Win32Web: the classic 50% BTNHIGHLIGHT/BTNFACE checkerboard (a classic scroll bar's track).
         classicDither: (hdc, rect) => classic.ditherFill(hdc, rect),
+        // Win32Web: a region handle's rectangles (a copy), or null for anything else; and replacing them.
+        setRegionRects(handle, rects) { const object = objectOf(handle >>> 0); if (object?.kind !== "region") return false; object.region = Region.unionRegions(rects.map(r => [...r]), []); return true; },
         // Decision 0116 handoff. Lane C supplies the window's surface, the DC origin within it and
         // the visible region in DC device coordinates (client area minus clipped children).
         // readable (optional) is what a blit may read from the DC, when that is more than the visible

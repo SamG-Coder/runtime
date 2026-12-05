@@ -106,7 +106,17 @@ static class ControlSweep
             catch (Exception e)
             {
                 Exception inner = e is TargetInvocationException { InnerException: not null } ? e.InnerException : e;
-                Console.WriteLine($"SWEEP FAIL {i} {description}: {inner.GetType().Name}: {inner.Message}");
+                // The whole chain of inner exceptions, each type and message (a TypeInitializationException's
+                // cause is in its inner exception).
+                var chain = new System.Text.StringBuilder($"{inner.GetType().Name}: {inner.Message}");
+                for (Exception cause = inner.InnerException; cause is not null; cause = cause.InnerException)
+                    chain.Append($" <- {cause.GetType().Name}: {cause.Message}");
+                Console.WriteLine($"SWEEP FAIL {i} {description}: {chain}");
+                // Where the innermost exception came from: its first stack frames.
+                Exception root = inner;
+                while (root.InnerException is not null) root = root.InnerException;
+                if (root != inner || root is PlatformNotSupportedException)
+                    Console.WriteLine($"SWEEP CAUSE {i} " + string.Join(" | ", (root.StackTrace ?? "").Split('\n').Take(6).Select(line => line.Trim())));
             }
         }
         Console.WriteLine("SWEEP DONE " + name);

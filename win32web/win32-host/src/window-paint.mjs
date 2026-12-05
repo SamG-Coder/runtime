@@ -35,7 +35,7 @@ import { createWindowClipping } from "./window-clipping.mjs";
 //     erased in the same pass only below a WS_CLIPCHILDREN parent; otherwise they erase in their
 //     own BeginPaint, after the parent painted under them (RDW_ERASENOW's rule).
 
-export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "validateRect"];
+export const paintImportNames = ["beginPaint", "endPaint", "getUpdateRect", "getUpdateRgn", "validateRect"];
 
 const paintMessage = 0x000f; // WM_PAINT
 const eraseBackgroundMessage = 0x0014; // WM_ERASEBKGND
@@ -363,6 +363,23 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
         return 1;
     }
 
+    // Win32Web (documented): GetUpdateRgn copies the update region, in client coordinates, into an existing region
+    // and answers its complexity (NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3; ERROR 0 for a bad handle),
+    // erasing first, as GetUpdateRect does, when asked.
+    function getUpdateRgn(hwnd, regionHandle, eraseRequest) {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
+        if (!gdi || !gdi.regionRects(regionHandle)) return 0;
+        const state = stateOf(hwnd);
+        if (state.region.length !== 0 && eraseRequest !== 0 && state.sendErase) {
+            const context = contexts.getDC(hwnd);
+            try { erase(hwnd, state, context); } finally { contexts.releaseDC(hwnd, context); }
+        }
+        const rects = stateOf(hwnd).region;
+        gdi.setRegionRects(regionHandle, rects);
+        return rects.length === 0 ? 1 : rects.length === 1 ? 2 : 3;
+    }
+
     function getUpdateRect(hwnd, rectangle, eraseRequest) {
         hwnd >>>= 0;
         if (!windows.hasWindow(hwnd)) return fail(invalidWindow);
@@ -471,7 +488,7 @@ export function createWindowPaint(memory, windows, contexts, setError, gdi) {
     }
 
     return {
-        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, beginPaint, endPaint },
+        imports: { invalidateRect, redrawWindow, validateRect, getUpdateRect, getUpdateRgn, beginPaint, endPaint },
         nextPaint,
         paintPending
     };

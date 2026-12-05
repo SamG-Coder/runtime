@@ -1,5 +1,5 @@
 // Win32Web: comctl32's image lists (HIMAGELIST), as WinForms' ImageList and the controls that draw from one use
-// them: ImageList_Create, _Add, _Replace, _ReplaceIcon, _Remove, _GetImageCount, _GetIconSize, _GetImageInfo,
+// them: ImageList_Create, _Add, _AddMasked, _Replace, _ReplaceIcon, _Remove, _GetImageCount, _GetIconSize, _GetImageInfo,
 // _SetBkColor, _Draw, _DrawEx, _Duplicate and _Destroy.
 //
 // Documented behaviour (Microsoft's image list reference) with Wine's imagelist.c; not yet recorded against a
@@ -13,9 +13,13 @@
 //     floor(c x a / 255), as the icon host does); a masked image leaves its transparent pixels alone with
 //     ILD_TRANSPARENT or a CLR_NONE background, and fills them with the background colour otherwise; an image
 //     without a mask is copied. dx and dy (0 for the whole image) crop it from its top left.
-// Not implemented, so diagnosed: colour depths other than 24 and 32 bits, overlay images, ILD_BLEND25 / 50
-// (selection blending), ILD_MASK, ILD_SCALE / ILD_DPISCALE, icons of another size than the list's, and the stream
-// form (ImageList_Read / _Write / _WriteEx, which designer-made ImageLists load from resources).
+//   - ILD_BLEND25 / ILD_BLEND50 (ILD_FOCUS / ILD_SELECTED, a list view's selected icons): the image's colours
+//     mixed 25% / 50% with the blend colour rgbFg (CLR_DEFAULT: COLOR_HIGHLIGHT), as documented; with a CLR_NONE
+//     blend colour the image is that much transparent over the destination instead. Windows' exact rounding is
+//     not recorded (TO RECORD); this mixes as round(c x (1 - f) + fg x f) on the unpremultiplied colour.
+// Not implemented, so diagnosed: colour depths other than 24 and 32 bits, overlay images, ILD_MASK,
+// ILD_SCALE / ILD_DPISCALE, icons of another size than the list's, and the stream form (ImageList_Read /
+// _Write / _WriteEx, which designer-made ImageLists load from resources).
 
 const ILC_MASK = 0x1, ILC_COLORMASK = 0xfe, ILC_COLOR24 = 0x18, ILC_COLOR32 = 0x20, ILC_MIRROR = 0x2000, ILC_PERITEMMIRROR = 0x8000;
 const ILD_TRANSPARENT = 0x1, ILD_BLEND25 = 0x2, ILD_BLEND50 = 0x4, ILD_MASK = 0x10, ILD_IMAGE = 0x20, ILD_OVERLAYMASK = 0xf00,
@@ -87,26 +91,47 @@ export function createImageListHost({ gdi, iconImage }) {
         return list.strip;
     }
 
+    // A pixel (0xAARRGGBB, straight alpha) premultiplied for gdi.composite.
+    const premultiply = p => {
+        const a = p >>> 24, pre = shift => Math.floor((p >>> shift & 0xff) * a / 255);
+        return ((a << 24) | (pre(16) << 16) | (pre(8) << 8) | pre(0)) >>> 0;
+    };
+    // ILD_BLEND25 / ILD_BLEND50: a function from a straight pixel to the blended, premultiplied one, or null.
+    function blendOf(entry, style, foreground) {
+        if (!(style & (ILD_BLEND25 | ILD_BLEND50))) return null;
+        const share = style & ILD_BLEND50 ? 0.5 : 0.25;
+        if ((foreground >>> 0) === CLR_NONE)
+            return p => premultiply(((Math.round((p >>> 24) * (1 - share)) << 24) | (p & 0xffffff)) >>> 0);
+        let color = foreground >>> 0;
+        if (color === CLR_DEFAULT) {
+            const sysColor = gdi.registry["user32!GetSysColor"];
+            if (!sysColor) throw failList(entry, "blending with CLR_DEFAULT needs user32!GetSysColor");
+            color = sysColor({}, 13) >>> 0; // COLOR_HIGHLIGHT
+        }
+        const fg = [color & 0xff, (color >>> 8) & 0xff, (color >>> 16) & 0xff]; // COLORREF: R, G, B
+        const mix = (c, f) => Math.round(c * (1 - share) + f * share);
+        return p => premultiply(((p & 0xff000000) | (mix((p >>> 16) & 0xff, fg[0]) << 16) | (mix((p >>> 8) & 0xff, fg[1]) << 8) | mix(p & 0xff, fg[2])) >>> 0);
+    }
+
     function draw(state, entry, handle, index, hdc, x, y, dx, dy, background, foreground, style) {
         const list = listOf(handle), image = list?.images[index];
         if (!image) return 0;
         if (style & ILD_OVERLAYMASK) throw failList(entry, "overlay images are not implemented");
-        if (style & (ILD_BLEND25 | ILD_BLEND50)) throw failList(entry, "ILD_BLEND25 / ILD_BLEND50 (selection blending) are not implemented");
         if (style & (ILD_MASK | ILD_SCALE | ILD_DPISCALE)) throw failList(entry, "ILD_MASK, ILD_SCALE and ILD_DPISCALE are not implemented");
         const width = (dx | 0) > 0 ? Math.min(dx | 0, list.cx) : list.cx, height = (dy | 0) > 0 ? Math.min(dy | 0, list.cy) : list.cy;
         const back = (background >>> 0) === CLR_DEFAULT ? list.background : background >>> 0;
         const transparent = (style & ILD_TRANSPARENT) !== 0 || back === CLR_NONE;
         const backPixel = (0xff000000 | ((back & 0xff) << 16) | (back & 0xff00) | ((back >>> 16) & 0xff)) >>> 0;
+        const blend = blendOf(entry, style, foreground);
         const ok = gdi.composite(hdc, "comctl32!" + entry, [x, y, x + width, y + height], null, (px, py) => {
             const k = py * list.cx + px, p = image.pixels[k];
             if (image.alpha) {
                 const a = p >>> 24;
                 if (a === 0) return null;
-                const pre = shift => Math.floor((p >>> shift & 0xff) * a / 255);
-                return ((a << 24) | (pre(16) << 16) | (pre(8) << 8) | pre(0)) >>> 0;
+                return blend ? blend(p) : premultiply(p);
             }
-            if (image.mask && image.mask[k]) return transparent ? null : backPixel;
-            return p;
+            if (image.mask && image.mask[k]) return transparent ? null : blend ? blend(backPixel) : backPixel;
+            return blend ? blend(p) : p;
         });
         return ok ? 1 : 0;
     }
@@ -157,6 +182,29 @@ export function createImageListHost({ gdi, iconImage }) {
             if (!added.length) return -1;
             const first = list.images.length;
             list.images.push(...added);
+            changed(list);
+            return first;
+        },
+        // ImageList_AddMasked: as ImageList_Add, the mask made from the pixels of colour crMask (CLR_DEFAULT: the
+        // bitmap's top-left pixel's colour) when the list has ILC_MASK; the images are opaque otherwise.
+        "comctl32!ImageList_AddMasked": (state, handle, image, maskColor) => {
+            const list = listOf(handle);
+            if (!list || !(image >>> 0)) return -1;
+            const source = pixelsOf("ImageList_AddMasked", image);
+            const key = (maskColor >>> 0) === CLR_DEFAULT ? source.pixels[0] & 0xffffff
+                : ((maskColor & 0xff) << 16) | (maskColor & 0xff00) | ((maskColor >>> 16) & 0xff); // COLORREF to 0xRRGGBB
+            const count = Math.floor(source.width / list.cx);
+            if (count < 1 || source.height < list.cy) return -1;
+            const first = list.images.length;
+            for (let k = 0; k < count; k++) {
+                const pixels = new Uint32Array(list.cx * list.cy), bits = list.flags & ILC_MASK ? new Uint8Array(list.cx * list.cy) : null;
+                for (let y = 0; y < list.cy; y++) for (let x = 0; x < list.cx; x++) {
+                    const p = source.pixels[y * source.width + k * list.cx + x] & 0xffffff;
+                    pixels[y * list.cx + x] = (0xff000000 | p) >>> 0;
+                    if (bits) bits[y * list.cx + x] = p === key ? 1 : 0;
+                }
+                list.images.push({ pixels, mask: bits, alpha: false });
+            }
             changed(list);
             return first;
         },

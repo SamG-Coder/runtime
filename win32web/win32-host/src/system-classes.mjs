@@ -523,9 +523,43 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
     // caption's height to the bottom (its image leaves the last row clear); the caption (text at x 9) sits on the
     // WM_CTLCOLORSTATIC brush widened by two pixels each side and two below. Enabled and disabled
     // draw the same pixels.
+    // Visual styles off (documented classic look, Wine's BUTTON GB_Paint; TO RECORD): the WM_CTLCOLORSTATIC brush, an
+    // etched frame (DrawEdge EDGE_ETCHED, BF_RECT) from half the caption's height, and the caption at x 9 on the brush,
+    // in COLOR_GRAYTEXT when disabled.
+    function paintClassicGroupBox(hwnd, hdc) {
+        const parent = parentOf(hwnd), [width, height] = clientSize(hwnd);
+        const brush = (parent ? send(parent, WM_CTLCOLORSTATIC, hdc, hwnd) : 0) || call("user32!GetSysColorBrush", 15);
+        withFrame(frame => {
+            const text = windows.getWindowTitle(hwnd) ?? "";
+            const saved = call("gdi32!SaveDC", hdc);
+            try {
+                const font = fonts.get(hwnd >>> 0);
+                if (font) call("gdi32!SelectObject", hdc, font);
+                const caption = writeRect(frame, [GROUP_TEXT_LEFT, 0, width, height]);
+                let captionHeight = 0, right = GROUP_TEXT_LEFT;
+                if (text) {
+                    call("user32!DrawTextW", hdc, writeString(frame + 64, text), -1, caption, DT_SINGLELINE | DT_HIDEPREFIX | DT_CALCRECT);
+                    captionHeight = view().getInt32(caption + 12, true);
+                    right = view().getInt32(caption + 8, true);
+                }
+                call("user32!DrawEdge", hdc, writeRect(frame + 16, [0, Math.floor(captionHeight / 2), width, height]), 0x6, 0xf); // EDGE_ETCHED, BF_RECT
+                if (!text) return;
+                call("user32!FillRect", hdc, writeRect(frame + 16, [GROUP_TEXT_LEFT - 2, 0, right + 2, captionHeight]), brush);
+                call("gdi32!SetBkMode", hdc, 1);
+                if (!windows.isWindowEnabled(hwnd)) call("gdi32!SetTextColor", hdc, call("user32!GetSysColor", 17));
+                writeRect(caption, [GROUP_TEXT_LEFT, 0, width, height]);
+                call("user32!DrawTextW", hdc, writeString(frame + 64, text), -1, caption, DT_SINGLELINE | DT_HIDEPREFIX);
+            } finally {
+                call("gdi32!RestoreDC", hdc, saved);
+            }
+        });
+    }
+
     function paintGroupBox(hwnd, hdc) {
         const parent = parentOf(hwnd), [width, height] = clientSize(hwnd);
         const enabled = windows.isWindowEnabled(hwnd);
+        const themed = withFrame(frame => { const t = call("uxtheme!OpenThemeData", hwnd, writeString(frame, "Button")); if (t) call("uxtheme!CloseThemeData", t); return t !== 0; });
+        if (!themed) return paintClassicGroupBox(hwnd, hdc);
         const brush = parent ? send(parent, WM_CTLCOLORSTATIC, hdc, hwnd) : 0;
         withButtonTheme(hwnd, theme => withFrame(frame => {
             call("uxtheme!DrawThemeParentBackground", hwnd, hdc, 0);
@@ -726,6 +760,9 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
                 // not recorded yet.
                 const type = buttonType(hwnd);
                 if (isCheckBox(type) || isRadio(type)) return paintWindow(hwnd, hdc => paintCheck(hwnd, hdc, type));
+                // Win32Web (documented; TO RECORD): group boxes and owner-drawn buttons paint as WM_PRINTCLIENT does.
+                if (type === BS_GROUPBOX) return paintWindow(hwnd, hdc => paintGroupBox(hwnd, hdc));
+                if (type === BS_OWNERDRAW) return paintWindow(hwnd, hdc => drawOwner(hwnd, hdc));
                 if (type !== BS_PUSHBUTTON && type !== BS_DEFPUSHBUTTON)
                     throw fail("BUTTON", "WM_PAINT of " + typeNames[type] + " buttons is not implemented yet (Stage 520 records push buttons)");
                 return paintWindow(hwnd, hdc => paintPushButton(hwnd, hdc));
@@ -787,6 +824,11 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         const text = textMessage(hwnd, message, wparam, lparam);
         if (text !== undefined) return text;
         switch (message) {
+            // SS_SUNKEN's half-sunken border is WS_EX_STATICEDGE, added before the non-client area is calculated
+            // (documented; Wine's STATIC_WindowProc WM_NCCREATE). WinForms' Label BorderStyle.Fixed3D sets SS_SUNKEN.
+            case 0x0081: // WM_NCCREATE
+                if (style(hwnd) & 0x1000) windows.setWindowLongValue(hwnd, -20, (windows.getWindowLong(hwnd, -20, () => {}) | 0x20000) >>> 0, () => {});
+                break;
             case WM_GETDLGCODE: return DLGC_STATIC;
             case WM_NCHITTEST: if (!(style(hwnd) & SS_NOTIFY)) return HTTRANSPARENT; break;
             case BM_GETSTATE: case BM_GETCHECK: return 0;
@@ -836,10 +878,10 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
             parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),
         // Win32Web: comctl32's tree view (treeview-class.mjs).
         createTreeViewClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, cursor: arrow }),
+            parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),
         // Win32Web: comctl32's tab control (tabcontrol-class.mjs).
         createTabControlClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, cursor: arrow }),
+            parentOf, idOf, style, clientSize, createWindow, cursor: arrow }),
         // Win32Web: comctl32's track bar (trackbar-class.mjs).
         createTrackBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, style, clientSize, cursor: arrow }),
