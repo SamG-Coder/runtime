@@ -38,9 +38,21 @@ export function createPresenterSource({ adapter, post }) {
         return windows;
     }
 
-    function sendFrame(hwnd) {
+    // partial: the page already shows this surface at its size, so only the part changed since the last frame is sent
+    // (surface.takeDirty, gdi-backend-canvas.mjs) as { x, y, w, h }; nothing when nothing changed. A surface without
+    // dirty tracking (a layered window's content) is always sent whole.
+    function sendFrame(hwnd, partial = false) {
         const surface = adapter.windowSurface(hwnd);
         if (!surface) return;
+        const box = surface.takeDirty?.();
+        if (partial && surface.takeDirty) {
+            if (!box) return;
+            const [x, y, right, bottom] = box, w = right - x, h = bottom - y;
+            const pixels = surface.read(x, y, w, h);
+            post({ presenter: { frame: { hwnd: hwnd >>> 0, width: surface.width, height: surface.height, x, y, w, h, pixels: pixels.buffer,
+                alpha: !!surface.alpha } } }, [pixels.buffer]);
+            return;
+        }
         const pixels = surface.read(0, 0, surface.width, surface.height);
         post({ presenter: { frame: { hwnd: hwnd >>> 0, width: surface.width, height: surface.height, pixels: pixels.buffer, alpha: !!surface.alpha } } },
             [pixels.buffer]);
@@ -75,7 +87,7 @@ export function createPresenterSource({ adapter, post }) {
                     if (!window.visible) continue;
                     const surface = adapter.windowSurface(window.hwnd);
                     if (surface && dirty.has(surface)) {
-                        sendFrame(window.hwnd);
+                        sendFrame(window.hwnd, shown.get(window.hwnd) === surface.width + "x" + surface.height);
                         dirty.delete(surface);
                         // The page now has this size; the scene sync below must not resend it.
                         shown.set(window.hwnd, surface.width + "x" + surface.height);

@@ -6,6 +6,7 @@ import { closeEnabled } from "./system-menu.mjs";
 import { createWindowFrame } from "./window-frame.mjs";
 import { doubleClickTime, systemMetric, systemParameter } from "./system-metrics.mjs";
 import { threadMessageQueue } from "./window-messages.mjs";
+import { keyboardState } from "./keyboard-layout.mjs";
 
 // Stage 440 (#329 lane C3, decision 0126): mouse input. Browser pointer events become the guest's
 // mouse messages, and the user32 entries that read or steer mouse input are typed registry entries
@@ -278,6 +279,15 @@ function createMouseState(windows) {
 
     // Runs as the message is removed: WM_MOUSEACTIVATE for a press, then WM_SETCURSOR.
     function deliver(entry) {
+        // The thread key state follows the button messages as they are retrieved (documented: GetKeyState reports
+        // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1/2 as of the input messages the thread has read), so a window
+        // handling WM_LBUTTONDOWN sees the button down (WinForms' Control.MouseButtons; DevExpress's grid starts a
+        // header click only then). The down bit only, as for keys other than the lock keys (keyboard-input.mjs).
+        if ((entry.kind === "down" || entry.kind === "up") && entry.button >= 0 && entry.button <= 4) {
+            const key = [0x01, 0x04, 0x02, 0x05, 0x06][entry.button];
+            const keys = keyboardState(windows);
+            if (entry.kind === "down") keys[key] |= 0x80; else keys[key] &= ~0x80;
+        }
         if (entry.kind === "wheel" || entry.captured || !live(entry.hwnd)) return true;
         const isPress = entry.kind === "down";
         if (isPress) {
@@ -669,6 +679,10 @@ function createMouseState(windows) {
             case 0x0200: case 0x0201: case 0x0202: case 0x0203: case 0x0204: case 0x0206:
             case 0x0207: case 0x0208: case 0x0209: case mouseHover: case mouseLeave: case captureChanged:
                 return 0;
+            // Recorded (Windows 11, hidden and visible captioned windows, HTCAPTION, HTCLOSE and HTCLIENT): WM_NCMOUSEHOVER
+            // and WM_NCMOUSELEAVE answer 0 and send or post nothing.
+            case ncMouseHover: case ncMouseLeave:
+                return 0;
             // The loop's own messages (recorded: 0, and WM_MOVING/WM_SIZING leave the RECT as is).
             case enterSizeMove: case exitSizeMove: case moving: case sizing:
                 return 0;
@@ -682,8 +696,7 @@ function createMouseState(windows) {
                 const nonClient = defaultNonClient(hwnd, message, wParam | 0, lParam);
                 if (nonClient !== undefined) return nonClient;
             }
-                if ((message >= 0x00a0 && message <= 0x00ad) || (message >= 0x020b && message <= 0x020d) ||
-                    message === ncMouseHover || message === ncMouseLeave)
+                if ((message >= 0x00a0 && message <= 0x00ad) || (message >= 0x020b && message <= 0x020d))
                     throw Error(`StandardWasm: DefWindowProcW for mouse message 0x${message.toString(16)} is not implemented by this host`);
                 return undefined;
         }
@@ -763,6 +776,8 @@ export function createMouseRegistry(windows) {
         // Stage 522: WindowFromPoint(POINT) takes the POINT by value as two words.
         "user32!WindowFromPoint": (_state, x, y) => mouse.windowFromPoint(x | 0, y | 0),
         "user32!TrackMouseEvent": (state, pointer) => mouse.trackMouseEvent(state, pointer),
+        // comctl32's _TrackMouseEvent calls user32's TrackMouseEvent (documented: "_TrackMouseEvent calls TrackMouseEvent").
+        "comctl32!_TrackMouseEvent": (state, pointer) => mouse.trackMouseEvent(state, pointer),
         "user32!ClientToScreen": (state, hwnd, pointer) => mouse.translate(state, hwnd, pointer, 1),
         "user32!ScreenToClient": (state, hwnd, pointer) => mouse.translate(state, hwnd, pointer, -1),
         "user32!MapWindowPoints"(state, from, to, pointer, count) {

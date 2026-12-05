@@ -370,7 +370,9 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             const [x0, y0, w, h] = brush.rect;
             const p1 = Raster.premultiply(brush.colors[0]), p2 = Raster.premultiply(brush.colors[1]);
             const half = -pixelShift(graphics);
-            return (x, y) => {
+            // Win32Web (performance): the 256 interpolated colors, packed 0xAARRGGBB (premultiplied), made on first use.
+            const table = new Uint32Array(256), made = new Uint8Array(256);
+            const shade = (x, y) => {
                 const [wx, wy] = Raster.apply(inverse, x + half, y + half);
                 const u = f32((wx - x0) / w), v = f32((wy - y0) / h);
                 let t = brush.mode === 0 ? u : brush.mode === 1 ? v : brush.mode === 2 ? (u + v) / 2 : (1 - u + v) / 2;
@@ -381,8 +383,15 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
                 if (brush.blend) t = blendFactor(brush.blend, t);
                 // GDI+ interpolates premultiplied colors through a 256-entry table.
                 const k = Math.min(255, Math.floor(f32(t * 256) + 0.5));
-                return [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8)).concat(false);
+                if (!made[k]) {
+                    const [a, r, g, b] = [0, 1, 2, 3].map(i => p1[i] + (((p2[i] - p1[i]) * k + 128) >> 8));
+                    table[k] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+                    made[k] = 1;
+                }
+                return table[k];
             };
+            shade.packed = true;
+            return shade;
         }
         const extension = brushShaders.get(brush.kind);
         if (extension) return extension(graphics, brush, entryName);
@@ -951,8 +960,8 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
         GdipGetNearestColor: withGraphics("GdipGetNearestColor", (state, graphics, address) => (address >>> 0) === 0 ? InvalidParameter : Ok),
         GdipGraphicsClear: withGraphics("GdipGraphicsClear", (state, graphics, argb) => {
             const bounds = targetBounds(graphics, "GdipGraphicsClear");
-            const mask = Raster.fillMask([[[bounds[0], bounds[1]], [bounds[2], bounds[1]], [bounds[2], bounds[3]], [bounds[0], bounds[3]]]],
-                { clipBounds: bounds });
+            // The target's rectangle (what a mask of it covers; its coverage was never read).
+            const mask = { left: bounds[0], top: bounds[1], width: Math.max(0, bounds[2] - bounds[0]), height: Math.max(0, bounds[3] - bounds[1]) };
             const color = argb >>> 0, opaque = color >>> 24 === 255 && graphics.target.gdi === true;
             // Clear copies the premultiplied color, without blending; an opaque color takes GDI's path.
             const [a, r, g, b] = Raster.premultiply(color);
@@ -964,8 +973,20 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             const right = Math.min(mask.left + mask.width, surface.width - dx - ox), bottom = Math.min(mask.top + mask.height, surface.height - dy - oy);
             if (right <= left || bottom <= top) return Ok;
             const width = right - left;
-            const pixels = surface.read(left + dx + ox, top + dy + oy, width, bottom - top);
             const value = opaque ? (color & 0xffffff) >>> 0 : ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+            // Win32Web (performance): with the clip's row spans the surface fills them directly (the same pixels, the
+            // same value) instead of reading and writing back the rectangle.
+            if (test.spans && typeof surface.fillRects === "function") {
+                const rects = [];
+                for (let y = top; y < bottom; y++)
+                    for (const [from, to] of test.spans(y)) {
+                        const l = Math.max(from, left), r = Math.min(to, right);
+                        if (r > l) rects.push([l + dx + ox, y + dy + oy, r + dx + ox, y + 1 + dy + oy]);
+                    }
+                if (rects.length) surface.fillRects(rects, value, 13); // R2_COPYPEN
+                return Ok;
+            }
+            const pixels = surface.read(left + dx + ox, top + dy + oy, width, bottom - top);
             let changed = false;
             for (let y = top; y < bottom; y++)
                 for (const [from, to] of test.spans ? test.spans(y) : [[left, right]])
@@ -1545,6 +1566,15 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, createIcon, callba
             if ((rect >>> 0) === 0 || (out >>> 0) === 0) return InvalidParameter;
             const [x, y, width, height] = readFloats(state, "GdipCreateRegionRect", rect, 4);
             writeUint(state, "GdipCreateRegionRect", out, mint({ kind: "region", shape: { rect: [x, y, width, height] } }));
+            return Ok;
+        }),
+        // Win32Web: GdipCreateRegionHrgn: a GDI region's rectangles (disjoint, integer) as the polygons transformed regions use;
+        // their pixel-centre membership is the GDI region's pixels. A handle that is not a region is InvalidParameter.
+        GdipCreateRegionHrgn: entry("GdipCreateRegionHrgn", (state, hrgn, out) => {
+            const rects = gdi?.regionRects(hrgn >>> 0);
+            if (!rects || (out >>> 0) === 0) return InvalidParameter;
+            const polygons = rects.map(([l, t, r, b]) => [[l, t], [r, t], [r, b], [l, b]]);
+            writeUint(state, "GdipCreateRegionHrgn", out, mint({ kind: "region", shape: { polygons } }));
             return Ok;
         }),
         // Win32Web: a region from a path: its figures, flattened (Bezier tolerance 1/4 pixel, as fills flatten them),

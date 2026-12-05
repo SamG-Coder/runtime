@@ -155,6 +155,29 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         }
         return 1;
     };
+    // Win32Web: SHAppBarMessage's taskbar queries. Recorded on Windows 11 (a taskbar that does not auto-hide, which is
+    // what the page's taskbar is): ABM_GETSTATE answers 0 whatever cbSize; ABM_GETAUTOHIDEBAR(EX) answers NULL for
+    // every edge; ABM_GETTASKBARPOS answers TRUE with the taskbar's edge (ABE_BOTTOM) and screen rectangle, and leaves
+    // hWnd as it was. Here the taskbar is the screen below the work area. Registering app bars and the other messages,
+    // and ABM_GETTASKBARPOS when the display has no taskbar, are named errors. APPBARDATA (x86): cbSize, hWnd,
+    // uCallbackMessage, uEdge at 12, rc at 16, lParam (36 bytes).
+    registry["shell32!SHAppBarMessage"] = (_state, message, pointer) => {
+        switch (message >>> 0) {
+            case 4: return 0;                 // ABM_GETSTATE
+            case 7: case 11: return 0;        // ABM_GETAUTOHIDEBAR, ABM_GETAUTOHIDEBAREX
+            case 5: {                         // ABM_GETTASKBARPOS
+                const at = pointer >>> 0;
+                if (at === 0 || at + 36 > memory.buffer.byteLength) throw Error("Win32Web: access violation at native address " + at + " in shell32!SHAppBarMessage");
+                const [, , width, height] = screenRect(), [, , , workBottom] = workArea();
+                if (workBottom >= height) throw Error("Win32Web: shell32!SHAppBarMessage(ABM_GETTASKBARPOS) without a taskbar is not implemented");
+                const view = new DataView(memory.buffer);
+                [3, 0, workBottom, width, height].forEach((value, i) => view.setInt32(at + 12 + 4 * i, value, true)); // ABE_BOTTOM
+                return 1;
+            }
+            default:
+                throw Error("Win32Web: shell32!SHAppBarMessage message " + (message >>> 0) + " is not implemented");
+        }
+    };
     // DisableProcessWindowsGhosting: Windows stops replacing a hung window with a ghost window. This host
     // never ghosts a window (a busy app blocks its own page), so there is nothing to disable.
     registry["user32!DisableProcessWindowsGhosting"] = () => undefined;

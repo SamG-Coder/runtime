@@ -90,26 +90,65 @@ export function createGuestSurface(memory, address, width, height, bottomUp) {
 // The surface operations over pixels() with surface row y stored at row rowOf(y).
 function mappedSurface(width, height, pixelsOf, rowOf) {
     const sourceOf = pixel => typeof pixel === "object" && pixel !== null ? (x, y) => pixel.at(x, y) : () => pixel;
+    // Win32Web (performance): the bounding box of what the operations below changed since takeDirty(), so the
+    // presenter sends only that part of a window (presenter.mjs). The guest's own writes to a DIB section's memory
+    // are not seen here; window surfaces are host memory.
+    let dirtyLeft = Infinity, dirtyTop = Infinity, dirtyRight = -Infinity, dirtyBottom = -Infinity;
+    const mark = (left, top, right, bottom) => {
+        if (left < dirtyLeft) dirtyLeft = left; if (top < dirtyTop) dirtyTop = top;
+        if (right > dirtyRight) dirtyRight = right; if (bottom > dirtyBottom) dirtyBottom = bottom;
+    };
+    const markRects = rects => { for (const [left, top, right, bottom] of rects) mark(left, top, right, bottom); };
     return {
         width, height,
+        // The changed box [left, top, right, bottom] clamped to the surface, or null; resets it.
+        takeDirty() {
+            const box = dirtyRight > dirtyLeft && dirtyBottom > dirtyTop
+                ? [Math.max(0, dirtyLeft), Math.max(0, dirtyTop), Math.min(width, dirtyRight), Math.min(height, dirtyBottom)] : null;
+            dirtyLeft = dirtyTop = Infinity; dirtyRight = dirtyBottom = -Infinity;
+            return box && box[2] > box[0] && box[3] > box[1] ? box : null;
+        },
         fillRects(rects, pixel, rop2) {
+            markRects(rects);
+            // Win32Web (performance): R2_COPYPEN with a solid color is a fill of each row.
+            if (((rop2 - 1) & 15) === 12 && (typeof pixel !== "object" || pixel === null)) {
+                const pixels = pixelsOf();
+                for (const [left, top, right, bottom] of rects)
+                    for (let y = top; y < bottom; y++) { const at = rowOf(y) * width; pixels.fill(pixel, at + left, at + right); }
+                return;
+            }
             const apply = rop2Function(rop2), pixels = pixelsOf(), pen = sourceOf(pixel);
             for (const [left, top, right, bottom] of rects)
                 for (let y = top; y < bottom; y++)
                     for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pen(x, y), pixels[at]);
         },
         patternBlt(rects, pixel, rop3) {
+            markRects(rects);
+            // Win32Web (performance): PATCOPY with a solid brush is a fill of each row.
+            if (rop3 === 0xf0 && (typeof pixel !== "object" || pixel === null)) {
+                const pixels = pixelsOf();
+                for (const [left, top, right, bottom] of rects)
+                    for (let y = top; y < bottom; y++) { const at = rowOf(y) * width; pixels.fill(pixel, at + left, at + right); }
+                return;
+            }
             const apply = rop3Function(rop3), pixels = pixelsOf(), pattern = sourceOf(pixel);
             for (const [left, top, right, bottom] of rects)
                 for (let y = top; y < bottom; y++)
                     for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++) pixels[at] = apply(pattern(x, y), 0, pixels[at]);
         },
         copyRects(rects, source, dx, dy, pixel, rop3) {
+            markRects(rects);
             const apply = rop3Function(rop3);
             for (const [left, top, right, bottom] of rects) {
                 // Reading the whole source rectangle first gives memmove semantics within one surface.
                 const block = source.read(left - dx, top - dy, right - left, bottom - top);
                 const pixels = pixelsOf();
+                // Win32Web (performance): SRCCOPY copies each row of the block.
+                if (rop3 === 0xcc) {
+                    const w = right - left;
+                    for (let y = top, k = 0; y < bottom; y++, k += w) pixels.set(block.subarray(k, k + w), rowOf(y) * width + left);
+                    continue;
+                }
                 const pattern = sourceOf(pixel);
                 for (let y = top, k = 0; y < bottom; y++)
                     for (let x = left, at = rowOf(y) * width + left; x < right; x++, at++, k++)
@@ -119,6 +158,7 @@ function mappedSurface(width, height, pixelsOf, rowOf) {
         plot(points, pixel, rop2) {
             const apply = rop2Function(rop2), pixels = pixelsOf();
             for (let i = 0; i < points.length; i += 2) {
+                mark(points[i], points[i + 1], points[i] + 1, points[i + 1] + 1);
                 const at = rowOf(points[i + 1]) * width + points[i];
                 pixels[at] = apply(pixel, pixels[at]);
             }
@@ -132,6 +172,7 @@ function mappedSurface(width, height, pixelsOf, rowOf) {
             return out;
         },
         write(x, y, w, h, data) {
+            mark(x, y, x + w, y + h);
             const pixels = pixelsOf();
             for (let row = 0; row < h; row++) pixels.set(data.subarray(row * w, row * w + w), rowOf(y + row) * width + x);
         }

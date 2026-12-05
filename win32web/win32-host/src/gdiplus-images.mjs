@@ -281,13 +281,26 @@ export function createGdiplusImages(context) {
     function storeOf(bitmap) {
         const { memory, scan0, stride, format } = bitmap;
         const bytes = formats.get(format).bytes;
+        // Win32Web (performance): an aligned 32-bit bitmap reads through one Uint32Array (made again only when the
+        // memory grows); the others through bytes.
+        const aligned = bytes === 4 && scan0 % 4 === 0 && stride % 4 === 0;
+        let words = null, wordsBuffer = null;
         return {
             get(x, y) {
+                if (aligned) {
+                    if (wordsBuffer !== memory.buffer) { wordsBuffer = memory.buffer; words = new Uint32Array(wordsBuffer); }
+                    return words[(scan0 + y * stride) / 4 + x];
+                }
                 const view = new DataView(memory.buffer);
                 const at = scan0 + y * stride + x * bytes;
                 return bytes === 4 ? view.getUint32(at, true) : (view.getUint8(at) | view.getUint8(at + 1) << 8 | view.getUint8(at + 2) << 16) >>> 0;
             },
             set(x, y, value) {
+                if (aligned) {
+                    if (wordsBuffer !== memory.buffer) { wordsBuffer = memory.buffer; words = new Uint32Array(wordsBuffer); }
+                    words[(scan0 + y * stride) / 4 + x] = value >>> 0;
+                    return;
+                }
                 const view = new DataView(memory.buffer);
                 const at = scan0 + y * stride + x * bytes;
                 if (bytes === 4) view.setUint32(at, value >>> 0, true);
@@ -347,9 +360,24 @@ export function createGdiplusImages(context) {
     // A compositing surface (decision 0116's read/write) over a bitmap, for its Graphics.
     function surfaceOf(bitmap) {
         const store = storeOf(bitmap);
+        // Win32Web (performance): an aligned 32-bit bitmap is read and written a row at a time through one Uint32Array
+        // over the guest memory; PARGB and 32bppRGB store the compositor's words as they are (storedToComposite and
+        // compositeToStored are the identity for them), ARGB converts each pixel.
+        const { memory, scan0, stride, format } = bitmap;
+        const rows = formats.get(format).bytes === 4 && scan0 % 4 === 0 && stride % 4 === 0;
+        const identity = format === PixelFormat32bppPARGB || format === PixelFormat32bppRGB;
         return {
             width: bitmap.width, height: bitmap.height,
             read(x, y, width, height) {
+                if (rows) {
+                    const out = new Uint32Array(width * height), words = new Uint32Array(memory.buffer);
+                    for (let row = 0; row < height; row++) {
+                        const at = (scan0 + (y + row) * stride) / 4 + x;
+                        if (identity) out.set(words.subarray(at, at + width), row * width);
+                        else for (let column = 0; column < width; column++) out[row * width + column] = storedToComposite(format, words[at + column]);
+                    }
+                    return out;
+                }
                 const out = new Uint32Array(width * height);
                 for (let row = 0; row < height; row++)
                     for (let column = 0; column < width; column++)
@@ -357,6 +385,15 @@ export function createGdiplusImages(context) {
                 return out;
             },
             write(x, y, width, height, pixels) {
+                if (rows) {
+                    const words = new Uint32Array(memory.buffer);
+                    for (let row = 0; row < height; row++) {
+                        const at = (scan0 + (y + row) * stride) / 4 + x;
+                        if (identity) words.set(pixels.subarray(row * width, row * width + width), at);
+                        else for (let column = 0; column < width; column++) words[at + column] = compositeToStored(format, pixels[row * width + column]);
+                    }
+                    return;
+                }
                 for (let row = 0; row < height; row++)
                     for (let column = 0; column < width; column++)
                         store.set(x + column, y + row, compositeToStored(bitmap.format, pixels[row * width + column]));
@@ -493,7 +530,11 @@ export function createGdiplusImages(context) {
 
     function drawImage(state, graphics, image, entryName, [dx, dy, dw, dh], [sx, sy, sw, sh], attributes = null) {
         if (image.locked) return WrongState;
-        if (!(dw !== 0 && dh !== 0 && sw > 0 && sh > 0)) return InvalidParameter;
+        // Recorded (Windows 11 gdiplus.dll, GdipDrawImageRectRect): a zero destination or source width or height
+        // draws nothing and answers Ok; a negative one mirrors the image (a named error below, as for the destination).
+        if ([dw, dh, sw, sh].some(v => !Number.isFinite(v))) return InvalidParameter;
+        if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return Ok;
+        if (sw < 0 || sh < 0) throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing (a negative source size) is not implemented");
         const m = deviceMatrix(graphics);
         if (!Raster.isAxisAligned(m))
             throw Error("StandardWasm gdiplus!" + entryName + ": drawing images under rotation or shear is not implemented");
@@ -593,6 +634,42 @@ export function createGdiplusImages(context) {
         const straightForGamma = !!graphics.target?.gammaCompositing && !recolor;
         const du = Math.round(65536 * scaleX), dv = Math.round(65536 * scaleY);
         const u0 = Math.round(sx * 65536) - Math.round(left * 65536 * scaleX), v0 = Math.round(sy * 65536) - Math.round(top * 65536 * scaleY);
+        // Win32Web (performance): without gamma-corrected compositing the shader answers one packed premultiplied pixel
+        // (compositeMask's packed path, the same arithmetic), and each source pixel near the source rectangle is
+        // sampled (read, converted, recolored) once per draw.
+        if (!straightForGamma) {
+            const cacheLeft = Math.max(0, Math.floor(sx) - 2), cacheTop = Math.max(0, Math.floor(sy) - 2);
+            const cacheRight = Math.min(image.width, Math.ceil(sx + sw) + 2), cacheBottom = Math.min(image.height, Math.ceil(sy + sh) + 2);
+            const cacheWidth = Math.max(0, cacheRight - cacheLeft), cacheHeight = Math.max(0, cacheBottom - cacheTop);
+            const cache = new Uint32Array(cacheWidth * cacheHeight), filled = new Uint8Array(cacheWidth * cacheHeight);
+            const cached = (i, j) => {
+                if (i < cacheLeft || j < cacheTop || i >= cacheRight || j >= cacheBottom) return sample(i, j) >>> 0;
+                const k = (j - cacheTop) * cacheWidth + (i - cacheLeft);
+                if (!filled[k]) { cache[k] = sample(i, j) >>> 0; filled[k] = 1; }
+                return cache[k];
+            };
+            const packed = (x, y) => {
+                const u = u0 + x * du, v = v0 + y * dv;
+                if (identity || nearest) {
+                    const i = (u + 32768) >> 16, j = (v + 32768) >> 16;
+                    if (nearest && (j < sy || j >= sy + sh)) return 0;
+                    return cached(i, j);
+                }
+                const i = u >> 16, j = v >> 16, fx = (u >> 8) & 255, fy = (v >> 8) & 255;
+                const p00 = cached(i, j), p10 = cached(i + 1, j), p01 = cached(i, j + 1), p11 = cached(i + 1, j + 1);
+                let out = 0;
+                for (let shift = 24; shift >= 0; shift -= 8) {
+                    // Rows first, each rounded to 8 bits, then the column (measured, Stage 452).
+                    const upper = ((p00 >>> shift & 255) * (256 - fx) + (p10 >>> shift & 255) * fx + 128) >> 8;
+                    const lower = ((p01 >>> shift & 255) * (256 - fx) + (p11 >>> shift & 255) * fx + 128) >> 8;
+                    out = out * 256 + ((upper * (256 - fy) + lower * fy + 128) >> 8);
+                }
+                return out >>> 0;
+            };
+            packed.packed = true;
+            Raster.compositeMask(graphics.target, mask, packed, clipTest(graphics), false);
+            return Ok;
+        }
         const shade = (x, y) => {
             const u = u0 + x * du, v = v0 + y * dv;
             if (identity || nearest) {
@@ -695,20 +772,27 @@ export function createGdiplusImages(context) {
         const du = Math.round(65536 * inverse[0]), dv = Math.round(65536 * inverse[3]);
         const u0 = Math.round(65536 * inverse[4]), v0 = Math.round(65536 * inverse[5]);
         // Texture brushes interpolate bilinearly whatever the graphics' interpolation mode (measured).
-        return (x, y) => {
+        // Win32Web (performance): a packed shader (premultiplied 0xAARRGGBB; compositeMask's packed path), the same
+        // arithmetic per channel.
+        const shade = (x, y) => {
             const [u, v] = Raster.apply(inverse, x, y);
             if (direct) {
                 const p = at(u, v);
-                return p === null ? clear : [...unpack(p), false];
+                return p === null ? 0 : p >>> 0;
             }
             const fu = axisAligned ? u0 + x * du : Math.round(u * 65536), fv = axisAligned ? v0 + y * dv : Math.round(v * 65536);
             const i = Math.floor(fu / 65536), j = Math.floor(fv / 65536), fx = (fu >> 8) & 255, fy = (fv >> 8) & 255;
-            const corners = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)].map(p => unpack(p ?? 0));
-            return [0, 1, 2, 3].map(k => {
-                const upper = (corners[0][k] * (256 - fx) + corners[1][k] * fx + 128) >> 8, lower = (corners[2][k] * (256 - fx) + corners[3][k] * fx + 128) >> 8;
-                return (upper * (256 - fy) + lower * fy + 128) >> 8;
-            }).concat(false);
+            const p00 = at(i, j) ?? 0, p10 = at(i + 1, j) ?? 0, p01 = at(i, j + 1) ?? 0, p11 = at(i + 1, j + 1) ?? 0;
+            let out = 0;
+            for (let shift = 24; shift >= 0; shift -= 8) {
+                const upper = ((p00 >>> shift & 255) * (256 - fx) + (p10 >>> shift & 255) * fx + 128) >> 8;
+                const lower = ((p01 >>> shift & 255) * (256 - fx) + (p11 >>> shift & 255) * fx + 128) >> 8;
+                out = out * 256 + ((upper * (256 - fy) + lower * fy + 128) >> 8);
+            }
+            return out >>> 0;
         };
+        shade.packed = true;
+        return shade;
     });
 
     // ---------------------------------------------------------------- entries
@@ -1183,6 +1267,29 @@ export function createGdiplusImages(context) {
             if ((attributes >>> 0) !== 0 && !imageAttributes) return InvalidParameter;
             if ((callback >>> 0) !== 0) throw Error("StandardWasm gdiplus!GdipDrawImageRectRect: abort callbacks are not implemented");
             return drawImage(state, graphics, image, "GdipDrawImageRectRect", [dx, dy, dw, dh], [sx, sy, sw, sh], imageAttributes);
-        })
+        }),
+        // Win32Web: GdipDrawImagePointsRect(I): the destination parallelogram's upper-left, upper-right and lower-left
+        // points. GDI+'s rectangle draws go through it (documented), so an axis-aligned rectangle (equal y for the first
+        // two points, equal x for the first and third) is GdipDrawImageRectRect at that rectangle; any other
+        // parallelogram (rotation, shear) is the named error drawImage gives for those.
+        ...drawImagePointsRect("GdipDrawImagePointsRect", 4, (view, at) => view.getFloat32(at, true)),
+        ...drawImagePointsRect("GdipDrawImagePointsRectI", 4, (view, at) => view.getInt32(at, true))
     };
+    function drawImagePointsRect(name, size, read) {
+        return { [name]: withGraphics(name, (state, graphics, handle, points, count, sx, sy, sw, sh, unit, attributes, callback) => {
+            const image = imageOf(handle);
+            if (!image || (points >>> 0) === 0 || count !== 3) return InvalidParameter;
+            if (unit !== 2) throw Error("StandardWasm gdiplus!" + name + ": source unit " + unit + " (only UnitPixel) is not implemented");
+            const imageAttributes = (attributes >>> 0) !== 0 ? objectOf(attributes, "imageattributes") : null;
+            if ((attributes >>> 0) !== 0 && !imageAttributes) return InvalidParameter;
+            if ((callback >>> 0) !== 0) throw Error("StandardWasm gdiplus!" + name + ": abort callbacks are not implemented");
+            const at = points >>> 0;
+            if (at + 6 * size > state.memory.buffer.byteLength) throw Error("StandardWasm: access violation at native address " + at + " in gdiplus!" + name);
+            const view = new DataView(state.memory.buffer);
+            const [x0, y0, x1, y1, x2, y2] = [0, 1, 2, 3, 4, 5].map(i => read(view, at + i * size));
+            if (y1 !== y0 || x2 !== x0)
+                throw Error("StandardWasm gdiplus!" + name + ": drawing an image to a rotated or sheared parallelogram is not implemented");
+            return drawImage(state, graphics, image, name, [x0, y0, x1 - x0, y2 - y0], [sx, sy, sw, sh], imageAttributes);
+        }) };
+    }
 }

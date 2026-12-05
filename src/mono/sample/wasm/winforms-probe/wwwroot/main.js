@@ -11,38 +11,45 @@ let t0 = performance.now();
 // The generated Win32 stubs (native/win32) call globalThis.win32Host.call(module, entry, args). It
 // forwards to Win32Web's Win32 hosts (win32web/win32-host, published as ./win32-host/) through win32-adapter.mjs, created
 // once the runtime has published its table and memory (native/win32runtime.c, a constructor).
-const calls = [];
 // ?trace=<regex>: host calls whose name matches are logged as they complete (Application.Run never
 // returns, so the end-of-run listing below is not reached while the app runs).
 const traceText = new URLSearchParams(location.search).get('trace');
 const tracePattern = traceText ? new RegExp(traceText, 'i') : null;
-const traced = record => { if (tracePattern?.test(record.name)) log(`  live ${record.name}(${record.args.join(', ')}) -> ${record.result === undefined ? '(threw)' : (record.result >>> 0).toString(16)}`); };
+// Win32Web (performance): the log needs the call count and the last 90 calls (and, with ?trace, every call), so
+// the calls are kept in a ring of raw records, formatted only when printed.
+const recent = new Array(90), keepAll = !!traceText, all = [];
+let callCount = 0;
+const remember = record => { recent[callCount++ % recent.length] = record; if (keepAll) all.push(record); };
+const recordName = record => `${record.module}!${record.entry}${record.direct ? ' (direct)' : ''}`;
+const recordArgs = record => record.args.map(a => typeof a === 'bigint' ? a + 'n' : (a >>> 0).toString(16));
+const describe = record => `${recordName(record)}(${recordArgs(record).join(', ')}) -> ${record.result === undefined ? '(threw)' : (record.result >>> 0).toString(16)}`;
+const traced = record => { if (tracePattern?.test(recordName(record))) log(`  live ${describe(record)}`); };
 let bridge;
 globalThis.win32Host = {
     // probe: the export names a DllImport without ExactSpelling binds to, in Windows' probing order (StubGen), or undefined.
     call(module, entry, args, probe) {
-        const record = { name: `${module}!${entry}`, args: args.map(a => typeof a === 'bigint' ? a + 'n' : (a >>> 0).toString(16)) };
-        calls.push(record);
-        try { record.result = bridge.call(module, entry, args, probe); } finally { traced(record); }
+        const record = { module, entry, args, result: undefined, direct: false };
+        remember(record);
+        try { record.result = bridge.call(module, entry, args, probe); } finally { if (tracePattern) traced(record); }
         return record.result;
     },
     // The window-procedure entries (native/win32-direct-calls.c): a procedure to call from wasm, or a result.
     target(module, entry, args) {
-        const record = { name: `${module}!${entry}`, args: args.map(a => (a >>> 0).toString(16)) };
-        calls.push(record);
+        const record = { module, entry, args, result: undefined, direct: false };
+        remember(record);
         const answer = bridge.target(module, entry, args);
         record.result = answer.target ? 0 : answer.result;
-        if (answer.target) record.name += ' (direct)';
-        traced(record);
+        record.direct = !!answer.target;
+        if (tracePattern) traced(record);
         return answer;
     },
     // native/win32-graphics.c: a swap, and the wait for the next animation frame that paces it.
     swapBuffers: window => bridge.swapBuffers(window),
     nextFrame: () => bridge.nextFrame(),
     async callSuspending(module, entry, args) {
-        const record = { name: `${module}!${entry}`, args: args.map(a => (a >>> 0).toString(16)) };
-        calls.push(record);
-        try { record.result = await bridge.callSuspending(module, entry, args); } finally { traced(record); }
+        const record = { module, entry, args, result: undefined, direct: false };
+        remember(record);
+        try { record.result = await bridge.callSuspending(module, entry, args); } finally { if (tracePattern) traced(record); }
         return record.result;
     },
 };
@@ -86,11 +93,9 @@ try {
     const code = await dotnet.run();
     log(`== exit ${code}`);
 } catch (err) { log('== threw: ' + (err?.stack ?? err)); }
-log(`host calls: ${calls.length}`);
-for (const c of calls.slice(-90)) log(`  ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
+log(`host calls: ${callCount}`);
+for (let i = Math.max(0, callCount - recent.length); i < callCount; i++) log(`  ${describe(recent[i % recent.length])}`);
 // ?trace=<regex>: every host call whose name matches, in order (e.g. trace=comctl|uxtheme).
-const trace = new URLSearchParams(location.search).get('trace');
-if (trace) for (const c of calls.filter(c => new RegExp(trace, 'i').test(c.name)))
-    log(`  trace ${c.name}(${c.args.join(', ')}) -> ${c.result === undefined ? '(threw)' : (c.result >>> 0).toString(16)}`);
+if (tracePattern) for (const c of all.filter(c => tracePattern.test(recordName(c)))) log(`  trace ${describe(c)}`);
 if (bridge) log('missing: ' + [...bridge.missing.keys()].join(', '));
 window.__probeDone = true;

@@ -260,6 +260,8 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
     }
 
     function visibleRegion(dc) {
+        // Win32Web: while a window prints itself (WM_PRINT, withDeviceOrigin) the DC reaches only that window's part.
+        if (dc.printBounds) return dc.printBounds;
         return dc.memory ? Region.rectRegion(...deviceBounds(dc)) : dc.visible;
     }
 
@@ -794,6 +796,16 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         // ------------------------------------------------------------ regions
         CreateRectRgn(state, left, top, right, bottom) {
             return mint(tagRegion, { kind: "region", region: Region.rectRegion(left, top, right, bottom) });
+        },
+        // Win32Web: CreateRoundRectRgn. Recorded on Windows 11 (GetRegionData): with a zero corner width or height the
+        // region is the rectangle with ordered edges and its right and bottom edges one pixel in ((0,0,301,301) is
+        // [0,0,300,300], (10,20,0,0) is [0,0,9,19], (0,0,1,1) is empty). Rounded corners follow GDI's own ellipse
+        // rasterization (recorded samples do not pin it down yet): a named error.
+        CreateRoundRectRgn(state, left, top, right, bottom, ellipseWidth, ellipseHeight) {
+            if ((ellipseWidth | 0) !== 0 && (ellipseHeight | 0) !== 0)
+                throw Error("StandardWasm gdi32!CreateRoundRectRgn with rounded corners (" + ellipseWidth + " x " + ellipseHeight + ") is not implemented");
+            const [l, r] = [Math.min(left, right), Math.max(left, right)], [t, b] = [Math.min(top, bottom), Math.max(top, bottom)];
+            return gdi.CreateRectRgn(state, l, t, r - 1, b - 1);
         },
         CreateRectRgnIndirect(state, pointer) {
             return gdi.CreateRectRgn(state, ...readInts(guest(state, "gdi32!CreateRectRgnIndirect", pointer, 16), 4));
@@ -1686,6 +1698,19 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         acquireWindowDC({ surface, origin = [0, 0], visible, readable, screen }) {
             return createDc(false, { surface, origin: [...origin], visible: visible.map(rect => [...rect]),
                 readable: readable?.map(rect => [...rect]), screen: screen && [...screen] });
+        },
+        // Win32Web: runs body with hdc's device origin moved by [dx, dy] and its reach narrowed to bounds (in the moved
+        // device coordinates), then restores both; nests. The viewport and window origins the app reads are unchanged,
+        // as DefWindowProc's WM_PRINT leaves them (recorded: GetViewportOrgEx (0, 0), GetClipBox the client area).
+        withDeviceOrigin(hdc, [dx, dy], bounds, body) {
+            const dc = dcOf(hdc);
+            if (!dc) return body();
+            const saved = { origin: dc.origin, printBounds: dc.printBounds };
+            const [ox, oy] = dc.origin ?? [0, 0];
+            const reach = Region.offsetRegion(visibleRegion(dc), -dx, -dy);
+            dc.origin = [ox + dx, oy + dy];
+            dc.printBounds = Region.intersectRegions(reach, [bounds]);
+            try { return body(); } finally { dc.origin = saved.origin; dc.printBounds = saved.printBounds; }
         },
         releaseWindowDC(hdc) {
             const dc = dcOf(hdc);

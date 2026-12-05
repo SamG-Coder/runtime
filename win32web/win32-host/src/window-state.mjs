@@ -631,6 +631,10 @@ export function createWindowState() {
             if (messageRoot === 0) messageRoot = register(0, undefined, { messageRoot: true });
             return messageRoot;
         },
+        // Win32Web: the message-only windows (children of HWND_MESSAGE's root), without creating the root.
+        messageOnlyWindows() {
+            return messageRoot === 0 ? [] : this.childWindows(messageRoot);
+        },
         isMessageOnlyWindow(handle) {
             return windows.get(handle >>> 0)?.attributes.messageOnly === true;
         },

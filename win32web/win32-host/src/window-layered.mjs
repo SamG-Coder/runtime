@@ -106,7 +106,12 @@ export function createLayeredWindows(windows, memory, { gdi, registry, onContent
                 const out = new Uint32Array(width * height);
                 // Premultiplied 0xAARRGGBB: per-pixel alpha (AC_SRC_ALPHA) or opaque, times the constant alpha;
                 // the colour key is fully transparent.
-                for (let i = 0; i < out.length; i++) {
+                // Win32Web (performance): a constant alpha of 255 without a colour key scales nothing: the words as they
+                // are (AC_SRC_ALPHA) or with alpha 255, the loop's own results.
+                if (blend.constant === 255 && keyWord === -1) {
+                    if (blend.sourceAlpha) out.set(words);
+                    else for (let i = 0; i < out.length; i++) out[i] = (words[i] | 0xff000000) >>> 0;
+                } else for (let i = 0; i < out.length; i++) {
                     const word = words[i];
                     if ((word & 0xffffff) === keyWord) { out[i] = 0; continue; }
                     const a = blend.sourceAlpha ? word >>> 24 : 255;

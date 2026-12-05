@@ -132,10 +132,10 @@ export function arcBeziers(x, y, width, height, startAngle, sweepAngle) {
 
 // A mask covers device rows [top, top + height) and columns [left, left + width) with coverage
 // 0..256 per pixel.
-function createMask(bounds) {
+function createMask(bounds, allocate = true) {
     const [left, top, right, bottom] = bounds;
     const width = Math.max(0, right - left), height = Math.max(0, bottom - top);
-    return { left, top, width, height, coverage: new Uint16Array(width * height) };
+    return { left, top, width, height, coverage: allocate ? new Uint16Array(width * height) : null };
 }
 
 function polygonBounds(polygons) {
@@ -190,17 +190,29 @@ export function fillMask(polygons, { winding = false, antialias = false, clipBou
     const [minX, minY, maxX, maxY] = polygonBounds(fixedPolygons);
     if (!Number.isFinite(minX)) return createMask([0, 0, 0, 0]);
     const bounds = intersectBounds([Math.floor(minX) - 1, Math.floor(minY) - 1, Math.ceil(maxX) + 2, Math.ceil(maxY) + 2], clipBounds);
-    const mask = createMask(bounds);
-    if (mask.width === 0 || mask.height === 0) return mask;
+    const mask = createMask(bounds, antialias);
+    if (mask.width === 0 || mask.height === 0) { mask.coverage ??= new Uint16Array(0); return mask; }
     const edges = edgesOf(fixedPolygons);
     if (!antialias) {
+        // Win32Web (performance): the fully covered spans of each row; compositeMask's direct opaque fill uses only
+        // these, and the coverage (256 on the spans, 0 elsewhere) is built from them when another path reads it.
+        mask.rowSpans = [];
         for (let row = 0; row < mask.height; row++) {
-            const y = mask.top + row;
+            const y = mask.top + row, rowSpans = [];
             for (const [xl, xr] of scanSpans(edges, y, winding)) {
                 const from = Math.max(Math.ceil(xl), mask.left), to = Math.min(Math.ceil(xr), mask.left + mask.width);
-                for (let x = from; x < to; x++) mask.coverage[row * mask.width + x - mask.left] = 256;
+                if (to > from) rowSpans.push([from, to]);
             }
+            mask.rowSpans.push(rowSpans);
         }
+        let coverage = null;
+        Object.defineProperty(mask, "coverage", { configurable: true, enumerable: true, get() {
+            if (!coverage) {
+                coverage = new Uint16Array(mask.width * mask.height);
+                mask.rowSpans.forEach((spans, row) => { for (const [from, to] of spans) coverage.fill(256, row * mask.width + from - mask.left, row * mask.width + to - mask.left); });
+            }
+            return coverage;
+        }, set(value) { coverage = value; } });
         return mask;
     }
     const sampleLeft = mask.left * 8 - 4, sampleRight = (mask.left + mask.width) * 8 - 4;
@@ -317,6 +329,25 @@ export function compositeMask(target, mask, shade, inClip, fast) {
     const right = Math.min(mask.left + mask.width, surface.width - dx - ox), bottom = Math.min(mask.top + mask.height, surface.height - dy - oy);
     if (right <= left || bottom <= top) return;
     const width = right - left, height = bottom - top;
+    // Win32Web (performance): an opaque solid color over an aliased mask with row spans, under a clip with row spans,
+    // replaces the covered pixels with the value the paths below store (0xffRRGGBB, or 0x00RRGGBB on the GDI fast
+    // path): the surface fills those spans directly instead of reading, blending and writing back the rectangle.
+    const solid = shade.constant;
+    if (solid && solid[4] && solid[0] === 255 && mask.rowSpans && inClip.spans && typeof surface.fillRects === "function") {
+        const value = fast ? (solid[1] << 16 | solid[2] << 8 | solid[3]) >>> 0 : (0xff000000 | solid[1] << 16 | solid[2] << 8 | solid[3]) >>> 0;
+        const rects = [];
+        for (let y = top; y < bottom; y++) {
+            const covered = mask.rowSpans[y - mask.top];
+            if (!covered || covered.length === 0) continue;
+            for (const [clipFrom, clipTo] of inClip.spans(y))
+                for (const [from, to] of covered) {
+                    const l = Math.max(from, clipFrom, left), r = Math.min(to, clipTo, right);
+                    if (r > l) rects.push([l + dx + ox, y + dy + oy, r + dx + ox, y + 1 + dy + oy]);
+                }
+        }
+        if (rects.length) surface.fillRects(rects, value, 13); // R2_COPYPEN
+        return;
+    }
     const pixels = surface.read(left + dx + ox, top + dy + oy, width, height);
     let touched = false;
     // Win32Web (performance): with the clip's row spans (gdiplus-host.mjs clipTest), only pixels inside the clip are
@@ -351,6 +382,32 @@ export function compositeMask(target, mask, shade, inClip, fast) {
         if (touched) surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
         return;
     }
+    // Win32Web (performance): a packed shader (shade.packed) answers one premultiplied 0xAARRGGBB pixel; without gamma
+    // compositing it takes the general path's premultiplied (not straight) arithmetic below, without per-pixel arrays.
+    if (shade.packed && !target.gammaCompositing) {
+        for (let y = top; y < bottom; y++) {
+            const ranges = spans ? spans(y) : [[left, right]];
+            const maskRow = (y - mask.top) * mask.width - mask.left, row = (y - top) * width - left;
+            for (const [from, to] of ranges)
+            for (let x = Math.max(from, left), end = Math.min(to, right); x < end; x++) {
+                const coverage = mask.coverage[maskRow + x];
+                if (coverage === 0 || (!spans && !inClip(x, y))) continue;
+                const at = row + x, p = shade(x, y);
+                let pa = p >>> 24, pr = p >>> 16 & 0xff, pg = p >>> 8 & 0xff, pb = p & 0xff;
+                if (fast) { pixels[at] = (pr << 16 | pg << 8 | pb) >>> 0; touched = true; continue; }
+                if (coverage < 256) {
+                    pa = (pa * coverage + 128) >> 8; pr = (pr * coverage + 128) >> 8; pg = (pg * coverage + 128) >> 8; pb = (pb * coverage + 128) >> 8;
+                }
+                touched = true;
+                if (target.sourceCopy) { pixels[at] = (pa << 24 | pr << 16 | pg << 8 | pb) >>> 0; continue; }
+                const d = pixels[at], inverse = 255 - pa;
+                pixels[at] = (Math.min(255, pa + div255((d >>> 24) * inverse)) << 24 | Math.min(255, pr + div255((d >>> 16 & 0xff) * inverse)) << 16
+                    | Math.min(255, pg + div255((d >>> 8 & 0xff) * inverse)) << 8 | Math.min(255, pb + div255((d & 0xff) * inverse))) >>> 0;
+            }
+        }
+        if (touched) surface.write(left + dx + ox, top + dy + oy, width, height, pixels);
+        return;
+    }
     for (let y = top; y < bottom; y++) {
         const ranges = spans ? spans(y) : [[left, right]];
         for (const [from, to] of ranges)
@@ -358,7 +415,9 @@ export function compositeMask(target, mask, shade, inClip, fast) {
             const coverage = mask.coverage[(y - mask.top) * mask.width + x - mask.left];
             if (coverage === 0 || (!spans && !inClip(x, y))) continue;
             const at = (y - top) * width + x - left;
-            const [a, r, g, b, straight] = shade(x, y);
+            const shaded = shade(x, y);
+            const [a, r, g, b, straight] = shade.packed
+                ? [shaded >>> 24, shaded >>> 16 & 0xff, shaded >>> 8 & 0xff, shaded & 0xff, false] : shaded;
             if (fast) { pixels[at] = (r << 16 | g << 8 | b) >>> 0; touched = true; continue; }
             let pa = a, pr = r, pg = g, pb = b;
             if (straight) {
