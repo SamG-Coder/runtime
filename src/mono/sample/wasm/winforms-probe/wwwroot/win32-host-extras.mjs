@@ -13,6 +13,7 @@ import { metricsByDpi } from "./win32-host/system-metrics-dpi.mjs";
 
 const SPI_GETHIGHCONTRAST = 0x42;
 const SPI_GETNONCLIENTMETRICS = 0x29;
+const SPI_GETWORKAREA = 0x30;
 
 // HIGHCONTRASTW.dwFlags, recorded: 0x7e = HCF_AVAILABLE | HCF_HOTKEYACTIVE | HCF_CONFIRMHOTKEY |
 // HCF_HOTKEYSOUND | HCF_INDICATOR | HCF_HOTKEYAVAILABLE, with HCF_HIGHCONTRASTON (1) clear.
@@ -89,7 +90,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     if (!display) throw Error("Win32Web: applyHostExtras needs the display (win32-display.mjs)");
     // What the process sees: the display once it is DPI aware, a virtualized 96-DPI screen before.
     const view = processView(display, () => isProcessDpiAware(windows));
-    const metricsDpi = view.dpi, screenSize = view.screenSize;
+    const metricsDpi = view.dpi, screenSize = view.screenSize, workArea = view.workArea;
     // SM_CXMAXTRACK / SM_CYMAXTRACK (59/60): the virtual screen plus a fixed margin. Recorded at 96
     // DPI on a 2560x1440 screen: 2580x1460, so the margin is 20 on each axis (with SM_CXSIZEFRAME 4 and
     // SM_CXPADDEDBORDER 4; the margin is not 2 x (frame + padded), which would be 16). Not recorded at
@@ -122,8 +123,9 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return table[index];
     };
 
-    // Monitors: the display is one monitor at the origin, the whole virtual screen, and with no taskbar
-    // its work area is the whole monitor. MONITOR_DEFAULTTONULL (0) answers no monitor for a rectangle
+    // Monitors: the display is one monitor at the origin, the whole virtual screen. Its work area is the
+    // screen above the page's taskbar (win32-display.mjs processView().workArea; the whole monitor when
+    // the display has no taskbar). MONITOR_DEFAULTTONULL (0) answers no monitor for a rectangle
     // that misses the screen (a minimized window at -32000); MONITOR_DEFAULTTOPRIMARY (1) and
     // MONITOR_DEFAULTTONEAREST (2) answer the monitor. Sizes are the process's view (DPI virtualization).
     const primaryMonitor = 0x00010001;
@@ -146,7 +148,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         if ((monitor >>> 0) !== primaryMonitor || at === 0) { state.system = 87; return 0; }
         const size = view.getUint32(at, true);
         if (size !== 40 && size !== 104) { state.system = 87; return 0; }
-        [...screenRect(), ...screenRect(), 1].forEach((value, i) => view.setInt32(at + 4 + 4 * i, value, true)); // MONITORINFOF_PRIMARY
+        [...screenRect(), ...workArea(), 1].forEach((value, i) => view.setInt32(at + 4 + 4 * i, value, true)); // MONITORINFOF_PRIMARY
         if (size === 104) {
             const device = "\\\\.\\DISPLAY1"; // the device name \\.\DISPLAY1
             for (let i = 0; i < 32; i++) view.setUint16(at + 40 + 2 * i, i < device.length ? device.charCodeAt(i) : 0, true);
@@ -222,6 +224,14 @@ export function applyHostExtras(registry, memory, { display, windows }) {
 
     const systemParametersInfo = registry["user32!SystemParametersInfoW"];
     registry["user32!SystemParametersInfoW"] = (state, action, parameter, pointer, update) => {
+        if ((action >>> 0) === SPI_GETWORKAREA && (update >>> 0) === 0) {
+            // The primary monitor's work area (GetMonitorInfoW's rcWork), a RECT through pvParam.
+            const at = pointer >>> 0;
+            const view = new DataView(memory.buffer);
+            if (at === 0 || at + 16 > view.byteLength) { state.system = 87; return 0; }
+            workArea().forEach((value, i) => view.setInt32(at + 4 * i, value, true));
+            return 1;
+        }
         if ((action >>> 0) === SPI_GETHIGHCONTRAST) {
             // HIGHCONTRASTW { UINT cbSize; DWORD dwFlags; LPWSTR lpszDefaultScheme; } (12 bytes on wasm32).
             // Recorded flags (high contrast off) and no default scheme. WinForms reads only

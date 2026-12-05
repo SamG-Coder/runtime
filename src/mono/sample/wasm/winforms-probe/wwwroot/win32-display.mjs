@@ -10,6 +10,12 @@
 //   snapshot); "classic" runs it with visual styles off (IsAppThemed FALSE), as an app that never
 //   enabled them, and controls draw the classic way. Default "windows11".
 //
+// - taskbar: true (default) keeps a Windows 11-style taskbar strip along the bottom of the screen
+//   (win32-host/src/taskbar.mjs), 48 pixels at 96 DPI and scaled with the DPI like Windows'
+//   (48 * dpi / 96 device pixels). The work area the app sees (GetMonitorInfoW rcWork,
+//   SPI_GETWORKAREA, the maximized rectangle) is the screen above it: processView().workArea.
+//   false: no taskbar, and the work area is the whole screen.
+//
 // On the page, the screen is shown at its logical size: width * 96 / dpi CSS pixels wide. A DPI-aware
 // app draws at full resolution into that box; a DPI-unaware app draws at 96 DPI and is scaled up by
 // dpi / 96, as Windows' DPI virtualization stretches it.
@@ -19,7 +25,10 @@ export const styles = Object.freeze(["windows11", "classic"]);
 
 const bitsPixel = 12, planes = 14, horizontalResolution = 8, verticalResolution = 10, logPixelsX = 88, logPixelsY = 90;
 
-export function resolveDisplay({ width = 1920, height = 1080, dpi = 96, style = "windows11" } = {}) {
+// The taskbar's height at 96 DPI, in pixels (and in CSS pixels of the page's screen at any DPI).
+export const taskbarHeight = 48;
+
+export function resolveDisplay({ width = 1920, height = 1080, dpi = 96, style = "windows11", taskbar = true } = {}) {
     const size = (name, value) => {
         if (!Number.isInteger(value) || value < 320 || value > 16384)
             throw RangeError(`Win32Web display: ${name} must be an integer from 320 to 16384 device pixels, not ${value}`);
@@ -29,9 +38,11 @@ export function resolveDisplay({ width = 1920, height = 1080, dpi = 96, style = 
         throw RangeError(`Win32Web display: dpi ${dpi} has no recorded Windows metrics; use one of ${recordedDpis.join(", ")}`);
     if (!styles.includes(style))
         throw RangeError(`Win32Web display: style must be one of ${styles.join(", ")}, not ${JSON.stringify(style)}`);
+    if (typeof taskbar !== "boolean")
+        throw RangeError(`Win32Web display: taskbar must be true or false, not ${JSON.stringify(taskbar)}`);
     width = size("width", width);
     height = size("height", height);
-    return Object.freeze({ width, height, dpi, style });
+    return Object.freeze({ width, height, dpi, style, taskbar });
 }
 
 // What the process sees of the display, by its DPI awareness (isAware: () => boolean, read on every
@@ -57,11 +68,15 @@ export function processView(display, isAware) {
         [logPixelsX]: { get: dpi, enumerable: true },
         [logPixelsY]: { get: dpi, enumerable: true },
     });
-    return { dpi, screenSize: size, capabilities };
+    // The work area [left, top, right, bottom] in the process's pixels: the screen less the taskbar,
+    // which is taskbarHeight CSS pixels, so taskbarHeight * dpi / 96 pixels of a DPI-aware process
+    // (whole at every recorded DPI) and taskbarHeight pixels of an unaware one.
+    const workArea = () => [0, 0, size(0), size(1) - (display.taskbar ? taskbarHeight * dpi() / 96 : 0)];
+    return { dpi, screenSize: size, workArea, capabilities };
 }
 
-// Options from a query string (?width=1280&height=720&dpi=120&style=classic). Absent ones take the
-// defaults; present ones must parse.
+// Options from a query string (?width=1280&height=720&dpi=120&style=classic&taskbar=0). Absent ones
+// take the defaults; present ones must parse.
 export function displayOptionsFromQuery(search) {
     const query = new URLSearchParams(search);
     const options = {};
@@ -72,5 +87,10 @@ export function displayOptionsFromQuery(search) {
         options[name] = Number(text);
     }
     if (query.has("style")) options.style = query.get("style");
+    if (query.has("taskbar")) {
+        const text = query.get("taskbar");
+        if (text !== "0" && text !== "1") throw RangeError(`Win32Web display: taskbar=${text} is not 0 or 1`);
+        options.taskbar = text === "1";
+    }
     return options;
 }

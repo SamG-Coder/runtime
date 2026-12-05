@@ -29,6 +29,7 @@ const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { attachMouseInput } = await import(base + 'mouse-input.mjs');
 const { attachKeyboardInput } = await import(base + 'keyboard-input.mjs');
 const { applyWindowStates } = await import(base + 'window-states.mjs');
+const { createTaskbar } = await import(base + 'taskbar.mjs');
 const { createScrollApi } = await import(base + 'scroll-api.mjs');
 const { applyWindowScrollBars } = await import(base + 'window-scrollbars.mjs');
 const { mouseState } = await import(base + 'mouse-input.mjs');
@@ -39,12 +40,13 @@ const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'nati
 const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
 const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
 const { applyHostExtras } = await import('./win32-host-extras.mjs');
-const { resolveDisplay, processView } = await import('./win32-display.mjs');
+const { resolveDisplay, processView, taskbarHeight } = await import('./win32-display.mjs');
 const { isProcessDpiAware } = await import(base + 'dpi-awareness.mjs');
 
 // desktop: the page element the app's windows appear in. display: { width, height, dpi, style }, the
-// virtual display the app runs on (win32-display.mjs; every field has a default).
-export function createWin32Bridge({ log, desktop, display: displayOptions } = {}) {
+// virtual display the app runs on (win32-display.mjs; every field has a default). shell: the page
+// shell's entries the taskbar offers ({ onConsole, onDisplaySettings }, both optional).
+export function createWin32Bridge({ log, desktop, display: displayOptions, shell = {} } = {}) {
     const display = resolveDisplay(displayOptions);
     const rt = globalThis.win32Runtime;
     if (!rt) throw Error('win32Runtime was not published (native/win32runtime.c)');
@@ -159,7 +161,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         desktop.tabIndex = 0;
         desktop.style.outline = 'none'; // the windows show focus themselves
         desktop.addEventListener('pointerdown', () => desktop.focus());
-        attachMouseInput(desktop, windows, { scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1, onUnsupported: reportInput });
+        // The page may scale the whole screen to fit the browser (a CSS transform on the desktop,
+        // host-shell.mjs); pointer offsets are then in scaled CSS pixels, so divide that scale out.
+        const fitScale = () => desktop.getBoundingClientRect().width / desktop.offsetWidth || 1;
+        attachMouseInput(desktop, windows, { scale: () => (isProcessDpiAware(windows) ? display.dpi / 96 : 1) / fitScale(), onUnsupported: reportInput });
         attachKeyboardInput(desktop, windows, reportInput);
     }
     // Icons (LoadIconW, CreateIconFromResourceEx...) and memory streams. No module images yet: an
@@ -187,26 +192,26 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
     const windowBars = applyWindowScrollBars(registry, memory, windows, { gdi, mouse: mouseState(windows),
         systemMetric: index => registry['user32!GetSystemMetrics'](errors, index), ...helpers });
     Object.assign(registry, createScrollApi(windows, windowBars));
-    // Maximized and minimized windows (win32-host/src/window-states.mjs). A minimized window has no place
-    // on the screen, so the page lists it in a taskbar under the desktop; a click posts SC_RESTORE.
-    const taskbar = desktop ? document.createElement('div') : null;
-    if (taskbar) {
-        taskbar.style.cssText = 'display:flex;gap:4px;min-height:28px;padding:2px;background:#202020';
-        desktop.after(taskbar);
-    }
-    const states = applyWindowStates(registry, memory, windows, {
-        screenSize: screen.screenSize,
-        metric: index => registry['user32!GetSystemMetrics'](errors, index),
-        onChange: () => {
-            if (!taskbar) return;
-            taskbar.replaceChildren(...states.minimizedWindows().map(hwnd => {
-                const entry = document.createElement('button');
-                entry.textContent = windows.getWindowTitle(hwnd) || '(untitled)';
-                entry.dataset.win32Minimized = String(hwnd);
-                entry.addEventListener('click', () => threadMessageQueue(windows).post(hwnd, 0x0112, 0xf120, 0));
-                return entry;
-            }));
+    // The Windows 11-style taskbar (win32-host/src/taskbar.mjs) along the bottom of the screen, part of
+    // it: the work area the app sees (screen.workArea: GetMonitorInfoW rcWork, SPI_GETWORKAREA, the
+    // maximized rectangle) ends above it. Its buttons post WM_SYSCOMMAND SC_RESTORE / SC_MINIMIZE or
+    // activate through the window manager. Icons: the window class's icon (GCLP_HICON), if it has one.
+    const taskbar = desktop && display.taskbar ? createTaskbar({
+        desktop, windows, height: taskbarHeight,
+        post: (hwnd, message, wParam, lParam) => threadMessageQueue(windows).post(hwnd, message, wParam, lParam),
+        iconFor: hwnd => {
+            const saved = errors.system;
+            try { const icon = registry['user32!GetClassLongW']?.(errors, hwnd, -14); return icon ? icons.iconImage(icon) : undefined; }
+            catch { return undefined; } finally { errors.system = saved; }
         },
+        onConsole: shell.onConsole, onDisplaySettings: shell.onDisplaySettings,
+    }) : null;
+    // Maximized and minimized windows (win32-host/src/window-states.mjs), maximized into the work area.
+    applyWindowStates(registry, memory, windows, {
+        screenSize: screen.screenSize,
+        workArea: screen.workArea,
+        metric: index => registry['user32!GetSystemMetrics'](errors, index),
+        onChange: () => taskbar?.refresh(),
     });
 
     // user32.dll's exports through GetProcAddress are the same functions its P/Invokes reach, as on

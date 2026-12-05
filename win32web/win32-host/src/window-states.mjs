@@ -12,8 +12,13 @@
 //     (minimized windows have no place on screen without a taskbar); WM_SIZE says SIZE_MINIMIZED with 0x0.
 //   - Restore: from minimized back to maximized if it was maximized (WPF_RESTORETOMAXIMIZED), otherwise to
 //     the normal rectangle saved when it left the normal state.
-// The host has one monitor and no taskbar, so the work area is the whole screen. TO RECORD: the
-// message order around these changes and the activation changes Windows makes when minimizing.
+// The host has one monitor. Its work area (workArea(), default the whole screen) leaves out the page's
+// taskbar, and a maximized window fills the work area: WM_GETMINMAXINFO still offers the procedure
+// Windows' defaults for the whole monitor, and when the answer still covers the whole monitor the
+// window manager shrinks it by the part of the monitor outside the work area, as Windows does for a
+// monitor with a taskbar (WM_GETMINMAXINFO's documented adjustment). A procedure that asks for a
+// smaller size or another position keeps it. TO RECORD: the message order around these changes and
+// the activation changes Windows makes when minimizing.
 
 const minimizeStyle = 0x20000000, maximizeStyle = 0x01000000, visibleStyle = 0x10000000, childStyle = 0x40000000;
 const getMinMaxInfo = 0x0024, sysCommand = 0x0112;
@@ -24,7 +29,10 @@ const pageBytes = 65536;
 
 // screenSize(axis): the screen in the process's pixels (win32-display.mjs processView).
 // metric(index): GetSystemMetrics as the process sees it.
-export function applyWindowStates(registry, memory, windows, { screenSize, metric, onChange = () => {} }) {
+// workArea(): [left, top, right, bottom], the monitor's work area in the process's pixels
+// (win32-display.mjs processView().workArea); the whole screen by default.
+export function applyWindowStates(registry, memory, windows, { screenSize, metric, onChange = () => {},
+    workArea = () => [0, 0, screenSize(0), screenSize(1)] }) {
     const states = new Map(); // hwnd -> { normal: [l, t, r, b], restoreToMaximized }
     const style = hwnd => windows.getWindowLong(hwnd, -16, () => {});
     const outer = hwnd => windows.getWindowGeometry(hwnd)?.outer;
@@ -53,7 +61,13 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
         [0, 0, width + 2 * frame, height + 2 * frameY, -frame, -frameY, metric(34), metric(35), metric(59), metric(60)]
             .forEach((value, i) => words().setInt32(scratch + 4 * i, value, true));
         windows.dispatchWindowMessage(hwnd, getMinMaxInfo, 0, scratch);
-        const [, , w, h, x, y] = Array.from({ length: 6 }, (_, i) => words().getInt32(scratch + 4 * i, true));
+        let [, , w, h, x, y] = Array.from({ length: 6 }, (_, i) => words().getInt32(scratch + 4 * i, true));
+        // Still at least the whole monitor: fit it to the work area.
+        if (x <= 0 && y <= 0 && x + w >= width && y + h >= height) {
+            const [left, top, right, bottom] = workArea();
+            x += left; y += top;
+            w -= width - (right - left); h -= height - (bottom - top);
+        }
         return [x, y, x + w, y + h];
     }
 
