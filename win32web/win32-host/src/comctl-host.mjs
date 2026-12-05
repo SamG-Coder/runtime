@@ -20,5 +20,8 @@ export function createCommonControlsRegistry() {
             const size = view.getUint32(request >>> 0, true), classes = view.getUint32((request >>> 0) + 4, true);
             return size === 8 && (classes & ~definedClasses) === 0 ? 1 : 0;
         },
+        // InitCommonControls (documented): registers the original common control classes and returns nothing.
+        // Here the classes are always registered (system-classes.mjs), so there is nothing left to do.
+        "comctl32!InitCommonControls": () => 0,
     };
 }

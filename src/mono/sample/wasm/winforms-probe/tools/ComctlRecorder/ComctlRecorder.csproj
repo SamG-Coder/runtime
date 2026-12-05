@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Records comctl32 v6 reference geometry and pixels for Win32Web's date controls. Every window it creates
+       is a child of a parent that is never shown, and pixels come from WM_PRINTCLIENT into memory DCs, so
+       nothing appears on the desktop. Run outside the runtime repository's build (copy it elsewhere first):
+       dotnet run -c Release, passing the output JSON path. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+</Project>
