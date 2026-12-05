@@ -113,7 +113,10 @@ export function createIconHost({ gdi, systemMetric = () => defaultIconSize, modu
         const table = Array.from({ length: colors }, (_, i) => data.getUint32(at + headerSize + 4 * i, true) & 0xffffff);
         const xorStride = Math.ceil(width * bpp / 32) * 4, andStride = Math.ceil(width / 32) * 4;
         const xorAt = at + headerSize + 4 * colors, andAt = xorAt + xorStride * height;
-        if (andAt + andStride * height > data.byteLength) throw Error("StandardWasm user32!" + entry + ": the icon image is shorter than its header describes");
+        // Win32Web (documented, Wine's loader agrees; TO RECORD): a 32-bpp image may end after its color bits,
+        // without the AND mask; its alpha channel decides transparency and the mask reads as all clear.
+        const noMask = bpp === 32 && andAt + andStride * height > data.byteLength && andAt <= data.byteLength;
+        if (!noMask && andAt + andStride * height > data.byteLength) throw Error("StandardWasm user32!" + entry + ": the icon image is shorter than its header describes");
         const pixels = new Uint32Array(width * height), mask = new Uint8Array(width * height);
         for (let y = 0; y < height; y++) {
             const row = xorAt + (height - 1 - y) * xorStride, andRow = andAt + (height - 1 - y) * andStride;
@@ -126,7 +129,7 @@ export function createIconHost({ gdi, systemMetric = () => defaultIconSize, modu
                     value = table[(byte >> (8 - bpp - (bit & 7))) & ((1 << bpp) - 1)] ?? 0;
                 }
                 pixels[y * width + x] = value >>> 0;
-                mask[y * width + x] = (data.getUint8(andRow + (x >> 3)) >> (7 - (x & 7))) & 1;
+                mask[y * width + x] = noMask ? 0 : (data.getUint8(andRow + (x >> 3)) >> (7 - (x & 7))) & 1;
             }
         }
         const alpha = bpp === 32 && pixels.some(p => p >>> 24 !== 0);
