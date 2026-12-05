@@ -26,7 +26,7 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
     ("EDIT", new[] { (1, 6), (6, 4) }),
     // Win32Web: STATUS, SP_PANE (1), SP_GRIPPERPANE (2) and SP_GRIPPER (3), stateless: the size grip a sizable
     // form draws (SizeGripStyle.Auto shows it on a modal dialog).
-    ("STATUS", new[] { (1, 0), (2, 0), (3, 0) }),
+    ("STATUS", new[] { (0, 0), (1, 0), (2, 0), (3, 0) }), // part 0: the class background (StatusStrip draws it)
     // Win32Web: the common-control classes WinForms draws or wraps, with their parts and highest states from
     // vsstyle.h (SPNP_*, HP_*, TP_*, TABP_*, PP_*, TKP_*, SBP_*, CP_*, TVP_*).
     ("SPIN", new[] { (1, 4), (2, 4), (3, 4), (4, 4) }),
