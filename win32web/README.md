@@ -243,7 +243,7 @@ Still to do:
 `?control=<Name>` shows one standard control (`ControlGallery.cs`); `tools/gallery.mjs <wwwroot>
 <playwright-core dir> <outDir>` loads each in headless Edge, one page per control (a host gap ends the
 runtime, which managed code cannot catch), and writes `results.json` and a screenshot per control.
-`tools/gallery-results.json` is the latest run: 35 of 37 work (see "Controls, second round" below).
+`tools/gallery-results.json` is the latest run: all 37 work (see "Controls, second round" below).
 
 Working: Label, Button, CheckBox, RadioButton, TextBox, MaskedTextBox, GroupBox, Panel,
 FlowLayoutPanel, TableLayoutPanel, SplitContainer, PictureBox, MenuStrip, ToolStrip,
@@ -297,8 +297,8 @@ part 0.
 
 ## Controls, second round (2026-12-05)
 
-`tools/gallery-results.json`: 35 of 37 gallery controls run. Still failing: RichTextBox (MsftEdit) and
-PropertyGrid (comctl32 image lists).
+`tools/gallery-results.json`: all 37 gallery controls run. The default page is now a showcase of them (`Showcase.cs`:
+tabs of controls, a menu, a toolbar, a context menu and test windows; `?demo=basic` is the old one-form page).
 
 New system classes in `win32-host/src/` (documented behaviour and Wine's geometry, marked TO RECORD
 where no Windows recording exists; anything not implemented is a named error):

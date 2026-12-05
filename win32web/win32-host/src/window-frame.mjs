@@ -56,7 +56,10 @@ function frameFamily(style, extendedStyle) {
     if ((extendedStyle & ~supportedExtended) !== 0)
         throw Error(`StandardWasm: the non-client frame for extended style 0x${(extendedStyle >>> 0).toString(16)} is not implemented by this host`);
     const thick = (style & thickFrameStyle) !== 0, tool = (extendedStyle & toolWindow) !== 0;
-    if (tool && !thick) throw Error("StandardWasm: the non-client frame of a fixed tool window is not implemented by this host");
+    // Win32Web: a fixed tool window (WinForms' hidden owner of its drop-downs) gets the recorded insets every captioned
+    // style has, so it can be created and sized; its caption's zones and look are not recorded, so hit testing and
+    // painting it are named errors (frameHitCode, paint).
+    if (tool && !thick) return "toolFixed";
     return tool ? "tool" : thick ? "sizable" : "fixed";
 }
 
@@ -84,6 +87,7 @@ export function undrawnFrameMargin(style, extendedStyle) {
 
 export function frameHitCode(family, x, y, w, h, { systemMenu, boxes, client }) {
     if (x < 0 || y < 0 || x >= w || y >= h) return HT.nowhere;
+    if (family === "toolFixed") throw Error("StandardWasm: hit testing the frame of a fixed tool window is not implemented by this host");
     const inClient = x >= client[0] && x < client[2] && y >= client[1] && y < client[3];
     if (family === "fixed") {
         // The caption band (borders included) to row 30. Below it the 8-pixel side borders are
@@ -222,6 +226,7 @@ export function createWindowFrame(windows) {
     // Draws the frame of a visible framed top-level window (see the design above).
     function paint(memory, hwnd, active) {
         const family = familyOf(hwnd);
+        if (family === "toolFixed") throw Error("StandardWasm: painting the frame of a fixed tool window is not implemented by this host");
         const target = family && sharedWindowSurfaces(windows).frameDC(hwnd);
         if (!target) return;
         const gdi = windows.gdi();

@@ -46,6 +46,14 @@ export function createWindowState() {
     // Top-level windows, top first. A new window starts on top (decision 0128's presenter adapter,
     // window-adapter.mjs); activation and ShowWindow reorder and notify through the same list.
     const zOrder = [];
+    // Win32Web: the topmost band (WS_EX_TOPMOST, documented): topmost windows stay above every other top-level window.
+    // Each z-order change ends with this stable partition, so activation and creation raise a window to the top of
+    // its own band; SetWindowPos's HWND_TOPMOST / HWND_NOTOPMOST move a window between bands (restackTopLevel).
+    const topmost = handle => ((windows.get(handle)?.attributes.extendedStyle ?? 0) & 0x8) !== 0;
+    function keepBands() {
+        const ordered = [...zOrder.filter(topmost), ...zOrder.filter(handle => !topmost(handle))];
+        zOrder.splice(0, zOrder.length, ...ordered);
+    }
     const topLevelListeners = new Set();
     const isTopLevel = (handle, window) => handle !== messageRoot && !window.attributes.messageOnly && (window.style & childStyle) === 0;
     // Listeners run synchronously after the change. One that throws does not stop the others; its
@@ -173,6 +181,7 @@ export function createWindowState() {
                 throw Error("StandardWasm: WM_WINDOWPOSCHANGING that changes an activation's z-order move is not implemented by this host");
         });
         zOrder.splice(0, zOrder.length, ...list, ...zOrder.filter(window => !inList.has(window)));
+        keepBands();
         reorderedWindows = true;
         for (const window of list) if (moved.has(window)) notifyTopLevel(window, "zorder");
         for (const [index, window] of list.entries()) {
@@ -207,6 +216,7 @@ export function createWindowState() {
             if (zOrder[0] === handle || !windows.has(handle)) return;
             zOrder.splice(zOrder.indexOf(handle), 1);
             zOrder.unshift(handle);
+            keepBands();
             reorderedWindows = true;
             notifyTopLevel(handle, "zorder");
             if (inPositionChange) return;
@@ -321,6 +331,7 @@ export function createWindowState() {
         windows.set(handle, window);
         if (isTopLevel(handle, window)) {
             zOrder.unshift(handle);
+            keepBands();
             notifyTopLevel(handle, "create");
         }
         return handle;
@@ -533,13 +544,23 @@ export function createWindowState() {
         },
         // Win32Web: SetWindowPos z-order for a top-level window: HWND_TOP (0), HWND_BOTTOM (1) or after another
         // top-level window, in the tracked z-order (topmost first). True when the order changed.
+        // insertAfter: HWND_TOP (0), HWND_BOTTOM (1), HWND_TOPMOST (-1: joins the topmost band, at its top),
+        // HWND_NOTOPMOST (-2: leaves it, to the top of the others) or a top-level window. HWND_TOP and an insert-after
+        // stay within the window's band; HWND_BOTTOM leaves the topmost band (documented).
         restackTopLevel(handle, insertAfter) {
             handle >>>= 0;
-            const rest = zOrder.filter(window => window !== handle);
-            const at = insertAfter === 0 ? 0 : insertAfter === 1 ? rest.length : rest.indexOf(insertAfter >>> 0) + 1;
+            const window = windows.get(handle);
+            const target = insertAfter >>> 0;
+            if (target === 0xffffffff) window.attributes.extendedStyle = (window.attributes.extendedStyle | 0x8) | 0;
+            else if (target === 0xfffffffe || target === 1) window.attributes.extendedStyle = (window.attributes.extendedStyle & ~0x8) | 0;
+            const rest = zOrder.filter(other => other !== handle);
+            const bandStart = topmost(handle) ? 0 : rest.filter(topmost).length;
+            const at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
             rest.splice(at, 0, handle);
-            if (rest.every((window, index) => window === zOrder[index])) return false;
+            const before = zOrder.slice();
             zOrder.splice(0, zOrder.length, ...rest);
+            keepBands();
+            if (zOrder.every((other, index) => other === before[index])) return false;
             reorderedWindows = true;
             notifyTopLevel(handle, "zorder");
             return true;
@@ -564,6 +585,11 @@ export function createWindowState() {
         },
         hasFramedWindow(handle) {
             return windows.get(handle >>> 0)?.attributes.framed === true;
+        },
+        // Win32Web: SetParent's re-link of a child (window-geometry.mjs moves it and restacks it).
+        setWindowParent(handle, parent) {
+            const window = windows.get(handle >>> 0);
+            if (window) window.attributes.parent = parent >>> 0;
         },
         setWindowGeometry(handle, outer, client) {
             const window = windows.get(handle >>> 0);
@@ -937,8 +963,12 @@ export function createWindowClassState(memory, isProcedure, setError) {
 const popupStyle = 0x80000000, clipSiblingsStyle = 0x04000000, captionStyle = 0x00c00000;
 const clipStyles = clipSiblingsStyle | 0x02000000; // WS_CLIPSIBLINGS | WS_CLIPCHILDREN
 const windowEdgeStyle = 0x00000100;
-const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle;
-const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
+// Win32Web: also WS_VSCROLL / WS_HSCROLL (0x00300000; window-scrollbars.mjs gives any window its bars, an AutoScroll
+// form's included).
+const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle | 0x00300000;
+// Win32Web: also WS_EX_DLGMODALFRAME (1) and WS_EX_TOOLWINDOW (0x80), which window-frame.mjs's frames model
+// (FormBorderStyle.FixedDialog and the tool-window styles).
+const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000 | 0x00000001 | 0x00000080; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
 // Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
 // Win32Web: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
 // scroll bar clears the style in WM_NCCREATE (ListBox), and any child non-client calculation with one still
@@ -1073,7 +1103,8 @@ export function createDefaultWindowProcedure(memory, windows) {
             }
             if (message === showWindowMessage) return 0;
         }
-        if (!framed && !childWindow && (((style & ~clipStyles) >>> 0) !== popupStyle || extendedStyle !== 0))
+        // (WS_EX_CONTROLPARENT, which a popup may carry since window creation accepts it, changes no default.)
+        if (!framed && !childWindow && (((style & ~clipStyles) >>> 0) !== popupStyle || (extendedStyle & ~0x10000) !== 0))
             throw new Error("StandardWasm: default window procedure currently supports hidden borderless popups and child windows.");
         if (childWindow) throw new Error("StandardWasm: unsupported default window message 0x" + message.toString(16) + " for a child window.");
 
@@ -1179,6 +1210,10 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
         const windowClass = classes.findClass(instance, className);
         if (!windowClass) return 0;
         const messageOnly = parent === messageParent;
+        // Win32Web (documented; Wine's CreateWindowEx): an overlapped window, neither WS_CHILD nor WS_POPUP, is given
+        // WS_CAPTION and WS_CLIPSIBLINGS, so it is framed (WinForms' hidden WS_EX_TOOLWINDOW owner of its drop-downs).
+        // Launches with recorded style-0 track sizes keep the recorded path below.
+        if (!messageOnly && (style & (childStyle | popupStyle)) === 0 && trackDefaults === null) style = (style | captionStyle | clipSiblingsStyle) | 0;
         // Stage 520: a borderless popup may clip its siblings and children (window-clipping.mjs).
         const popup = ((style & ~clipStyles) >>> 0) === popupStyle;
         // Stage 494: a WS_CHILD window needs a live parent: none fails with ERROR_TLW_WITH_WSCHILD,
@@ -1201,7 +1236,13 @@ export function createWindowCreation(memory, windows, classes, bindProcedure, se
             ? (style & (visibleOrChildStyle | popupStyle)) === 0
             : child ? (style & ~supportedChildStyles) === 0
             : (parent === 0 || owned) && (framed || popup || style === 0 && trackDefaults !== null);
-        const extendedStyleMask = framed ? supportedFramedExtendedStyles : child ? supportedChildExtendedStyles : 0;
+        // Win32Web: a message-only window may carry WS_EX_CONTROLPARENT (0x10000), which only steers dialog keyboard
+        // navigation among children and changes nothing about a window that is never shown (WinForms' parking window
+        // for a form whose children it parks).
+        // A borderless popup may carry it too (WinForms' ToolStripDropDown: context menus and menu drop-downs).
+        // And a style-0 window may be WS_EX_TOOLWINDOW (0x80): WinForms' hidden owner of its drop-downs.
+        const extendedStyleMask = framed ? supportedFramedExtendedStyles : child ? supportedChildExtendedStyles : messageOnly || popup ? 0x10000
+            : style === 0 ? 0x80 : 0;
         // A child's CW_USEDEFAULT position or size is zero (Stage 494 oracle).
         if (child && x === useDefault) x = y = 0;
         if (child && width === useDefault) width = height = 0;

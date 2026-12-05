@@ -103,13 +103,12 @@ export function createWindowGeometry(windows) {
         requireSupported("SetWindowPos", hwnd, true);
         if ((flags & ~supportedFlags) !== 0) throw diagnostic("SetWindowPos", "with flags 0x" + flags.toString(16));
         // Stage 494: a child restacks among its siblings: HWND_TOP, HWND_BOTTOM or after a sibling.
-        // Win32Web: a top-level window restacks in the tracked z-order: HWND_TOP, HWND_BOTTOM or after another
-        // top-level window; HWND_TOPMOST and HWND_NOTOPMOST (the topmost band) are not implemented.
+        // Win32Web: a top-level window restacks in the tracked z-order: HWND_TOP, HWND_BOTTOM, HWND_TOPMOST and
+        // HWND_NOTOPMOST (the topmost band, window-state.mjs's restackTopLevel) or after another top-level window.
         if ((flags & noZOrder) === 0 && !isChild(hwnd)) {
             const target = after >>> 0;
-            if (target === 0xffffffff || target === 0xfffffffe)
-                throw diagnostic("SetWindowPos", "HWND_TOPMOST / HWND_NOTOPMOST (the topmost band)");
-            if (target !== 0 && target !== 1 && (!windows.hasWindow(target) || isChild(target) || target === hwnd))
+            if (target !== 0 && target !== 1 && target !== 0xffffffff && target !== 0xfffffffe &&
+                (!windows.hasWindow(target) || isChild(target) || target === hwnd))
                 throw diagnostic("SetWindowPos", "insert-after 0x" + target.toString(16) + " for a top-level window");
         }
         if ((flags & noZOrder) === 0 && isChild(hwnd)) {
@@ -253,7 +252,34 @@ export function createWindowGeometry(windows) {
                 packPair(client[2] - client[0], client[3] - client[1]));
     }
 
+    // Win32Web: SetParent for a child window (documented, and Wine's order): the child keeps its position in client
+    // coordinates, now its new parent's, and goes to the top of its new siblings; a shown child is repainted where it
+    // was (its old parent) and where it now is (TO RECORD: Windows hides and re-shows it). Re-parenting a top-level or
+    // popup window, or to the desktop (NULL), is not implemented.
+    function setParent(state, hwnd, parent) {
+        hwnd >>>= 0; parent >>>= 0;
+        if (!windows.hasWindow(hwnd) || (parent !== 0 && !windows.hasWindow(parent))) { state.system = invalidWindow; return 0; }
+        if (!isChild(hwnd)) throw diagnostic("SetParent", "of a top-level or popup window");
+        if (parent === 0) throw diagnostic("SetParent", "to the desktop (a child becoming top-level)");
+        for (let at = parent; at; at = isChild(at) ? windows.getWindowAttributes(at).parent >>> 0 : 0)
+            if (at === hwnd) { state.system = 87; return 0; } // ERROR_INVALID_PARAMETER: a window cannot become its own descendant
+        const previous = parentOf(hwnd);
+        if (previous === parent) return previous;
+        const shown = windows.isWindowVisible(hwnd);
+        if (shown && previous) windows.invalidateShownWindow(previous);
+        const { outer, client } = windows.getWindowGeometry(hwnd);
+        const before = origin(hwnd);
+        windows.setWindowParent(hwnd, parent);
+        const after = origin(hwnd), dx = after[0] - before[0], dy = after[1] - before[1];
+        windows.setWindowGeometry(hwnd, absolute(outer, [dx, dy]), absolute(client, [dx, dy]));
+        shiftDescendants(hwnd, dx, dy);
+        windows.restackChild(hwnd, 0);
+        if (windows.isWindowVisible(hwnd)) windows.invalidateShownWindow(hwnd);
+        return previous;
+    }
+
     const entries = {
+        "user32!SetParent": setParent,
         "user32!SetWindowPos": setWindowPos,
         "user32!MoveWindow": (state, hwnd, x, y, width, height, repaint) =>
             setWindowPos(state, hwnd, 0, x, y, width, height, noZOrder | noActivate | (repaint ? 0 : noRedraw)),

@@ -783,7 +783,8 @@ export function createEditClass(context) {
             }
             case WM_KILLFOCUS: {
                 const state = stateOf(hwnd), [start, end] = selection(state);
-                if (start !== end && !(style(hwnd) & ES_NOHIDESEL)) throw failEdit("losing focus with a hidden selection (its repaint) is not recorded yet");
+                // A selection without ES_NOHIDESEL stops showing: the invalidation below repaints the edit unfocused,
+                // which draws no highlight (Win32Web, TO RECORD: Windows invalidates just the selected range).
                 state.focused = false;
                 notify(hwnd, EN_KILLFOCUS);
                 call("user32!DestroyCaret");

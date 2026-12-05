@@ -213,7 +213,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         onConsole: shell.onConsole, onDisplaySettings: shell.onDisplaySettings,
     }) : null;
     // Maximized and minimized windows (win32-host/src/window-states.mjs), maximized into the work area.
-    applyWindowStates(registry, memory, windows, {
+    const windowStates = applyWindowStates(registry, memory, windows, {
         screenSize: screen.screenSize,
         workArea: screen.workArea,
         metric: index => registry['user32!GetSystemMetrics'](errors, index),
@@ -229,6 +229,8 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     }]]), true);
     const win32 = createWin32Host(memory, 'C:\\StandardWasm\\App\\App.exe', [], windows, errors, libraries,
         undefined, undefined, true, screen.capabilities, undefined, gdi);
+    // CreateWindowExW with WS_MAXIMIZE (a Form with WindowState = Maximized) creates the window maximized.
+    win32.createWindowExW = windowStates.wrapCreateWindow(win32.createWindowExW.bind(win32), errors);
     win32.useNativeRegistry?.(registry);
     // Files the app wrote with System.IO live in the runtime's filesystem (CreateActCtxW reads one).
     win32.useRuntimeFiles({ read: path => rt.readFile(path) });

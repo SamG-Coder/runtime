@@ -68,6 +68,16 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
     if ((flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS)) && !(flags & (DT.SINGLELINE | DT.WORDBREAK)) &&
         !Array.from(units).some(unit => unit === CR || unit === LF))
         flags = (flags | DT.SINGLELINE) & ~(DT.EDITCONTROL | DT.VCENTER | DT.BOTTOM);
+    // Win32Web (measured on Windows 11, 64 cases: four texts, four widths, four heights): DT_CALCRECT on word-broken
+    // text gives the same rectangle and height with DT_END_ELLIPSIS as without, so measuring drops the ellipsis.
+    // Drawing word-broken text with an ellipsis (it ends the last visible line) is not modelled.
+    // Drawing it is the same as without the ellipsis when all the text fits the rectangle (the 78 identical drawing
+    // cases of the 128 measured); text that does not fit is checked after the layout below and stays a named error.
+    let ellipsisNeedsFit = false;
+    if ((flags & DT.WORDBREAK) && !(flags & DT.SINGLELINE) && (flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS))) {
+        ellipsisNeedsFit = !(flags & DT.CALCRECT);
+        flags &= ~(DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
+    }
     const ellipsis = flags & (DT.END_ELLIPSIS | DT.PATH_ELLIPSIS | DT.WORD_ELLIPSIS);
     if (ellipsis && !(flags & DT.SINGLELINE))
         throw Error("StandardWasm " + entry + ": ellipses on multi-line text are not implemented");
@@ -116,6 +126,8 @@ export function layoutDrawText({ entry, units, format, rect, params, metric, mea
         if (at >= units.length || lastLine) break;
     }
     result.lengthDrawn = at;
+    if (ellipsisNeedsFit && (at < units.length || y > bottom))
+        throw Error("StandardWasm " + entry + ": an ellipsis on word-broken text that does not fit its rectangle is not implemented");
     if (calc) result.calcRect = [left, top, left + maxWidth + leftMargin + rightMargin, y];
     result.value = y - top;
     return result;

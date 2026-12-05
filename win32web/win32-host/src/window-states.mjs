@@ -113,6 +113,28 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
         onChange(hwnd);
     }
 
+    // CreateWindowExW with WS_MAXIMIZE (documented; Wine's WINPOS_MinMaximize in CreateWindowEx): the window is created
+    // maximized, the creation rectangle kept as its normal one, and stays hidden until shown. The host creates it
+    // without the bit, then maximizes it in place without activating it (TO RECORD: the message order).
+    // WS_MINIMIZE at creation is not implemented.
+    // wrapCreateWindow(create) wraps win32-host's createWindowExW (its arguments, without a state) for this; state is the
+    // launch's error state the setPos and ShowWindow calls use.
+    function wrapCreateWindow(create, state) {
+        return (exStyle, className, title, windowStyle, ...rest) => {
+            const wanted = windowStyle | 0;
+            if ((wanted & childStyle) !== 0 || (wanted & (maximizeStyle | minimizeStyle)) === 0) return create(exStyle, className, title, windowStyle, ...rest);
+            if (wanted & minimizeStyle) throw Error("Win32Web: CreateWindowExW with WS_MINIMIZE is not implemented");
+            const hwnd = create(exStyle, className, title, wanted & ~(maximizeStyle | visibleStyle), ...rest) >>> 0;
+            if (!hwnd || !windows.hasWindow(hwnd)) return hwnd;
+            saveNormal(hwnd);
+            const rect = maximizedRect(hwnd);
+            windows.setWindowStyle(hwnd, style(hwnd) | maximizeStyle);
+            setPos(state, hwnd, rect);
+            if (wanted & visibleStyle) registry["user32!ShowWindow"](state, hwnd, 3);
+            return hwnd;
+        };
+    }
+
     const showWindow = registry["user32!ShowWindow"];
     registry["user32!ShowWindow"] = (state, hwnd, command) => {
         hwnd >>>= 0; command |= 0;
@@ -169,5 +191,6 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
     // Windows the page shows in its taskbar (minimized ones), with their titles.
     return {
         minimizedWindows: () => [...states.keys()].filter(hwnd => windows.hasWindow(hwnd) && (style(hwnd) & minimizeStyle) !== 0),
+        wrapCreateWindow,
     };
 }

@@ -238,6 +238,39 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     // GetThreadLocale: the thread's LCID. The hosts model an en-US machine (the US keyboard layout
     // 0x04090409, UI language 0x409), so 0x0409, en-US.
     registry["kernel32!GetThreadLocale"] = () => 0x0409;
+    // GetSystemDefaultLCID / GetUserDefaultLCID: the same en-US machine.
+    registry["kernel32!GetSystemDefaultLCID"] = () => 0x0409;
+    // ChildWindowFromPointEx (documented): the direct child of hwnd whose window rectangle holds the point (in hwnd's
+    // client coordinates), skipping invisible (CWP_SKIPINVISIBLE 1), disabled (2) and WS_EX_TRANSPARENT (4) children
+    // as asked; hwnd itself when the point is in it but on no such child; NULL when it is outside hwnd. Children are
+    // searched from the top of their z-order.
+    registry["user32!ChildWindowFromPointEx"] = (state, hwnd, x, y, flags) => {
+        hwnd >>>= 0;
+        if (!windows.hasWindow(hwnd)) { state.system = 1400; return 0; }
+        const geometry = windows.getWindowGeometry(hwnd);
+        if (!geometry) return 0;
+        const [cl, ct] = geometry.client, sx = cl + (x | 0), sy = ct + (y | 0);
+        const [ol, ot, or, ob] = geometry.outer;
+        if (sx < ol || sy < ot || sx >= or || sy >= ob) return 0;
+        for (const child of windows.childWindows(hwnd)) {
+            const childStyle = windows.getWindowLong(child, -16, () => {}) >>> 0, childEx = windows.getWindowLong(child, -20, () => {}) >>> 0;
+            if ((flags & 1) && !(childStyle & 0x10000000)) continue;
+            if ((flags & 2) && (childStyle & 0x08000000)) continue;
+            if ((flags & 4) && (childEx & 0x20)) continue;
+            const [l, t, r, b] = windows.getWindowGeometry(child)?.outer ?? [0, 0, 0, 0];
+            if (sx >= l && sy >= t && sx < r && sy < b) return child;
+        }
+        return hwnd;
+    };
+    registry["user32!ChildWindowFromPoint"] = (state, hwnd, x, y) => registry["user32!ChildWindowFromPointEx"](state, hwnd, x, y, 0);
+    // SetMenu: the hosts give no window a menu bar (WinForms' MenuStrip is a control), so SetMenu(hwnd, NULL), which
+    // WinForms sends to its drop-down windows, has nothing to remove; a real menu bar is not implemented.
+    registry["user32!SetMenu"] = (state, hwnd, menu) => {
+        if (!windows.hasWindow(hwnd >>> 0)) { state.system = 1400; return 0; }
+        if ((menu >>> 0) !== 0) throw Error("Win32Web: user32!SetMenu with a menu bar is not implemented");
+        return 1;
+    };
+    registry["kernel32!GetUserDefaultLCID"] ??= () => 0x0409;
 
     // IsChild(parent, window): whether window descends from parent through WS_CHILD windows only (an
     // owned top-level window is not a child). FALSE for an invalid handle.

@@ -674,10 +674,12 @@ function createMouseState(windows) {
         // Win32Web (documented, TO RECORD): a child window whose non-client area is only edges (WS_BORDER,
         // WS_EX_CLIENTEDGE, WS_EX_STATICEDGE) answers HTBORDER (18) there; scroll bars are answered before
         // this by window-scrollbars.mjs.
-        if ((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~0x00800000) === 0 &&
+        // On a child, 0x00030000 is WS_GROUP / WS_TABSTOP, not the minimize and maximize boxes.
+        if ((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~(0x00800000 | 0x00030000)) === 0 &&
             (windows.getWindowLong(hwnd, -20, () => {}) & 0x00000001) === 0) return 18;
         if ((windowStyle & nonClientStyles) !== 0 || (windows.getWindowLong(hwnd, -20, () => {}) & 0x00020201) !== 0)
-            throw Error("StandardWasm: DefWindowProcW(WM_NCHITTEST) in this non-client frame style is not implemented by this host");
+            throw Error("StandardWasm: DefWindowProcW(WM_NCHITTEST) in this non-client frame style (style 0x" + (windowStyle >>> 0).toString(16) +
+                ", extended 0x" + (windows.getWindowLong(hwnd, -20, () => {}) >>> 0).toString(16) + ") is not implemented by this host");
         return client;
     }
 

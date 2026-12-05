@@ -83,6 +83,16 @@ static class Program
         // ?control=<Name>: the control gallery (ControlGallery.cs) instead of the probe's own form.
         string galleryControl = Environment.GetEnvironmentVariable("WIN32WEB_CONTROL");
         if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
+        // The default page: the showcase (Showcase.cs), every control Win32Web runs and its test windows.
+        // ?demo=basic keeps the probe's original one-form test below.
+        if (Environment.GetEnvironmentVariable("WIN32WEB_DEMO") != "basic")
+        {
+            Step("showcase", () => { form = Showcase.Create(); return form.Text; });
+            Step("showcase.Show()", () => { form.Show(); return form.Visible; });
+            Console.WriteLine("SHOWCASE READY");
+            Application.Run(form);
+            return 0;
+        }
         Step("new Form()", () => { form = new Form { Text = "Hello from Win32Web", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
         {

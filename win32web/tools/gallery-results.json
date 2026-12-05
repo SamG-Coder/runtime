@@ -41,8 +41,8 @@
  },
  {
   "name": "RichTextBox",
-  "status": "FAIL",
-  "detail": "FAIL  new RichTextBox: Win32Exception: Cannot load the \"MsftEdit.DLL\" DLL into memory. | GetProcAddress DefWindowProcW -> table slot 9343 (stdcall:i32(p32,u32,u32,i32))"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "ComboBox",
@@ -156,8 +156,8 @@
  },
  {
   "name": "PropertyGrid",
-  "status": "FAIL",
-  "detail": "MISSING comctl32!ImageList_Create(16, 16, 33, 4, 4) | == threw: Error: win32Host: comctl32!ImageList_Create is not implemented"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "MenuStrip",
