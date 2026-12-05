@@ -36,7 +36,13 @@ function readGuid(view, at) {
 // memory(): the guest memory; allocate(bytes): a guest block (never freed by the guest);
 // makeFunction(signature, fn): a guest function pointer calling fn; callFunction(pointer, signature, ...args);
 // registry: the launch's registry, for the icon and GDI entries.
-export function createPictureHost({ memory, allocate, makeFunction, callFunction, registry }) {
+export function createPictureHost({ memory, allocate: allocateBlock, makeFunction, callFunction, registry }) {
+    // A block the guest never frees. Address 0 would be the start of the guest's memory, never a block: refuse it.
+    const allocate = bytes => {
+        const address = allocateBlock(bytes) >>> 0;
+        if (!address) throw Error("StandardWasm oleaut32 IPicture: the launch could not allocate " + bytes + " bytes");
+        return address;
+    };
     const view = () => new DataView(memory().buffer);
     const pictures = new Map(); // object address -> picture state
     const fail = what => Error("StandardWasm oleaut32 IPicture: " + what + " is not implemented by this host");
@@ -125,10 +131,10 @@ export function createPictureHost({ memory, allocate, makeFunction, callFunction
 
     // The whole stream from its current position, through IStream::Read (vtable slot 3) into a scratch block.
     // How much each Read delivered is measured with IStream::Seek(0, STREAM_SEEK_CUR) (slot 5) before and after,
-    // not taken from pcbRead: a managed stream's (WinForms' ComManagedStream) pcbRead was seen unwritten in this
-    // launch while the bytes and the position were right (Win32Web, open: TO INVESTIGATE in the runtime).
+    // not taken from pcbRead (both are what the stream reports; the position also covers a stream that leaves
+    // pcbRead unwritten, as Windows allows only for a NULL pcbRead).
     function readStream(stream) {
-        const chunk = 0x10000, scratch = readScratch ??= allocate(chunk + 16);
+        const chunk = 0x10000, scratch = readScratch ||= allocate(chunk + 16);
         const method = slot => view().getUint32(view().getUint32(stream >>> 0, true) + 4 * slot, true);
         const position = () => {
             const result = callFunction(method(5), "stdcall:i32(p32,i64,u32,p32)", stream >>> 0, 0n, 1, scratch + 8) | 0;
@@ -229,7 +235,7 @@ export function createPictureHost({ memory, allocate, makeFunction, callFunction
 
     // An icon's pixel size, from GetIconInfo's mask bitmap.
     function iconSize(handle) {
-        const info = infoScratch ??= allocate(48);
+        const info = infoScratch ||= allocate(48);
         if (!registry["user32!GetIconInfo"](state(), handle, info)) throw Error("StandardWasm oleaut32 IPicture: the PICTDESC icon is not an icon");
         const mask = view().getUint32(info + 12, true), color = view().getUint32(info + 16, true);
         const size = bitmapSize(mask);
@@ -239,7 +245,7 @@ export function createPictureHost({ memory, allocate, makeFunction, callFunction
         return size;
     }
     function bitmapSize(handle) {
-        const info = (infoScratch ??= allocate(48)) + 24; // BITMAP { bmType, bmWidth, bmHeight, ... }
+        const info = (infoScratch ||= allocate(48)) + 24; // BITMAP { bmType, bmWidth, bmHeight, ... }
         if (!registry["gdi32!GetObjectW"](state(), handle, 24, info)) throw Error("StandardWasm oleaut32 IPicture: the PICTDESC bitmap is not a bitmap");
         return [view().getInt32(info + 4, true), view().getInt32(info + 8, true)];
     }
