@@ -1,0 +1,12 @@
+[
+ {
+  "name": "ReaLTaiizor",
+  "status": "FAIL",
+  "detail": "MISSING gdiplus!GdipNewPrivateFontCollection(69207376) | == threw: Error: win32Host: gdiplus!GdipNewPrivateFontCollection is not implemented |     at Object.call (http://127.0.0.1:61829/win32-adapter.mjs:303:19)"
+ },
+ {
+  "name": "ReaLTaiizorPoison",
+  "status": "FAIL",
+  "detail": "FAIL  form.Show() (early): Win32Exception: Error creating window handle. | DETAIL System.ComponentModel.Win32Exception (50): Error creating window handle. |    at System.Windows.Forms.NativeWindow.CreateHandle(CreateParams cp)"
+ }
+]

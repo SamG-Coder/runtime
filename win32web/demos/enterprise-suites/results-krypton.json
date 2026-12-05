@@ -1,0 +1,7 @@
+[
+ {
+  "name": "Krypton",
+  "status": "FAIL",
+  "detail": "FAIL  KryptonManager (Microsoft 365 Blue): PlatformNotSupportedException: Arg_PlatformNotSupported | DETAIL System.DllNotFoundException: Unable to load shared library 'USER32.dll' or one of its dependencies. In order to help diagnose loading problems, consider using a tool like strace. If you're using glibc, consider setting the LD_DEBUG environment variable:  | dynamic linking not enabled"
+ }
+]
