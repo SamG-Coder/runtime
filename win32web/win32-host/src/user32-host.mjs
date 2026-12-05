@@ -105,11 +105,21 @@ export function createUser32Registry(windows, { onIdle } = {}) {
     // message is available. Otherwise it returns a Promise, which suspends the promising guest
     // entry until a post, a quit request or host input arrives, and the browser event loop keeps
     // running meanwhile. While suspended the host never calls into the module.
+    // Win32Web: queue.take, with WH_MOUSE's say over each mouse message it returns (window-hooks.mjs): a message a hook
+    // discards is dropped when retrieving removes it, and the next one is taken.
+    const isMouseMessage = message => (message >= 0x0200 && message <= 0x020e) || (message >= 0x00a0 && message <= 0x00ad);
+    function take(filter, minimum, maximum, queueStatus, remove) {
+        for (let discarded = 0; ; discarded++) {
+            const entry = queue.take(filter, minimum, maximum, queueStatus, remove);
+            if (!entry || !isMouseMessage(entry.message) || !windows.retrieveMouseMessage?.(entry, remove) || !remove) return entry;
+            if (discarded > 10000) throw Error("StandardWasm: a WH_MOUSE hook discarded message 0x" + entry.message.toString(16) + " for window 0x" + (entry.hwnd >>> 0).toString(16) + " more than 10000 times in one retrieval");
+        }
+    }
     function getMessageW(state, pointer, hwnd, minimum, maximum) {
         const filter = hwnd >>> 0, first = minimum >>> 0, last = maximum >>> 0;
         if (!validFilter(filter)) return rejectFilter(state, pointer);
         queue.checked(filter, first, last, 0);
-        const entry = queue.take(filter, first, last, 0, true);
+        const entry = take(filter, first, last, 0, true);
         if (entry) return deliver(state, pointer, entry);
         onIdle?.();
         return (async () => {
@@ -123,7 +133,7 @@ export function createUser32Registry(windows, { onIdle } = {}) {
                 // A window can be destroyed while the guest waits for it.
                 if (!validFilter(filter)) return rejectFilter(state, pointer);
                 queue.checked(filter, first, last, 0);
-                const next = queue.take(filter, first, last, 0, true);
+                const next = take(filter, first, last, 0, true);
                 if (next) return deliver(state, pointer, next);
             }
         })();
@@ -275,7 +285,7 @@ export function createUser32Registry(windows, { onIdle } = {}) {
             }
             const at = messageAddress(state, pointer);
             queue.checked(filter, minimum >>> 0, maximum >>> 0, flags >>> 16);
-            const entry = queue.take(filter, minimum >>> 0, maximum >>> 0, flags >>> 16, (flags & 1) !== 0);
+            const entry = take(filter, minimum >>> 0, maximum >>> 0, flags >>> 16, (flags & 1) !== 0);
             if (!entry) return 0;
             writeMessage(state.memory, at, entry);
             return 1;
@@ -351,7 +361,7 @@ export function createUser32Registry(windows, { onIdle } = {}) {
                 state.system = invalidWindow;
                 return 0;
             }
-            return windows.dispatchWindowMessage(hwnd, message, wParam, lParam) | 0;
+            return windows.dispatchWindowMessage(hwnd, message, wParam, lParam, true) | 0;
         },
         // A same-thread send calls the window procedure directly, so a procedure can send again
         // before it returns. The launch has one GUI thread and no other desktop windows.

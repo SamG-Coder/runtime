@@ -317,6 +317,12 @@ namespace Internal.TypeSystem
         }
 
         /// <summary>
+        /// Returns True if CharSet.Auto means Unicode: on Windows, and (Win32Web) on browser, which runs Win32 code
+        /// against the JS Win32 hosts (the runtime's dllimport.cpp agrees).
+        /// </summary>
+        public bool IsAutoCharSetUnicode => IsWindows || OperatingSystem == TargetOS.Browser;
+
+        /// <summary>
         /// Returns True if compiling for Apple family of operating systems.
         /// Currently including OSX, MacCatalyst, iOS, iOSSimulator, tvOS and tvOSSimulator
         /// </summary>

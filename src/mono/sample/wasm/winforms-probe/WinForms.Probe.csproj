@@ -28,6 +28,10 @@
     <!-- Resources a .NET (not .NET Framework) build embeds as preserialized data (bitmaps, icons in a
          resx) are read through System.Resources.Extensions, part of WindowsDesktop.App. -->
     <Reference Include="System.Resources.Extensions" HintPath="$(WinDesktop)System.Resources.Extensions.dll" />
+    <!-- WPF's WindowsBase, also part of WindowsDesktop.App and so present for every WinForms app on Windows:
+         WinForms libraries test their data sources for its collection-view interfaces (ICollectionView,
+         IEditableCollectionView; DevExpress's grid does so when a row edit begins). -->
+    <Reference Include="WindowsBase" HintPath="$(WinDesktop)WindowsBase.dll" />
   </ItemGroup>
   <!-- OpenTK 4 (MIT), for ?demo=opengl (GLDemo.cs): its WinForms GLControl and the OpenGL bindings. Downloaded
        from nuget.org and referenced as assemblies: the packages' WindowsDesktop framework reference and

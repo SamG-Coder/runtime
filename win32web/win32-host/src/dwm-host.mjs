@@ -105,7 +105,10 @@ export function createDwmHost(windows, memory) {
                 if (size !== 16 || !fits(out, 16)) return E_INVALIDARG;
                 const outer = windows.getWindowGeometry(hwnd)?.outer ?? [0, 0, 0, 0];
                 // A window with a window region has no invisible margin (measured: the whole window rectangle).
-                const margin = windowRegion(windows, hwnd) ? 0 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
+                let margin = windowRegion(windows, hwnd) ? 0 : undrawnFrameMargin(windows.getWindowLong(hwnd, -16, () => {}), windows.getWindowLong(hwnd, -20, () => {}));
+                // None either where the client area reaches into it (window-adapter.mjs: the app draws those pixels).
+                const client = windows.getWindowGeometry(hwnd)?.client;
+                if (margin && client && (client[0] - outer[0] < margin || outer[2] - client[2] < margin || outer[3] - client[3] < margin)) margin = 0;
                 const v = view();
                 [outer[0] + margin, outer[1], outer[2] - margin, outer[3] - margin].forEach((value, i) => v.setInt32((out >>> 0) + 4 * i, value, true));
                 return S_OK;

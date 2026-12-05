@@ -20,10 +20,13 @@ namespace System
 
         public static string UserName => "Browser";
 
-        private static OperatingSystem GetOSVersion()
-        {
-            return new OperatingSystem(PlatformID.Other, new Version(1, 0, 0, 0));
-        }
+        // Win32Web: an app that runs Windows code on the browser runtime sees the Windows it emulates
+        // (OperatingSystem.Win32WebWindowsPersonality, the Win32Web.WindowsPersonality runtime property).
+        private static OperatingSystem GetOSVersion() =>
+#if TARGET_BROWSER
+            OperatingSystem.Win32WebWindowsPersonality ? new OperatingSystem(PlatformID.Win32NT, OperatingSystem.Win32WebWindowsVersion) :
+#endif
+            new OperatingSystem(PlatformID.Other, new Version(1, 0, 0, 0));
 
         private static bool IsPrivilegedProcessCore() => false;
 

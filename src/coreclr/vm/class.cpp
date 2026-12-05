@@ -2247,7 +2247,8 @@ CorNativeLinkType MethodTable::GetCharSet()
     }
     else if (IsTdAutoClass(clFlags))
     {
-#ifdef TARGET_WINDOWS
+        // Win32Web: CharSet.Auto is Unicode on browser, as on Windows (dllimport.cpp).
+#if defined(TARGET_WINDOWS) || defined(TARGET_BROWSER)
         charSet = nltUnicode;
 #else
         charSet = nltAnsi; // We don't have a utf8 charset in metadata yet, but ANSI == UTF-8 off-Windows

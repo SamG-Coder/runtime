@@ -19,6 +19,8 @@ const { createUxThemeHost } = await import(base + 'uxtheme-host.mjs');
 const { createGdiplusHost } = await import(base + 'gdiplus-host.mjs');
 const { createGdiplusCodecs } = await import(base + 'gdiplus-codecs.mjs');
 const { createGdiplusPathGradient } = await import(base + 'gdiplus-pathgradient.mjs');
+const { createGdiplusHatch } = await import(base + 'gdiplus-hatch.mjs');
+const { createWindowSubclasses } = await import(base + 'window-subclass.mjs');
 const { createGdiplusFonts } = await import(base + 'gdiplus-fonts.mjs');
 const { createGdiplusText } = await import(base + 'gdiplus-text.mjs');
 const { createIconHost } = await import(base + 'icon-host.mjs');
@@ -218,12 +220,22 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         },
     };
     const windowDC = hwnd => { const hdc = win32.getDC(hwnd); return { hdc, release: () => win32.releaseDC(hwnd, hdc) }; };
-    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC, callbacks,
-        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText, createGdiplusPathGradient] }).registry);
+    Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, createIcon: icons.createIcon, windowDC, callbacks,
+        extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText, createGdiplusPathGradient, createGdiplusHatch] }).registry);
     // Layered windows (WS_EX_LAYERED): SetLayeredWindowAttributes' alpha and colour key, applied by the presenter.
     // Window hooks (WH_SHELL for this thread): the hook procedures are the app's functions in the runtime's table.
-    Object.assign(registry, createWindowHooks(windows, {
+    let hookScratch = 0;
+    Object.assign(registry, createWindowHooks(windows, { memory, scratch: () => hookScratch ||= rt.allocPages(1),
         invoke: (proc, code, wParam, lParam) => libraries.invoke(proc, 'stdcall:i32(i32,u32,i32)', code, wParam, lParam) }));
+    // comctl32 window subclasses (SetWindowSubclass): a master window procedure, a table function, walks a window's
+    // subclass procedures; the win32 host's GWLP_WNDPROC (which binds a procedure) swaps it in and out.
+    Object.assign(registry, createWindowSubclasses(windows, {
+        windowProcedure: hwnd => win32.getWindowLongPtrW(hwnd, -4),
+        setWindowProcedure: (hwnd, token) => win32.setWindowLongPtrW(hwnd, -4, token),
+        makeProcedure: fn => thunk('stdcall:i32(p32,u32,u32,i32)', fn),
+        callProcedure: (token, hwnd, message, wParam, lParam) => libraries.invoke(token, 'stdcall:i32(p32,u32,u32,i32)', hwnd, message, wParam, lParam),
+        callSubclass: (proc, hwnd, message, wParam, lParam, id, ref) =>
+            libraries.invoke(proc, 'stdcall:i32(p32,u32,u32,i32,u32,u32)', hwnd, message, wParam, lParam, id, ref) }));
     // Window regions (SetWindowRgn): the presenter clips a window to its region, and the mouse passes outside it.
     Object.assign(registry, createWindowRegions(windows, { gdi, registry }));
     // dwmapi: composition, cloaking and the frame attributes at their defaults (dwm-host.mjs).
@@ -474,7 +486,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             }
         } else if (entry === 'SendMessageW') {
             if ((args[0] >>> 0) !== 0xffff) direct = windowProcedure(args[0]);
-            if (direct) windows.notifyMessageObservers(args[0], args[1], args[2], args[3]);
+            if (direct) {
+                windows.notifySentMessage(args[0], args[1], args[2], args[3]);
+                windows.notifyMessageObservers(args[0], args[1], args[2], args[3]);
+            }
         } else if (entry === 'CallWindowProcW') {
             direct = appProcedure(args[0]);
         } else throw Error(`win32Host.target: ${entry} is not a direct-call entry`);

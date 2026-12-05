@@ -76,13 +76,16 @@ export function createWindowState() {
     let styleScratch = 0, styleDepth = 0; // SetWindowLongW(GWL_STYLE)'s STYLESTRUCT page
     let shownWindowInvalidator, visibilityPainter, createdChildShower, windowUpdater;
     const messageObservers = new Map(); // hwnd -> Set of observers (observeWindowMessages)
+    // Win32Web: listeners for every message sent to a window procedure (not DispatchMessage of a posted one), before
+    // the procedure runs: WH_CALLWNDPROC hooks (window-hooks.mjs).
+    const sentListeners = new Set(), retrieveListeners = new Set();
     let keyboardCapture = 0; // a host menu's window while it holds the keyboard (setKeyboardCapture)
     let systemMenuOpener = null;
     function notifyObservers(handle, message, wparam, lparam) {
         const observers = messageObservers.get(handle >>> 0);
         if (observers) for (const observe of [...observers]) observe(message >>> 0, wparam, lparam);
     }
-    let gdi, classState;
+    let gdi, classState, paintImports;
     let displayCapabilities;
     const frames = [];
     let frameDepth = 0;
@@ -340,7 +343,9 @@ export function createWindowState() {
         const window = { style: style | 0, dispatch, title: "", attributes: { ...attributes },
             extra: new DataView(new ArrayBuffer(attributes.extraBytes ?? 0)), order: nextOrder++ };
         windows.set(handle, window);
-        if (isTopLevel(handle, window)) {
+        // Win32Web: the desktop and message-only roots are not top-level windows: they stay out of the z-order and
+        // send no top-level notifications (shell hooks, the taskbar).
+        if (!attributes.desktop && !attributes.messageRoot && isTopLevel(handle, window)) {
             zOrder.unshift(handle);
             keepBands();
             notifyTopLevel(handle, "create");
@@ -378,6 +383,13 @@ export function createWindowState() {
         },
         classState() {
             return classState;
+        },
+        // Win32Web: the launch's window paint host (window-paint.mjs imports), for DefWindowProc's WM_PAINT.
+        usePaint(imports) {
+            paintImports = imports;
+        },
+        paint() {
+            return paintImports;
         },
         gdi() {
             return gdi;
@@ -572,7 +584,14 @@ export function createWindowState() {
             else if (target === 0xfffffffe || target === 1) window.attributes.extendedStyle = (window.attributes.extendedStyle & ~0x8) | 0;
             const rest = zOrder.filter(other => other !== handle);
             const bandStart = topmost(handle) ? 0 : rest.filter(topmost).length;
-            const at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
+            let at = target === 0 || target === 0xffffffff || target === 0xfffffffe ? bandStart : target === 1 ? rest.length : rest.indexOf(target) + 1;
+            // Win32Web: an owned window that is not layered stays above its owner. Measured against native DevExpress (its
+            // drop-down, placed with hWndInsertAfter = its form, shows above the form, while its layered shadow windows,
+            // placed the same way, stay below the form). TO RECORD on an interactive desktop: a probe of plain owned
+            // windows on a private desktop kept them where SetWindowPos put them.
+            const owner = ownerOf(handle);
+            const ownerAt = owner && (window.attributes.extendedStyle & 0x80000) === 0 ? rest.indexOf(owner) : -1;
+            if (ownerAt >= 0 && at > ownerAt) at = ownerAt;
             rest.splice(at, 0, handle);
             const before = zOrder.slice();
             zOrder.splice(0, zOrder.length, ...rest);
@@ -597,6 +616,8 @@ export function createWindowState() {
         // window procedure answers).
         getDesktopWindow() {
             if (desktopRoot === 0) {
+                // Not a top-level window (register): GetTopWindow(NULL) once returned it, and an app walking the
+                // z-order from there (DevExpress's drop-downs) never ended.
                 desktopRoot = register(0x96000000 | 0, () => 0, { desktop: true });
                 const size = [displayCapabilities?.[8] ?? 0, displayCapabilities?.[10] ?? 0];
                 const rect = [0, 0, ...size];
@@ -607,7 +628,7 @@ export function createWindowState() {
         getMessageRoot() {
             // Windows resolves HWND_MESSAGE to a real hidden parent before
             // dispatching CREATESTRUCT. Give each launch its own parent.
-            if (messageRoot === 0) messageRoot = register(0);
+            if (messageRoot === 0) messageRoot = register(0, undefined, { messageRoot: true });
             return messageRoot;
         },
         isMessageOnlyWindow(handle) {
@@ -687,12 +708,27 @@ export function createWindowState() {
             const window = windows.get(handle >>> 0);
             if (window) window.title = title;
         },
-        dispatchWindowMessage(handle, message, wparam, lparam) {
+        dispatchWindowMessage(handle, message, wparam, lparam, posted = false) {
+            if (!posted) for (const listener of [...sentListeners]) listener(handle >>> 0, message >>> 0, wparam, lparam);
             // Win32Web: observers see a window's messages before its procedure, as a comctl32 window subclass
             // (SetWindowSubclass) does, without replacing the procedure the application sees (a tooltip's
             // TTF_SUBCLASS tools; tooltip-class.mjs).
             notifyObservers(handle, message, wparam, lparam);
             return windows.get(handle >>> 0)?.dispatch?.(message, wparam, lparam);
+        },
+        // Win32Web: a message about to be sent to hwnd's procedure by a direct call (the probe's SendMessageW into the
+        // app's own procedures), for the sent-message listeners; returns the function that removes a listener.
+        notifySentMessage(handle, message, wparam, lparam) {
+            for (const listener of [...sentListeners]) listener(handle >>> 0, message >>> 0, wparam, lparam);
+        },
+        onSentMessage(listener) { sentListeners.add(listener); return () => sentListeners.delete(listener); },
+        // Win32Web: listeners for a mouse message GetMessage or PeekMessage is about to return (WH_MOUSE); a listener
+        // returning true discards it. retrieveMouseMessage(entry, removing) asks them.
+        onRetrieveMouseMessage(listener) { retrieveListeners.add(listener); return () => retrieveListeners.delete(listener); },
+        retrieveMouseMessage(entry, removing) {
+            let discard = false;
+            for (const listener of [...retrieveListeners]) discard = listener(entry, removing) || discard;
+            return discard;
         },
         // Runs hwnd's observers for a message; a host that calls a window procedure without
         // dispatchWindowMessage (the probe's direct calls into the app's own procedures) calls this first.
@@ -1121,6 +1157,8 @@ export function createRedrawWindow(memory, windows, setError) {
 }
 
 export function createDefaultWindowProcedure(memory, windows) {
+    const paintFrames = [];
+    let paintDepth = 0;
     // The thread's pending Alt and F10 taps (Wine's menu_sys_key and f10_key): set by the key's press, cleared by any
     // other key, character or mouse button, acted on by its release.
     const menuKeys = { alt: false, f10: false };
@@ -1141,6 +1179,20 @@ export function createDefaultWindowProcedure(memory, windows) {
         // Stage 520: WM_DWMNCRENDERINGCHANGED, posted on a framed window's first show, is only a
         // notification; DefWindowProc answers 0.
         if (message === 0x031f) return 0;
+        // Win32Web: WM_PAINT validates the update region as BeginPaint and EndPaint do (documented: DefWindowProc
+        // validates it, sending WM_NCPAINT and WM_ERASEBKGND when the frame or background need it), with a scratch
+        // PAINTSTRUCT; 0.
+        if (message === 0x000f) {
+            const paint = windows.paint?.();
+            if (!paint) throw new Error("StandardWasm: DefWindowProc's WM_PAINT needs the launch's window paint host.");
+            const frame = paintFrames[paintDepth] ??= memory.grow(1) * 65536;
+            paintDepth++;
+            try {
+                paint.beginPaint(hwnd, frame);
+                paint.endPaint(hwnd, frame);
+            } finally { paintDepth--; }
+            return 0;
+        }
         // Stage 441: activation and focus defaults apply to every window.
         const activation = defaultActivationMessage(windows, hwnd, message, wparam, lparam);
         if (activation !== undefined) return activation;
