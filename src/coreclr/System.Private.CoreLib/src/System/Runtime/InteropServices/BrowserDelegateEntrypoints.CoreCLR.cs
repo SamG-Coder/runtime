@@ -25,8 +25,11 @@ namespace System.Runtime.InteropServices
     // - GetDelegateForFunctionPointer on such a pointer returns the original delegate.
     //
     // Only blittable signatures are supported: integers, floating point, pointers, function pointers,
-    // enums, and structs whose layout is a single such scalar (handles like HWND). Anything else needs
-    // marshaling this path does not perform, and throws NotSupportedException rather than guessing.
+    // enums, and structs whose layout is a single such scalar (handles like HWND), and `ref`, `in` and `out`
+    // parameters of those (Win32Web: natively a pointer, as the interop marshaler pins one; the pointee is read
+    // before the call unless `out`, and written back after it unless `in`; a null pointer reads as the default
+    // and is not written). Anything else needs marshaling this path does not perform, and throws
+    // NotSupportedException rather than guessing.
     internal static unsafe partial class BrowserDelegateEntrypoints
     {
         private sealed class Entry
@@ -47,9 +50,13 @@ namespace System.Runtime.InteropServices
             public readonly Kind[] Parameters;
             public readonly Type[] ParameterTypes;
             public readonly string Signature;  // return kind, then parameter kinds: v, i, l, f, d
-            public Shape(Kind ret, Type returnType, Kind[] parameters, Type[] parameterTypes, string signature)
+            // Per parameter: 0 by value, else a byref's element type with what crosses: ReadsIn, WritesBack.
+            public readonly Type?[] ByRefElements;
+            public readonly bool[] ReadsIn, WritesBack;
+            public Shape(Kind ret, Type returnType, Kind[] parameters, Type[] parameterTypes, string signature, Type?[] byRefElements, bool[] readsIn, bool[] writesBack)
             {
                 Return = ret; ReturnType = returnType; Parameters = parameters; ParameterTypes = parameterTypes; Signature = signature;
+                ByRefElements = byRefElements; ReadsIn = readsIn; WritesBack = writesBack;
             }
         }
 
@@ -108,18 +115,40 @@ namespace System.Runtime.InteropServices
             var kinds = new Kind[parameters.Length];
             var types = new Type[parameters.Length];
             var signature = new StringBuilder(parameters.Length + 1);
+            var byRefElements = new Type?[parameters.Length];
+            var readsIn = new bool[parameters.Length];
+            var writesBack = new bool[parameters.Length];
             Kind ret = invoke.ReturnType == typeof(void) ? Kind.Void : KindOf(invoke.ReturnType, delegateType, "return value");
             signature.Append(Letter(ret));
             for (int i = 0; i < parameters.Length; i++)
             {
                 ParameterInfo p = parameters[i];
-                if (p.ParameterType.IsByRef || p.GetCustomAttributesData().Count != 0)
+                if (p.ParameterType.IsByRef)
+                {
+                    // [In] / [Out] are what `in` / `out` mean on a byref; any other attribute needs marshaling.
+                    foreach (CustomAttributeData attribute in p.GetCustomAttributesData())
+                        if (attribute.AttributeType != typeof(InAttribute) && attribute.AttributeType != typeof(OutAttribute) &&
+                            attribute.AttributeType.FullName != "System.Runtime.CompilerServices.IsReadOnlyAttribute")
+                            throw NotBlittable(delegateType, "parameter " + p.Name);
+                    Type element = p.ParameterType.GetElementType()!;
+                    if (element.IsPointer || element.IsFunctionPointer)
+                        throw NotBlittable(delegateType, "parameter " + p.Name);
+                    KindOf(element, delegateType, "parameter " + p.Name);
+                    byRefElements[i] = element;
+                    readsIn[i] = !p.IsOut || p.IsIn;
+                    writesBack[i] = !p.IsIn || p.IsOut;
+                    kinds[i] = Kind.I32;
+                    types[i] = typeof(IntPtr);
+                    signature.Append(Letter(kinds[i]));
+                    continue;
+                }
+                if (p.GetCustomAttributesData().Count != 0)
                     throw NotBlittable(delegateType, "parameter " + p.Name);
                 kinds[i] = KindOf(p.ParameterType, delegateType, "parameter " + p.Name);
                 types[i] = p.ParameterType;
                 signature.Append(Letter(kinds[i]));
             }
-            var shape = new Shape(ret, invoke.ReturnType, kinds, types, signature.ToString());
+            var shape = new Shape(ret, invoke.ReturnType, kinds, types, signature.ToString(), byRefElements, readsIn, writesBack);
             s_shapes[delegateType] = shape;
             return shape;
         }
@@ -159,6 +188,8 @@ namespace System.Runtime.InteropServices
         // Called by every entry point created above, from the wasm thunk the host instantiated.
         // args: one 8-byte slot per parameter (i32 sign-extended, f32 in the low 4 bytes); ret: one slot.
         [UnmanagedCallersOnly(EntryPoint = "SystemJS_ExecuteDelegateEntrypoint")]
+        [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2062", Justification = "The types are a delegate signature's parameter types, which the delegate's Invoke method keeps.")]
+        [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2067", Justification = "The types are a delegate signature's parameter types, which the delegate's Invoke method keeps.")]
         private static void ExecuteDelegateEntrypoint(IntPtr handle, long* args, int count, long* ret)
         {
             object? target = GCHandle.FromIntPtr(handle).Target;
@@ -174,8 +205,21 @@ namespace System.Runtime.InteropServices
                     Environment.FailFast($"Delegate entry point called with {count} arguments; {d.GetType()} takes {shape.Parameters.Length}.");
                 object?[] values = new object?[count];
                 for (int i = 0; i < count; i++)
-                    values[i] = Box(shape.ParameterTypes[i], shape.Parameters[i], &args[i]);
+                {
+                    Type? element = shape.ByRefElements[i];
+                    if (element is null) { values[i] = Box(shape.ParameterTypes[i], shape.Parameters[i], &args[i]); continue; }
+                    // A byref: the slot holds the native pointer (wasm32: its low 32 bits).
+                    byte* pointee = (byte*)(nint)(*(int*)&args[i]);
+                    values[i] = shape.ReadsIn[i] && pointee != null ? BoxFrom(element, pointee) : RuntimeHelpers.GetUninitializedObject(element);
+                }
                 object? result = d.DynamicInvoke(values);
+                for (int i = 0; i < count; i++)
+                {
+                    Type? element = shape.ByRefElements[i];
+                    byte* pointee = element is null ? null : (byte*)(nint)(*(int*)&args[i]);
+                    if (element is not null && shape.WritesBack[i] && pointee != null && values[i] is not null)
+                        Unsafe.CopyBlockUnaligned(ref *pointee, ref RuntimeHelpers.GetRawData(values[i]!), (uint)RuntimeHelpers.SizeOf(element.TypeHandle));
+                }
                 if (shape.Return != Kind.Void)
                     Unbox(shape.ReturnType, shape.Return, result, ret);
             }
@@ -210,6 +254,15 @@ namespace System.Runtime.InteropServices
                     Unsafe.CopyBlockUnaligned(ref data, ref *(byte*)slot, (uint)size);
                     break;
             }
+            return boxed;
+        }
+
+        // A boxed `type` copied from native memory (a byref parameter's pointee).
+        [UnconditionalSuppressMessage("ReflectionAnalysis", "IL2067", Justification = "The types are a delegate signature's parameter types, which the delegate's Invoke method keeps.")]
+        private static object BoxFrom(Type type, byte* pointee)
+        {
+            object boxed = RuntimeHelpers.GetUninitializedObject(type);
+            Unsafe.CopyBlockUnaligned(ref RuntimeHelpers.GetRawData(boxed), ref *pointee, (uint)RuntimeHelpers.SizeOf(type.TypeHandle));
             return boxed;
         }
 
