@@ -243,7 +243,7 @@ Still to do:
 `?control=<Name>` shows one standard control (`ControlGallery.cs`); `tools/gallery.mjs <wwwroot>
 <playwright-core dir> <outDir>` loads each in headless Edge, one page per control (a host gap ends the
 runtime, which managed code cannot catch), and writes `results.json` and a screenshot per control.
-`tools/gallery-results.json` is the latest run: 33 of 37 work (see "Controls, second round" below).
+`tools/gallery-results.json` is the latest run: 35 of 37 work (see "Controls, second round" below).
 
 Working: Label, Button, CheckBox, RadioButton, TextBox, MaskedTextBox, GroupBox, Panel,
 FlowLayoutPanel, TableLayoutPanel, SplitContainer, PictureBox, MenuStrip, ToolStrip,
@@ -297,9 +297,8 @@ part 0.
 
 ## Controls, second round (2026-12-05)
 
-`tools/gallery-results.json`: 33 of 37 gallery controls run. Still failing: RichTextBox (MsftEdit),
-DateTimePicker and MonthCalendar (no SysDateTimePick32 / SysMonthCal32 yet), and PropertyGrid (GDI+
-HighQualityBicubic image scaling, being recorded).
+`tools/gallery-results.json`: 35 of 37 gallery controls run. Still failing: RichTextBox (MsftEdit) and
+PropertyGrid (comctl32 image lists).
 
 New system classes in `win32-host/src/` (documented behaviour and Wine's geometry, marked TO RECORD
 where no Windows recording exists; anything not implemented is a named error):
@@ -310,6 +309,12 @@ where no Windows recording exists; anything not implemented is a named error):
 - **SysHeader32** and **SysListView32** (`header-class.mjs`, `listview-class.mjs`): ListView's
   Details view with themed column headers, column resizing, selection, custom draw and the LVM_*
   queries WinForms uses.
+- **SysMonthCal32** and **SysDateTimePick32** (`monthcal-class.mjs`, `datetimepicker-class.mjs`,
+  `calendar-dates.mjs`): MonthCalendar and DateTimePicker with its drop-down, built from a Windows
+  recording (`src/mono/sample/wasm/winforms-probe/tools/ComctlRecorder`: hidden windows only,
+  `MCM_GETCALENDARGRIDINFO` geometry and WM_PRINTCLIENT pixels). `tools/compare-dates.mjs` diffs them
+  against the recorded pixels in the recording's locale: everything matches except the parts that depend
+  on focus (the gallery's controls are focused, the recorded ones are not) and four frame-corner pixels.
 - **EDIT, multiline** (`edit-class.mjs`): line breaks, word wrap, vertical and horizontal scrolling,
   window scroll bars, mouse selection and the navigation keys (TextBox with Multiline).
 

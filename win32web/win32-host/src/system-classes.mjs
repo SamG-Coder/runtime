@@ -42,6 +42,7 @@ import { createTreeViewClass } from "./treeview-class.mjs";
 import { createHeaderClass } from "./header-class.mjs";
 import { createListViewClass } from "./listview-class.mjs";
 import { createMonthCalendarClass } from "./monthcal-class.mjs";
+import { createDateTimePickerClass } from "./datetimepicker-class.mjs";
 
 const WM_CREATE = 0x0001, WM_NOTIFYFORMAT_MESSAGE = 0x0055, WM_CHANGEUISTATE = 0x0127, WM_QUERYUISTATE = 0x0129,
     UIS_INITIALIZE = 3;
@@ -671,6 +672,8 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
     // CS_DBLCLKS, plus CS_HREDRAW | CS_VREDRAW for BUTTON; four window-extra bytes; the system arrow
     // cursor; no background brush.
     const arrow = systemCursorHandle(32512);
+    const monthCalendar = createMonthCalendarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc,
+        paintWindow, parentOf, idOf, style, clientSize, cursor: arrow });
     const classes = [
         { name: "Button", style: 0x4000 | 0x0080 | 0x0008 | 0x0002 | 0x0001, extraBytes: 4, cursor: arrow, procedure: buttonProcedure },
         { name: "Static", style: 0x4000 | 0x0080 | 0x0008, extraBytes: 4, cursor: arrow, procedure: staticProcedure },
@@ -686,9 +689,10 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         // Win32Web: user32's scroll bar control (scrollbar-class.mjs).
         createScrollBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, style, clientSize, systemMetric, cursor: arrow }),
-        // Win32Web: comctl32's month calendar (monthcal-class.mjs).
-        createMonthCalendarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
-            parentOf, idOf, style, clientSize, cursor: arrow }),
+        // Win32Web: comctl32's month calendar and date and time picker (monthcal-class.mjs, datetimepicker-class.mjs).
+        monthCalendar,
+        createDateTimePickerClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
+            parentOf, idOf, style, clientSize, createWindow, monthCalendar, cursor: arrow }),
         // Win32Web: comctl32's header and list view (header-class.mjs, listview-class.mjs).
         createHeaderClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, cursor: arrow, sizeCursor: systemCursorHandle(32644) }),

@@ -113,7 +113,7 @@ export function createMonthCalendarClass(context) {
 
     // NMHDR-headed notifications to the parent. NMSELCHANGE: NMHDR, stSelStart, stSelEnd.
     function notify(hwnd, code, fill, bytes = 12) {
-        const parent = parentOf(hwnd);
+        const parent = stateOf(hwnd).dropDown?.owner ?? parentOf(hwnd);
         if (!parent) return 0;
         return withFrame(frame => {
             for (let i = 0; i < bytes; i += 4) view().setInt32(frame + i, 0, true);
@@ -302,26 +302,31 @@ export function createMonthCalendarClass(context) {
             case WM_MOUSELEAVE: if (calendar.hot) { calendar.hot = null; invalidate(hwnd); } return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
                 if (windows.getFocus?.() !== hwnd && (style(hwnd) & 0x40000000)) call("user32!SetFocus", hwnd);
-                const { hit, date } = hitTest(hwnd, lparam << 16 >> 16, lparam >> 16);
+                const [width, height] = clientSize(hwnd), px = lparam << 16 >> 16, py = lparam >> 16;
+                // A drop-down closes, unchanged, on a press outside it (it holds the capture while open).
+                if (calendar.dropDown && (px < 0 || py < 0 || px >= width || py >= height)) { calendar.dropDown.close(false); return 0; }
+                const { hit, date } = hitTest(hwnd, px, py);
                 if (hit === (MCHT.TITLE | MCHT.PREV | 3)) { navigate(hwnd, -calendar.monthDelta); return 0; }
                 if (hit === (MCHT.TITLE | MCHT.NEXT | 3)) { navigate(hwnd, calendar.monthDelta); return 0; }
                 if (hit === MCHT.TITLE) throw failCalendar("the zoomed-out (year, decade) views are not implemented");
                 if (date && inRange(calendar, date)) {
                     select(hwnd, date);
-                    if (hit !== MCHT.TODAYLINK) { calendar.selecting = date; call("user32!SetCapture", hwnd); }
-                    else notifySelection(hwnd, MCN_SELECT);
+                    if (hit !== MCHT.TODAYLINK) { calendar.selecting = date; if (!calendar.dropDown) call("user32!SetCapture", hwnd); }
+                    else { notifySelection(hwnd, MCN_SELECT); calendar.dropDown?.close(true); }
                 }
                 return 0;
             }
             case WM_LBUTTONUP: {
                 if (calendar.selecting) {
                     calendar.selecting = null;
-                    call("user32!ReleaseCapture");
+                    if (!calendar.dropDown) call("user32!ReleaseCapture");
                     notifySelection(hwnd, MCN_SELECT);
+                    calendar.dropDown?.close(true);
                 }
                 return 0;
             }
-            case WM_CAPTURECHANGED: if (calendar.selecting) { calendar.selecting = null; notify(hwnd, NM_RELEASEDCAPTURE); } return 0;
+            case 0x0021: if (calendar.dropDown) return 3; break; // WM_MOUSEACTIVATE: a drop-down never takes activation (MA_NOACTIVATE)
+            case WM_CAPTURECHANGED: if (calendar.dropDown) return 0; if (calendar.selecting) { calendar.selecting = null; notify(hwnd, NM_RELEASEDCAPTURE); } return 0;
             case WM_KEYDOWN: {
                 const key = wparam & 0xffff, current = calendar.selection[0];
                 const target = { [VK.LEFT]: Dates.addDays(current, -1), [VK.RIGHT]: Dates.addDays(current, 1), [VK.UP]: Dates.addDays(current, -7),
@@ -435,5 +440,7 @@ export function createMonthCalendarClass(context) {
     }
 
     // Class fields (Wine's, TO RECORD): CS_GLOBALCLASS, one pointer of window extra bytes, the arrow cursor.
-    return { name: "SysMonthCal32", style: 0x4000, extraBytes: 4, cursor, procedure, stateOf, select, show };
+    // A date and time picker's drop-down: notifications go to `owner`; close(accept) ends it.
+    const attachDropDown = (hwnd, owner, close) => { stateOf(hwnd).dropDown = { owner: owner >>> 0, close }; };
+    return { name: "SysMonthCal32", style: 0x4000, extraBytes: 4, cursor, procedure, stateOf, select, show, attachDropDown };
 }

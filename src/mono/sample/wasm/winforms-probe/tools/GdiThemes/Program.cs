@@ -152,32 +152,31 @@ foreach (var (name, parts) in classes)
             record["partSize"] = new[] { 0, 1, 2 }.Select(kind => Native.GetThemePartSize(theme, target.Dc, part, state, IntPtr.Zero, kind, out long size) == 0
                 ? new[] { (int)size, (int)(size >> 32) } : null).ToArray();
             stateRecords[state.ToString()] = record;
+            // Win32Web: the part as drawn at the sizes it is used at ("rendered": "<w>x<h>" -> image), over a fully
+            // transparent bitmap, which leaves uxtheme's premultiplied result exactly. The host draws a rendered
+            // record whenever one matches the rectangle, whether or not the model reproduces the part.
+            void Render()
+            {
+                if (!RenderedSizes.TryGetValue((name, part), out var renderSizes)) return;
+                var rendered = new Dictionary<string, int>();
+                foreach (var (rw, rh) in renderSizes)
+                {
+                    target.Fill(0);
+                    int[] drawn = target.DrawBackground(theme, part, state, 0, 0, rw, rh);
+                    int[] pixels = new int[rw * rh];
+                    for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) pixels[y * rw + x] = drawn[y * target.Width + x];
+                    var image = (images.Count, rw, rh, pixels);
+                    images[new IntPtr(-100000 - images.Count)] = image;
+                    rendered[rw + "x" + rh] = image.Item1;
+                }
+                record["rendered"] = rendered;
+            }
             if (state > 0)
             {
                 if (!Model.Relaxed.Contains(name)) Model.Check(target, theme, name, part, state, properties, images, record);
                 else try { Model.Check(target, theme, name, part, state, properties, images, record); }
-                     catch (Exception e)
-                     {
-                         record["modelMismatch"] = e.Message;
-                         // Win32Web: a part the model cannot reproduce is recorded as drawn at the sizes it is used at
-                         // ("rendered": "<w>x<h>" -> image), over a fully transparent bitmap, which leaves uxtheme's
-                         // premultiplied result exactly; the host draws it only at those sizes.
-                         if (RenderedSizes.TryGetValue((name, part), out var renderSizes))
-                         {
-                             var rendered = new Dictionary<string, int>();
-                             foreach (var (rw, rh) in renderSizes)
-                             {
-                                 target.Fill(0);
-                                 int[] drawn = target.DrawBackground(theme, part, state, 0, 0, rw, rh);
-                                 int[] pixels = new int[rw * rh];
-                                 for (int y = 0; y < rh; y++) for (int x = 0; x < rw; x++) pixels[y * rw + x] = drawn[y * target.Width + x];
-                                 var image = (images.Count, rw, rh, pixels);
-                                 images[new IntPtr(-100000 - images.Count)] = image;
-                                 rendered[rw + "x" + rh] = image.Item1;
-                             }
-                             record["rendered"] = rendered;
-                         }
-                     }
+                     catch (Exception e) { record["modelMismatch"] = e.Message; }
+                Render();
             }
         }
         partRecords[part.ToString()] = stateRecords;

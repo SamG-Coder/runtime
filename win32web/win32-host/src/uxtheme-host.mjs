@@ -129,10 +129,15 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         const record = recordOf(entry, theme, part, stateId);
         const p = record.properties;
         const where = "uxtheme!" + entry + ": " + theme.name + " part " + part + " state " + stateId;
-        // Win32Web: the recorder could not reproduce this part's drawing with the host's model (most are an
-        // image background with a glyph drawn over it, which is not modelled yet), so it is not drawn.
+        // Win32Web: a part recorded as uxtheme rendered it at the sizes the controls use (premultiplied, over
+        // transparency) is drawn from that recording at those sizes, exactly. Otherwise, when the recorder could
+        // not reproduce the part's drawing with the host's model, it is not drawn.
+        const renderedHere = theme.dpi === 96 ? record.rendered?.[(rect[2] - rect[0]) + "x" + (rect[3] - rect[1])] : undefined;
+        if (renderedHere !== undefined) {
+            const image = images[renderedHere];
+            return gdi.composite(hdc, "uxtheme!" + entry, rect, clip, (x, y) => image.pixels[y * image.width + x] >>> 0) ? S_OK : E_HANDLE;
+        }
         if (record.modelMismatch) {
-            // Recorded as uxtheme rendered it at the sizes the controls use (premultiplied, over transparency).
             const [l, t, r, b] = rect;
             const rendered = record.rendered?.[(r - l) + "x" + (b - t)];
             if (rendered === undefined || theme.dpi !== 96)
@@ -190,7 +195,8 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             const content = p[3602] ?? [0, 0, 0, 0];
             const innerWidth = width - content[0] - content[1], innerHeight = height - content[2] - content[3];
             if (innerWidth < glyph.width || innerHeight < glyphHeight)
-                throw Error("StandardWasm " + where + ": a rectangle smaller than its glyph is not recorded");
+                throw Error("StandardWasm " + where + ": a rectangle smaller than its glyph is not recorded (" + width + "x" + height +
+                    " with content margins " + content.join(",") + " for a " + glyph.width + "x" + glyphHeight + " glyph)");
             const gx = content[0] + Math.trunc((innerWidth - glyph.width) / 2), gy = content[2] + Math.trunc((innerHeight - glyphHeight) / 2);
             const under = sample;
             const over = (top, bottom) => {

@@ -6153,6 +6153,113 @@
     {
       "face": "Segoe UI",
       "height": -12,
+      "exStyle": 0,
+      "metrics": {
+        "tmHeight": 15,
+        "tmAscent": 12,
+        "tmDescent": 3,
+        "tmInternalLeading": 3,
+        "tmExternalLeading": 0,
+        "tmAveCharWidth": 6,
+        "tmMaxCharWidth": 31
+      },
+      "widths": {
+        "Monday": 44,
+        "Tuesday": 44,
+        "Wednesday": 61,
+        "Thursday": 49,
+        "Friday": 32,
+        "Saturday": 46,
+        "Sunday": 39,
+        "January": 40,
+        "February": 46,
+        "March": 34,
+        "April": 25,
+        "May": 23,
+        "June": 24,
+        "July": 20,
+        "August": 38,
+        "September": 57,
+        "October": 43,
+        "November": 56,
+        "December": 54,
+        ",": 3,
+        ", ": 6,
+        " ": 3,
+        "/": 5,
+        "2026": 24,
+        "0000": 24,
+        "00": 12,
+        "0": 6,
+        "Today:": 36,
+        "Today: 5/12/2026": 91,
+        "1": 6,
+        "2": 6,
+        "3": 6,
+        "4": 6,
+        "5": 6,
+        "6": 6,
+        "7": 6,
+        "8": 6,
+        "9": 6,
+        "10": 12,
+        "11": 12,
+        "12": 12,
+        "13": 12,
+        "14": 12,
+        "15": 12,
+        "16": 12,
+        "17": 12,
+        "18": 12,
+        "19": 12,
+        "20": 12,
+        "21": 12,
+        "22": 12,
+        "23": 12,
+        "24": 12,
+        "25": 12,
+        "26": 12,
+        "27": 12,
+        "28": 12,
+        "29": 12,
+        "30": 12,
+        "31": 12
+      },
+      "window": [
+        200,
+        23
+      ],
+      "client": [
+        200,
+        23
+      ],
+      "checkRect": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "buttonRect": [
+        183,
+        0,
+        200,
+        23
+      ],
+      "buttonState": 0,
+      "idealSize": [
+        203,
+        23
+      ],
+      "pixels": {
+        "width": 200,
+        "height": 23,
+        "deflatedBase64": "7VxNjuowDM65cpF3g2w5CVI2XKW3YI/UBQfgLZH42eTJ8Mx84zppCqTMVP6kkZjGE7u2v9guDLvd7s9ms/m7Xq\u002BT/ZgPLAfuOUCc2P3nxuFwSAaD4QvECa4bBoNhCK6lBoPB\u002BGEwTIHVD4PB\u002BGEwtK4foUuOEZxzKXVuDq93KTnvgkt9nEXfGHzsR/1ANt9Xv9BH/1H7W/rRhU69T8wZvJ6TxzVPvv1wzGv5EfvkgvOPXKDfU5e3/Z2x\u002BGn8oPilLrgpNjNfukB8\u002Bgxa\u002BRFzAXXQ60CvU\u002Bfwek6effvpc\u002BQZftA5ED3Ftq\u002Byfcn88MSPEVs0m\u002BUZMzfm8GNPOny86aCcwfOA6q7MfZQn\u002B6IP1Tk2FdfrNe33\u002B\u002Bw6rZHMM/zg80/jNtZK8ofsLfiaPE/xnKHXPoRHv0K5dK\u002BwzsXoB2cM7k0\u002BduRjONOn8rkWrGusZ9JyUdqJ94h9mtRRkmc9sYuPNZLHHpBt1GTR/tL\u002BGJuSf7BmSD5Ivkh5Wg\u002B3tLnnzrvjd7lc0mq1StvtdrBG12jtfD4/PX9g3LT\u002BQst5jQ\u002BaLHKPf2cd5GetF8U9pO9reqCW5/EYP\u002BQ62U/3zzKSdzl59hXnEvf7/Pe3nINcR1niA508Wrzk/rU9D/ZHNfxAeVrHOLfotY7H44AjzA1ae8fzXT5nOP9wBuP7m8oPXKP9o/ePs0OLnaYPe92WdRqRi2GOH9xL4FmNtTDXg\u002BXkX/Ez209xrN0/B43XJX5o8pI/Gp/ezZESN155/4PuXcZT9pIt\u002BJHTxzaRv7U\u002BtxVydWps/ijxYMr1V/yM9ax2fw0yDozc/FEr34ofyJESNyY9v\u002BrSwK90r9jnl\u002Bq17L2xluae9Wj9VU7fzUaKsffO\u002B3lmeakfMXZPub6l1F9p8q/0sciJ2v015PJY7p/rhTVd2kz5bpxOp9tPCVPnc6y9ciYJ3n3LTZ6jWfbb\u002ByfBFes\u002ByuJ8XtLHOqecOc88l0M/5OIn5bT5SfY0bHdOhyb/TP2gWVuzv2Z/DfgsgIEzhdRVkkcbPvksfKmfL5k6l88xxxt\u002BL5bEDzm31IBn\u002BraWGX4rlsAP7rl\u002BwucRDMvCEvhhMLSC8cNgKPPD/v/cYMj//zl/R4N9b4V9d4nlwPrhA\u002BbGPw=="
+      }
+    },
+    {
+      "face": "Segoe UI",
+      "height": -12,
+      "exStyle": 512,
       "metrics": {
         "tmHeight": 15,
         "tmAscent": 12,
@@ -6258,6 +6365,7 @@
     {
       "face": "Segoe UI",
       "height": -16,
+      "exStyle": 0,
       "metrics": {
         "tmHeight": 21,
         "tmAscent": 17,
@@ -6363,6 +6471,7 @@
     {
       "face": "Tahoma",
       "height": -11,
+      "exStyle": 0,
       "metrics": {
         "tmHeight": 13,
         "tmAscent": 11,
@@ -6468,6 +6577,7 @@
     {
       "face": "Microsoft Sans Serif",
       "height": -11,
+      "exStyle": 0,
       "metrics": {
         "tmHeight": 13,
         "tmAscent": 11,

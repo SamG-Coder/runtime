@@ -126,13 +126,13 @@
  },
  {
   "name": "DateTimePicker",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "MonthCalendar",
-  "status": "FAIL",
-  "detail": "ThreadException: System.ComponentModel.Win32Exception (1411): Window class name is not valid. |    at System.Windows.Forms.NativeWindow.WindowClass.RegisterClass()"
+  "status": "OK",
+  "detail": ""
  },
  {
   "name": "TabControl",
@@ -157,7 +157,7 @@
  {
   "name": "PropertyGrid",
   "status": "FAIL",
-  "detail": "== threw: Error: StandardWasm gdiplus!GdipDrawImageRectRect: scaled or fractional drawing with InterpolationMode 6 (prefiltered Bicubic/HighQuality) is not implemented (source -0.5,-0.5,16,16 to device 0,0,7,8) |     at drawImage (http://127.0.0.1:59639/win32-host/gdiplus-images.mjs:333:19)"
+  "detail": "MISSING comctl32!ImageList_Create(16, 16, 33, 4, 4) | == threw: Error: win32Host: comctl32!ImageList_Create is not implemented"
  },
  {
   "name": "MenuStrip",

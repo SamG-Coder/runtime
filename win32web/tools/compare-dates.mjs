@@ -9,7 +9,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { createRequire } from 'node:module';
 import { inflateRawSync } from 'node:zlib';
-const [root, modules, outMap] = process.argv.slice(2);
+const [root, modules, outMap, which = 'MonthCalendar'] = process.argv.slice(2);
+// What to compare: the calendar (225 x 160, its #979797 frame) or the picker (200 x 23, its #8D8D8D border).
+const target = which === 'DateTimePicker'
+    ? { width: 200, height: 23, probe: [[189, 12], [192, 12]], color: 0x6f6f6f, inner: [100, 3, 0xffffff], reference: r => r.pickers[0].pixels }
+    : { width: 225, height: 160, probe: [[0, 0], [224, 0], [0, 159], [112, 0]], color: 0x979797, inner: [1, 1, 0xffffff], reference: r => r.monthCalendars[0].pixels };
 const { chromium } = createRequire(join(modules, 'x.js'))('playwright-core');
 const recording = JSON.parse(await readFile(new URL('../../src/mono/sample/wasm/winforms-probe/tools/ComctlRecorder/recorded-dates.json', import.meta.url), 'utf8'));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
@@ -22,40 +26,40 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
 await page.addInitScript(() => { globalThis.win32HostDateLocale = 'en-AU'; });
-await page.goto(`http://127.0.0.1:${server.address().port}/index.html?width=1280&height=720&control=MonthCalendar`);
+await page.goto(`http://127.0.0.1:${server.address().port}/index.html?width=1280&height=720&control=${which}`);
 for (let i = 0; i < 60 && !/GALLERY READY|== threw/.test(await page.evaluate(() => document.getElementById('out').textContent)); i++) await page.waitForTimeout(250);
 await page.waitForTimeout(800);
 // The presenter's canvases hold the screen; read the one with the calendar and find its frame.
-const found = await page.evaluate(() => {
+const found = await page.evaluate(({ width: w, height: h, probe, color, inner }) => {
     for (const canvas of document.querySelectorAll('canvas')) {
         const { width, height } = canvas, data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
         const at = (x, y) => (data[(y * width + x) * 4] << 16) | (data[(y * width + x) * 4 + 1] << 8) | data[(y * width + x) * 4 + 2];
-        for (let y = 0; y + 160 <= height; y++) for (let x = 0; x + 225 <= width; x++)
-            if (at(x, y) === 0x979797 && at(x + 224, y) === 0x979797 && at(x, y + 159) === 0x979797 && at(x + 1, y + 1) === 0xffffff && at(x + 112, y) === 0x979797) {
+        for (let y = 0; y + h <= height; y++) for (let x = 0; x + w <= width; x++)
+            if (probe.every(([px, py]) => at(x + px, y + py) === color) && at(x + inner[0], y + inner[1]) === inner[2]) {
                 const pixels = [];
-                for (let j = 0; j < 160; j++) for (let i = 0; i < 225; i++) pixels.push(at(x + i, y + j));
+                for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) pixels.push(at(x + i, y + j));
                 return { x, y, pixels };
             }
     }
     return null;
-});
+}, { width: target.width, height: target.height, probe: target.probe, color: target.color, inner: target.inner });
 await browser.close(); server.close();
-if (!found) { console.log('calendar frame not found'); process.exit(1); }
-const reference = recording.monthCalendars[0].pixels;
+if (!found) { console.log(which + ' not found'); process.exit(1); }
+const reference = target.reference(recording), W = target.width, H = target.height;
 const raw = inflateRawSync(Buffer.from(reference.deflatedBase64, 'base64'));
 let differing = 0;
 const rows = [];
-for (let y = 0; y < 160; y++) {
+for (let y = 0; y < H; y++) {
     let line = '';
-    for (let x = 0; x < 225; x++) {
-        const k = (y * 225 + x) * 4, expected = (raw[k + 2] << 16) | (raw[k + 1] << 8) | raw[k], actual = found.pixels[y * 225 + x];
-        const same = expected === actual;
+    for (let x = 0; x < W; x++) {
+        // Pixels the recording left translucent (drawn over its green fill) are not compared.
+        const k = (y * W + x) * 4, expected = (raw[k + 2] << 16) | (raw[k + 1] << 8) | raw[k], actual = found.pixels[y * W + x];
+        const same = raw[k + 3] !== 255 || expected === actual;
         if (!same) differing++;
         line += same ? '.' : '#';
     }
     rows.push(line);
 }
-for (const [x, y] of [[0, 0], [1, 1], [50, 20], [100, 48], [170, 55]]) { const k = (y * 225 + x) * 4; console.log(x, y, 'expected', ((raw[k + 2] << 16) | (raw[k + 1] << 8) | raw[k]).toString(16), 'actual', found.pixels[y * 225 + x].toString(16)); }
-console.log(`calendar at ${found.x},${found.y}: ${differing} of ${225 * 160} pixels differ`);
+console.log(`${which} at ${found.x},${found.y}: ${differing} of ${W * H} pixels differ`);
 await writeFile(outMap, rows.join(String.fromCharCode(10)));
 await writeFile(outMap + '.json', JSON.stringify(found.pixels));

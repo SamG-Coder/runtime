@@ -83,6 +83,8 @@ static unsafe class Program
             IntPtr font = CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face);
             monthCalendars.Add(RecordMonthCalendar(parent, font, face, height));
             pickers.Add(RecordPicker(parent, font, face, height));
+            // WinForms creates its DateTimePicker with WS_EX_CLIENTEDGE.
+            if (face == "Segoe UI" && height == -12) pickers.Add(RecordPicker(parent, font, face, height, 0x200));
             DeleteObject(font);
         }
         DestroyWindow(parent);
@@ -182,9 +184,9 @@ static unsafe class Program
         return record;
     }
 
-    static object RecordPicker(IntPtr parent, IntPtr font, string face, int height)
+    static object RecordPicker(IntPtr parent, IntPtr font, string face, int height, int exStyle = 0)
     {
-        IntPtr hwnd = CreateWindowExW(0, "SysDateTimePick32", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | DTS_LONGDATEFORMAT, 0, 0, 200, 23, parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        IntPtr hwnd = CreateWindowExW(exStyle, "SysDateTimePick32", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | DTS_LONGDATEFORMAT, 0, 0, 200, 23, parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (hwnd == IntPtr.Zero) throw new Exception("SysDateTimePick32 " + Marshal.GetLastWin32Error());
         SendMessageW(hwnd, WM_SETFONT, font, (IntPtr)1);
         fixed (ushort* date = Date(2026, 12, 5)) SendMessageW(hwnd, DTM_SETSYSTEMTIME, IntPtr.Zero, (IntPtr)date); // GDT_VALID
@@ -198,7 +200,7 @@ static unsafe class Program
         SendMessageW(hwnd, DTM_GETIDEALSIZE, IntPtr.Zero, (IntPtr)size);
         int* client = stackalloc int[4], window = stackalloc int[4];
         GetClientRect(hwnd, client); GetWindowRect(hwnd, window);
-        var record = new { face, height, metrics = Metrics(font), widths = Widths(font), window = new[] { window[2] - window[0], window[3] - window[1] }, client = new[] { client[2], client[3] },
+        var record = new { face, height, exStyle, metrics = Metrics(font), widths = Widths(font), window = new[] { window[2] - window[0], window[3] - window[1] }, client = new[] { client[2], client[3] },
             checkRect = new[] { check[0], check[1], check[2], check[3] }, buttonRect = new[] { button[0], button[1], button[2], button[3] },
             buttonState = *(int*)(info + 40), idealSize = new[] { size[0], size[1] }, pixels = Print(hwnd, window[2] - window[0], window[3] - window[1], true) };
         DestroyWindow(hwnd);
