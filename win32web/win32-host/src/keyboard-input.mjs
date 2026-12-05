@@ -184,8 +184,13 @@ export function attachKeyboardInput(element, windows, onUnsupported = error => {
         area.setAttribute("autocapitalize", "off");
         area.spellcheck = false;
         area.tabIndex = -1;
+        // Win32Web: no browser writing aids on the hidden field. Edge shows its handwriting (pen) button over a focused
+        // text field, as browser UI above the page, so it took the mouse there: the guest saw no moves and no
+        // WM_MOUSELEAVE under it. A touch-action without "handwriting" turns stylus handwriting off for the element
+        // (Chromium and Edge), and writingsuggestions="false" (HTML) turns off writing suggestions.
+        area.setAttribute("writingsuggestions", "false");
         Object.assign(area.style, { position: "absolute", left: "0", top: "0", width: "1px", height: "1px", padding: "0",
-            border: "0", opacity: "0", resize: "none", overflow: "hidden", pointerEvents: "none", zIndex: "-1" });
+            border: "0", opacity: "0", resize: "none", overflow: "hidden", pointerEvents: "none", zIndex: "-1", touchAction: "none" });
         element.appendChild(area);
         area.addEventListener("input", onInput);
         area.addEventListener("paste", onPaste);
