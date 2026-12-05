@@ -156,20 +156,20 @@ function createMouseState(windows) {
 
     // The window under a screen point and its hit code, or null. Sends WM_NCHITTEST.
     function hitTest(x, y) {
-        const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y));
+        // WinWAM: the topmost visible top-level window under the point, from the tracked z-order.
+        const order = windows.zOrder();
+        const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y))
+            .sort((a, b) => order.indexOf(a) - order.indexOf(b));
         if (tops.length === 0) return null;
-        if (tops.length > 1)
-            throw Error("StandardWasm: mouse input over overlapping top-level windows needs z-order, which this host does not track yet");
         let target = tops[0];
-        if (!windows.isWindowEnabled(target))
-            throw Error("StandardWasm: mouse input over a disabled top-level window is not implemented by this host");
+        // A disabled top-level window (an owner while its modal dialog is up) gets no mouse input.
+        if (!windows.isWindowEnabled(target)) return { disabled: target };
         for (;;) {
             if (!contains(geometry(target).client, x, y)) break;
             const children = windows.childWindows(target).filter(child => windows.isWindowVisible(child) &&
                 windows.isWindowEnabled(child) && contains(geometry(child).outer, x, y));
             if (children.length === 0) break;
-            if (children.length > 1)
-                throw Error("StandardWasm: mouse input over overlapping child windows needs z-order, which this host does not track yet");
+            // Siblings come topmost first (window-state's order), so the first is the one on top.
             target = children[0];
         }
         for (;;) {
@@ -199,7 +199,21 @@ function createMouseState(windows) {
         // messages until it ends.
         if (loop) return loopStep(entry);
         const captured = getCapture();
-        const found = captured ? { target: captured, hit: client } : hitTest(x, y);
+        let found = captured ? { target: captured, hit: client } : hitTest(x, y);
+        if (found?.disabled) {
+            // WinWAM (documented, TO RECORD): over a disabled window the pointer is the arrow and a click
+            // goes nowhere; a button press on it activates the window's enabled, visible owned popup (the
+            // modal dialog), as Windows brings the dialog forward (it also flashes it and beeps; not modelled).
+            const owner = found.disabled;
+            found = null;
+            if (entry.kind === "move") cursorState(windows).set(systemCursorHandle(32512));
+            if (entry.kind === "down") {
+                const popup = windows.ownedWindows(owner).find(hwnd => windows.isWindowVisible(hwnd) && windows.isWindowEnabled(hwnd));
+                if (popup && windows.getActiveWindow() !== popup) windows.activateTopLevel(popup, 1);
+            }
+            moveOver(0, nowhere, entry.pt);
+            return false;
+        }
         if (entry.kind !== "wheel") moveOver(found?.target ?? 0, found?.hit ?? nowhere, entry.pt);
         if (!found) {
             // Over no window the pointer is over the desktop window, whose class cursor is the arrow
