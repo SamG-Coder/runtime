@@ -1,4 +1,4 @@
-// WinWAM probe: every standard WinForms control, one per page load (?control=<Name>). A host gap ends the
+// Win32Web probe: every standard WinForms control, one per page load (?control=<Name>). A host gap ends the
 // whole runtime (a JavaScript error unwinds wasm, which managed code cannot catch), so the gallery runner
 // loads each control separately and records how far it got.
 using System;

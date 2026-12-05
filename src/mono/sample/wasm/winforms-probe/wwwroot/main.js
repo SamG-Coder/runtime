@@ -5,7 +5,7 @@ const log = t => { out.textContent += t + '\n'; };
 const t0 = performance.now();
 
 // The generated Win32 stubs (native/win32) call globalThis.win32Host.call(module, entry, args). It
-// forwards to WinWAM's Win32 hosts (winwam/win32-host, published as ./win32-host/) through win32-adapter.mjs, created
+// forwards to Win32Web's Win32 hosts (win32web/win32-host, published as ./win32-host/) through win32-adapter.mjs, created
 // once the runtime has published its table and memory (native/win32runtime.c, a constructor).
 const calls = [];
 // ?trace=<regex>: host calls whose name matches are logged as they complete (Application.Run never
@@ -44,7 +44,7 @@ try {
     const highDpi = new URLSearchParams(location.search).get('highdpi') ?? '';
     // ?run=0: the probe pumps once (DoEvents) instead of running Application.Run.
     const runLoop = new URLSearchParams(location.search).get('run') ?? '1';
-    await dotnet.withEnvironmentVariable('WINWAM_HIGHDPI', highDpi).withEnvironmentVariable('WINWAM_RUN', runLoop).withEnvironmentVariable('WINWAM_CONTROL', new URLSearchParams(location.search).get('control') ?? '').withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
+    await dotnet.withEnvironmentVariable('WIN32WEB_HIGHDPI', highDpi).withEnvironmentVariable('WIN32WEB_RUN', runLoop).withEnvironmentVariable('WIN32WEB_CONTROL', new URLSearchParams(location.search).get('control') ?? '').withConfig({ forwardConsole: true }).withModuleConfig({ print: log, printErr: t => log('ERR ' + t) }).create();
     log(`[startup] runtime ready after ${Math.round(performance.now() - t0)} ms`);
     const { createWin32Bridge } = await import('./win32-adapter.mjs');
     // The virtual display comes from the page URL: ?width=1280&height=720&dpi=120&style=classic.

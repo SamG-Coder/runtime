@@ -1,4 +1,4 @@
-// WinWAM: user32's scroll bar control, the ScrollBar system class (WinForms' HScrollBar and VScrollBar).
+// Win32Web: user32's scroll bar control, the ScrollBar system class (WinForms' HScrollBar and VScrollBar).
 //
 // Documented behaviour (Microsoft's scroll bar reference) with Wine's geometry (scroll.c); none of it is
 // recorded against a Windows oracle yet (TO RECORD):

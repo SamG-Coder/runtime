@@ -1,4 +1,4 @@
-// WinWAM: user32's list box, the ListBox system class (WinForms' ListBox and CheckedListBox).
+// Win32Web: user32's list box, the ListBox system class (WinForms' ListBox and CheckedListBox).
 //
 // Documented behaviour (Microsoft's list box reference), with the geometry Wine's listbox.c uses; none of
 // it is recorded against a Windows oracle yet (TO RECORD):

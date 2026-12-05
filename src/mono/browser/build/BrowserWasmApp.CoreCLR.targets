@@ -975,7 +975,7 @@
       <!-- Output file -->
       <_EmccLinkStepArgs Include="-o &quot;$(_WasmIntermediateOutputPath)dotnet.native.js&quot;" />
 
-      <!-- WinWAM: JSPI (JavaScript Promise Integration). Main runs through a promising export, so a
+      <!-- Win32Web: JSPI (JavaScript Promise Integration). Main runs through a promising export, so a
            suspending import (EM_ASYNC_JS) can suspend the app's wasm stack until a Promise settles. -->
       <_EmccLinkStepArgs Condition="'$(WasmEnableJSPI)' == 'true'" Include="-sJSPI" />
       <_EmccLinkStepArgs Condition="'$(WasmEnableJSPI)' == 'true'" Include="-sJSPI_EXPORTS=BrowserHost_ExecuteAssembly" />

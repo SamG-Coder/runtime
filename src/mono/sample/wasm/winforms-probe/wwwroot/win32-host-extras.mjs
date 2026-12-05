@@ -1,4 +1,4 @@
-// WinWAM additions to the StandardWasm Win32 hosts, for entry points .NET 12 WinForms reaches that
+// Win32Web additions to the StandardWasm Win32 hosts, for entry points .NET 12 WinForms reaches that
 // the StandardWasm hosts (written against .NET 10 WinForms) do not implement yet. Each wraps the
 // host's own registry entry and handles only what it adds, so everything else keeps the host's
 // behaviour and diagnostics.
@@ -86,7 +86,7 @@ const singleValueParameters = new Map([
 // display: win32-display.mjs's resolved display. windows: the window state, whose process DPI
 // awareness (SetProcessDpiAwarenessContext) decides which DPI the app's metrics are for.
 export function applyHostExtras(registry, memory, { display, windows }) {
-    if (!display) throw Error("WinWAM: applyHostExtras needs the display (win32-display.mjs)");
+    if (!display) throw Error("Win32Web: applyHostExtras needs the display (win32-display.mjs)");
     // What the process sees: the display once it is DPI aware, a virtualized 96-DPI screen before.
     const view = processView(display, () => isProcessDpiAware(windows));
     const metricsDpi = view.dpi, screenSize = view.screenSize;
@@ -95,7 +95,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
     // SM_CXPADDEDBORDER 4; the margin is not 2 x (frame + padded), which would be 16). Not recorded at
     // other DPIs.
     const maxTrack = axis => {
-        if (metricsDpi() !== 96) throw Error(`WinWAM: SM_C${axis ? "Y" : "X"}MAXTRACK is recorded at 96 DPI only, not ${metricsDpi()}`);
+        if (metricsDpi() !== 96) throw Error(`Win32Web: SM_C${axis ? "Y" : "X"}MAXTRACK is recorded at 96 DPI only, not ${metricsDpi()}`);
         return screenSize(axis) + 20;
     };
     const screenMetrics = new Map([
@@ -118,7 +118,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         if (dpi === 96) { try { return getSystemMetrics(state, index); } catch { return metricsByDpi[96][index]; } }
         const table = metricsByDpi[dpi];
         if (!table || !Object.hasOwn(table, index))
-            throw Error(`WinWAM: user32!GetSystemMetrics(${index}) has no recorded value at ${dpi} DPI`);
+            throw Error(`Win32Web: user32!GetSystemMetrics(${index}) has no recorded value at ${dpi} DPI`);
         return table[index];
     };
 
@@ -163,7 +163,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
             for (let i = at >>> 0; view.getUint16(i, true) !== 0; i += 2) text += String.fromCharCode(view.getUint16(i, true)); return text; };
         const names = [read(driver), read(device)].map(name => name.toUpperCase());
         if (!names.some(name => name === "DISPLAY" || name === "\\\\.\\DISPLAY1"))
-            throw Error(`WinWAM: gdi32!CreateDCW for ${JSON.stringify(names)} (not the display) is not implemented`);
+            throw Error(`Win32Web: gdi32!CreateDCW for ${JSON.stringify(names)} (not the display) is not implemented`);
         return registry["gdi32!CreateCompatibleDC"](state, 0);
     };
 
@@ -209,7 +209,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
             }
             if (msg === 0x7f && slot <= 1) return icons[slot];
             if (msg === 0x7f && slot === 2 && (icons[0] !== 0 || icons[1] === 0)) return icons[0];
-            throw Error(`WinWAM: DefWindowProcW(${msg === 0x80 ? "WM_SETICON" : "WM_GETICON"}, ${slot}) is not implemented`);
+            throw Error(`Win32Web: DefWindowProcW(${msg === 0x80 ? "WM_SETICON" : "WM_GETICON"}, ${slot}) is not implemented`);
         }
         if (msg === 0x82) iconSlots.delete(hwnd >>> 0); // WM_NCDESTROY: the window's icon slots go with it
         // WM_SETFONT and WM_GETFONT: DefWindowProc keeps no font (a control that has one handles them
@@ -256,7 +256,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return systemParametersInfo(state, action, parameter, pointer, update);
     };
 
-    // WinRT strings (HSTRING): opaque handles to immutable UTF-16 strings. WinWAM keeps them in a handle
+    // WinRT strings (HSTRING): opaque handles to immutable UTF-16 strings. Win32Web keeps them in a handle
     // table; no WinForms path reads their raw buffer through this host.
     const strings = new Map();
     let nextString = 0x48000000;
@@ -278,7 +278,7 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         return 0;
     };
 
-    // WinRT activation. WinWAM has no WinRT runtime, so every class answers as an unregistered one
+    // WinRT activation. Win32Web has no WinRT runtime, so every class answers as an unregistered one
     // does on Windows (REGDB_E_CLASSNOTREG, null instance). Callers take their documented fallback:
     // .NET 12 WinForms asks for Windows.UI.ViewManagement.UISettings (system colour mode) and falls back
     // to the classic light colours. TO RECORD: compare the resulting colour mode with the reference run.

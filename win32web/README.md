@@ -1,6 +1,6 @@
-# WinWAM (in this .NET 12 runtime fork)
+# Win32Web (in this .NET 12 runtime fork)
 
-WinWAM runs unchanged .NET WinForms applications in the browser on this fork's CoreCLR browser-wasm
+Win32Web runs unchanged .NET WinForms applications in the browser on this fork's CoreCLR browser-wasm
 runtime, with the Win32 surface (user32, gdi32, GDI+, uxtheme, kernel32...) provided by JavaScript hosts.
 The probe app is `src/mono/sample/wasm/winforms-probe`; the plan and results are in D:\WinWAM\README.md.
 
@@ -12,7 +12,7 @@ The Win32 hosts, as JavaScript modules in `win32-host/src/`. The probe publishes
 
 Origin: copied on 2026-12-05 from StandardWasm (SamG-Coder/StandardWasm, commit 89829198 on top of
 the WinForms milestone branch, 513e4db4): `demos/stage-74-executable-entry/` plus `scripts/native-imports.mjs`
-and `demos/stage-73-executable-intake/loader/pe.mjs`. Only the import closure of what WinWAM loads was
+and `demos/stage-73-executable-intake/loader/pe.mjs`. Only the import closure of what Win32Web loads was
 copied (92 files: modules and the recorded Windows data they import). The two cross-folder imports
 were rewritten to `./native-imports.mjs` and `./pe.mjs`. StandardWasm itself is unchanged; from here on
 these hosts are maintained here.
@@ -73,7 +73,7 @@ Also: the browser-drawn frame's undrawn resize margin is transparent on the page
 CSS drop shadow standing in for DWM's, and the page's close button is an invisible target over the
 frame's own close box.
 
-See it: publish the probe, then `node winwam/serve.mjs <publish>/wwwroot 5280` and open
+See it: publish the probe, then `node win32web/serve.mjs <publish>/wwwroot 5280` and open
 `http://localhost:5280/index.html?width=1280&height=720&style=windows11`.
 
 ## The message loop (2026-12-05)

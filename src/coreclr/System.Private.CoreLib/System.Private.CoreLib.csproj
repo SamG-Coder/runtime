@@ -316,7 +316,7 @@
     <Compile Include="$(BclSourcesRoot)\System\Runtime\InteropServices\ObjectiveCMarshal.CoreCLR.cs" />
   </ItemGroup>
 
-  <!-- WinWAM: native entry points for delegates on the browser (Marshal.GetFunctionPointerForDelegate). -->
+  <!-- Win32Web: native entry points for delegates on the browser (Marshal.GetFunctionPointerForDelegate). -->
   <ItemGroup Condition="'$(TargetsBrowser)' == 'true'">
     <Compile Include="$(BclSourcesRoot)\System\Runtime\InteropServices\BrowserDelegateEntrypoints.CoreCLR.cs" />
   </ItemGroup>

@@ -1,4 +1,4 @@
-// WinWAM probe: native code calling a managed delegate through a plain C function pointer, as
+// Win32Web probe: native code calling a managed delegate through a plain C function pointer, as
 // Windows calls a window procedure (WNDPROC). The pointer comes from Marshal.GetFunctionPointerForDelegate.
 #include <stdint.h>
 

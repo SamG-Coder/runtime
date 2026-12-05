@@ -1,4 +1,4 @@
-// WinWAM: maximized and minimized top-level windows. ShowWindow's SW_MAXIMIZE (3), SW_MINIMIZE (6),
+// Win32Web: maximized and minimized top-level windows. ShowWindow's SW_MAXIMIZE (3), SW_MINIMIZE (6),
 // SW_SHOWMINIMIZED (2), SW_SHOWMINNOACTIVE (7) and SW_RESTORE (9); DefWindowProc's WM_SYSCOMMAND
 // SC_MAXIMIZE, SC_MINIMIZE and SC_RESTORE (sent by the caption buttons and a caption double click);
 // IsZoomed/IsIconic (window-show.mjs reads the style bits this sets); and GetWindowPlacement of such a
@@ -83,7 +83,7 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
         const current = style(hwnd);
         if ((current & (minimizeStyle | maximizeStyle)) === 0) return;
         const entry = states.get(hwnd);
-        if (!entry?.normal) throw Error("WinWAM: restoring a window whose normal rectangle was never saved");
+        if (!entry?.normal) throw Error("Win32Web: restoring a window whose normal rectangle was never saved");
         if ((current & minimizeStyle) !== 0 && entry.restoreToMaximized) {
             // Back to maximized: neither state bit is set while WM_GETMINMAXINFO asks for the rectangle.
             windows.setWindowStyle(hwnd, current & ~(minimizeStyle | maximizeStyle));
@@ -109,7 +109,7 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
             ?? (special && (command === 1 || command === 10) ? restore : undefined);
         if (!act) {
             if (special && command !== 5 && command !== 8 && command !== 4)
-                throw Error(`WinWAM: ShowWindow command ${command} on a minimized or maximized window is not implemented`);
+                throw Error(`Win32Web: ShowWindow command ${command} on a minimized or maximized window is not implemented`);
             if (special) return wasVisible ? 24 : 0; // already shown
             return showWindow(state, hwnd, command);
         }
@@ -144,7 +144,7 @@ export function applyWindowStates(registry, memory, windows, { screenSize, metri
             return getWindowPlacement(state, hwnd, pointer);
         const entry = states.get(hwnd);
         const at = pointer >>> 0;
-        if (at === 0 || at + 44 > memory.buffer.byteLength) throw Error("WinWAM: access violation at native address " + at);
+        if (at === 0 || at + 44 > memory.buffer.byteLength) throw Error("Win32Web: access violation at native address " + at);
         const minimized = (style(hwnd) & minimizeStyle) !== 0;
         // WINDOWPLACEMENT { length, flags, showCmd, ptMinPosition, ptMaxPosition, rcNormalPosition }.
         [44, minimized && entry.restoreToMaximized ? 2 : 0, minimized ? 2 : 3, -1, -1, -1, -1, ...entry.normal]

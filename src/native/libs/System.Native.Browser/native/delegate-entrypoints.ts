@@ -1,7 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-// WinWAM: native entry points for delegates (Marshal.GetFunctionPointerForDelegate) on the browser.
+// Win32Web: native entry points for delegates (Marshal.GetFunctionPointerForDelegate) on the browser.
 //
 // Under portable entry points the runtime cannot write an executable UMEntryThunk, so each delegate
 // gets a tiny wasm module instead: one function with the delegate's native wasm signature, added to

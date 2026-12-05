@@ -69,7 +69,7 @@ let nextSystemClassLibrary = 1;
 export function createWin32Host(memory, executablePath, assets = [], windows = createWindowState(),
     errors = { system: 0, pinvoke: 0 }, dynamicLibraries, windowCreationMetrics, win32FileSystem, desktop = false,
     displayCapabilities, onWinEvent, gdi) {
-    let runtimeFiles; // WinWAM: set by useRuntimeFiles
+    let runtimeFiles; // Win32Web: set by useRuntimeFiles
     if (desktop && dynamicLibraries && !dynamicLibraries.hasLibrary("user32.dll")) {
         dynamicLibraries.registerLibrary("user32.dll", new Map([["DefWindowProcW", {
             signature: windowProcedureSignature,
@@ -132,7 +132,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
         systemClasses = createSystemClasses({ memory, windows, mouse: mouseState(windows),
             defWindowProc: createDefaultWindowProcedure(memory, windows), windowPaint: () => paint.imports,
             windowDC: () => displayContexts,
-            // WinWAM: composite controls (ComboBox) create their parts with the host's own CreateWindowExW.
+            // Win32Web: composite controls (ComboBox) create their parts with the host's own CreateWindowExW.
             createWindow: (...args) => createWindowExW(...args) });
         dynamicLibraries.registerLibrary(libraryName, new Map(systemClasses.map(({ name, procedure }) =>
             [name + "WindowProcedure", { signature: windowProcedureSignature, invoke: procedure }])), true);
@@ -154,7 +154,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     function setWindowLong(handle, index, token) {
         // Stage 449: GWLP_HWNDPARENT sets a top-level window's owner (Form.Owner).
         if ((index | 0) === -8) return windows.setOwner(handle, token, setError);
-        // WinWAM: every index but the window procedure is a plain field (window-state setWindowLongValue).
+        // Win32Web: every index but the window procedure is a plain field (window-state setWindowLongValue).
         if ((index | 0) !== -4) return windows.setWindowLongValue(handle, index, token, setError);
         return windows.setWindowProcedure(handle, index, token, procedure => {
             const dispatch = bindProcedure(procedure);
@@ -240,7 +240,7 @@ export function createWin32Host(memory, executablePath, assets = [], windows = c
     return {
         // Lane D2 (decision 0170): connects the launch's native registry (gdi32, user32 DrawTextW,
         // uxtheme) for the system classes' painting. Not a Wasm import.
-        // WinWAM: the app runtime's own files ({ read(path) }, see activation-context.mjs), for a host
+        // Win32Web: the app runtime's own files ({ read(path) }, see activation-context.mjs), for a host
         // with no launch filesystem.
         useRuntimeFiles(files) { runtimeFiles = files; },
         useNativeRegistry(registry) {

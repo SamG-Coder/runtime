@@ -206,7 +206,7 @@ export function createWindowPaint(memory, windows, contexts, setError) {
     }
 
     // Stage 442/445: a resized shown window is invalidated, with an erase request, and so are its
-    // children (WinWAM): a child the old size cut off is uncovered when the window grows, and Windows
+    // children (Win32Web): a child the old size cut off is uncovered when the window grows, and Windows
     // repaints what it uncovers. Without this the uncovered part of a child kept the new surface's
     // black pixels. The whole window and every child is a superset of what Windows exposes (0134).
     windows.setShownWindowInvalidator?.(hwnd => {

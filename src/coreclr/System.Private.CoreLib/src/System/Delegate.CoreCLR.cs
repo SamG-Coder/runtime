@@ -40,7 +40,7 @@ namespace System
         // this stores the multicast count, UnmanagedMarker or target MethodDesc
         private nint _extraData;
 
-        internal bool IsUnmanagedFunctionPtr => _extraData == UnmanagedMarker; // internal for WinWAM browser delegate entry points
+        internal bool IsUnmanagedFunctionPtr => _extraData == UnmanagedMarker; // internal for Win32Web browser delegate entry points
 
         private bool IsClosed => _methodPtrAux == 0;
 

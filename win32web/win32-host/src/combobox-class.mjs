@@ -1,4 +1,4 @@
-// WinWAM: user32's combo box, the ComboBox system class, and its drop-down list, the ComboLBox class
+// Win32Web: user32's combo box, the ComboBox system class, and its drop-down list, the ComboLBox class
 // (WinForms' ComboBox in its DropDown and DropDownList styles).
 //
 // Documented behaviour (Microsoft's combo box reference) with Wine's layout and notification order

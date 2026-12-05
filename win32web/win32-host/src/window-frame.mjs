@@ -183,7 +183,7 @@ export function createWindowFrame(windows) {
         return page;
     }
 
-    // WinWAM: a child window's edges, outermost first, as DrawEdge draws them (documented, TO RECORD
+    // Win32Web: a child window's edges, outermost first, as DrawEdge draws them (documented, TO RECORD
     // against a Windows oracle): WS_BORDER is one pixel of COLOR_WINDOWFRAME; WS_EX_CLIENTEDGE is
     // EDGE_SUNKEN, an outer ring COLOR_BTNSHADOW (top, left) / COLOR_BTNHIGHLIGHT (bottom, right) and an
     // inner ring COLOR_3DDKSHADOW / COLOR_3DLIGHT; WS_EX_STATICEDGE is BDR_SUNKENOUTER, one ring
@@ -330,7 +330,7 @@ export function createWindowFrame(windows) {
                 // A window without a non-client area (no border, frame or scroll bar styles and no
                 // edge extended styles) has nothing to paint.
                 if ((style(hwnd) & 0x00f40000) === 0 && (extendedStyle(hwnd) & 0x00020201) === 0) return 0;
-                // WinWAM: a child window whose non-client area is only edges: WS_BORDER, WS_EX_CLIENTEDGE,
+                // Win32Web: a child window whose non-client area is only edges: WS_BORDER, WS_EX_CLIENTEDGE,
                 // WS_EX_STATICEDGE (the insets Stage 494 records).
                 // Scroll bars (WS_VSCROLL, WS_HSCROLL) are painted after this by window-scrollbars.mjs.
                 if ((style(hwnd) & 0x40000000) !== 0 && (style(hwnd) & 0x00f40000 & ~0x00800000 & ~0x00300000) === 0 &&

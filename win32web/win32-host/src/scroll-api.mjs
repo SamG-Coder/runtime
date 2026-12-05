@@ -1,4 +1,4 @@
-// WinWAM: the user32 scroll bar functions. For SB_CTL (2) the window is a ScrollBar control and each call
+// Win32Web: the user32 scroll bar functions. For SB_CTL (2) the window is a ScrollBar control and each call
 // is its SBM_* message, as Windows routes them; SB_HORZ (0), SB_VERT (1) and SB_BOTH (3) are the window's
 // own scroll bars (window-scrollbars.mjs).
 
@@ -32,7 +32,7 @@ export function createScrollApi(windows, windowBars) {
             : isControl(bar) ? send(hwnd, SBM_ENABLE_ARROWS, arrows, 0) : windowBars.enableScrollBar(state, hwnd >>> 0, bar | 0, arrows),
         "user32!ShowScrollBar": (state, hwnd, bar, show) => {
             if (!valid(state, hwnd)) return 0;
-            if (isControl(bar)) throw Error("WinWAM: user32!ShowScrollBar(SB_CTL) is not implemented");
+            if (isControl(bar)) throw Error("Win32Web: user32!ShowScrollBar(SB_CTL) is not implemented");
             return windowBars.showScrollBar(state, hwnd >>> 0, bar | 0, show);
         },
     };

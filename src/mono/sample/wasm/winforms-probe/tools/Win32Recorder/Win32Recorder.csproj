@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Records Windows reference values for WinWAM's Win32 host (no window is created). Run on the
+  <!-- Records Windows reference values for Win32Web's Win32 host (no window is created). Run on the
        reference machine; output is JSON for wwwroot/win32-reference.json. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

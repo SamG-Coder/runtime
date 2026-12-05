@@ -2,6 +2,6 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_OLEACC_dll_0, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("OLEACC.dll", "CreateStdAccessibleObject", [a0, a1, a2, a3]); });
-int32_t WinWAM_OLEACC_DLL_CreateStdAccessibleObject(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_OLEACC_dll_0(a0, a1, a2, a3); }
+int32_t Win32Web_OLEACC_DLL_CreateStdAccessibleObject(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_OLEACC_dll_0(a0, a1, a2, a3); }
 EM_JS(int32_t, h_OLEACC_dll_1, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("OLEACC.dll", "LresultFromObject", [a0, a1, a2]); });
-int32_t WinWAM_OLEACC_DLL_LresultFromObject(int32_t a0, int32_t a1, int32_t a2) { return h_OLEACC_dll_1(a0, a1, a2); }
+int32_t Win32Web_OLEACC_DLL_LresultFromObject(int32_t a0, int32_t a1, int32_t a2) { return h_OLEACC_dll_1(a0, a1, a2); }

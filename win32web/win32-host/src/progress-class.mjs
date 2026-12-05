@@ -1,4 +1,4 @@
-// WinWAM: comctl32 v6's progress bar, the msctls_progress32 system class (WinForms' ProgressBar).
+// Win32Web: comctl32 v6's progress bar, the msctls_progress32 system class (WinForms' ProgressBar).
 //
 // Documented behaviour (Microsoft's progress bar reference; not yet recorded against a Windows oracle,
 // so marked TO RECORD):

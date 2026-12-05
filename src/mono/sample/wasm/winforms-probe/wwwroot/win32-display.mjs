@@ -1,4 +1,4 @@
-// The virtual display a WinWAM host presents to the app: chosen by the embedding page, not taken from
+// The virtual display a Win32Web host presents to the app: chosen by the embedding page, not taken from
 // the browser. The app sees one monitor of `width` x `height` device pixels at `dpi`, drawn in `style`.
 //
 // - width, height: the screen in device pixels (SM_CXSCREEN/SM_CYSCREEN for a DPI-aware process,
@@ -22,13 +22,13 @@ const bitsPixel = 12, planes = 14, horizontalResolution = 8, verticalResolution 
 export function resolveDisplay({ width = 1920, height = 1080, dpi = 96, style = "windows11" } = {}) {
     const size = (name, value) => {
         if (!Number.isInteger(value) || value < 320 || value > 16384)
-            throw RangeError(`WinWAM display: ${name} must be an integer from 320 to 16384 device pixels, not ${value}`);
+            throw RangeError(`Win32Web display: ${name} must be an integer from 320 to 16384 device pixels, not ${value}`);
         return value;
     };
     if (!recordedDpis.includes(dpi))
-        throw RangeError(`WinWAM display: dpi ${dpi} has no recorded Windows metrics; use one of ${recordedDpis.join(", ")}`);
+        throw RangeError(`Win32Web display: dpi ${dpi} has no recorded Windows metrics; use one of ${recordedDpis.join(", ")}`);
     if (!styles.includes(style))
-        throw RangeError(`WinWAM display: style must be one of ${styles.join(", ")}, not ${JSON.stringify(style)}`);
+        throw RangeError(`Win32Web display: style must be one of ${styles.join(", ")}, not ${JSON.stringify(style)}`);
     width = size("width", width);
     height = size("height", height);
     return Object.freeze({ width, height, dpi, style });
@@ -43,7 +43,7 @@ export function processView(display, isAware) {
     const size = axis => {
         const pixels = axis === 0 ? display.width : display.height;
         if ((pixels * 96) % dpi() !== 0)
-            throw Error(`WinWAM: a DPI-unaware process on a ${display.width}x${display.height} screen at ${display.dpi} DPI ` +
+            throw Error(`Win32Web: a DPI-unaware process on a ${display.width}x${display.height} screen at ${display.dpi} DPI ` +
                 "has a fractional virtualized screen size; Windows' rounding of it is not recorded");
         return pixels * 96 / dpi();
     };
@@ -68,7 +68,7 @@ export function displayOptionsFromQuery(search) {
     for (const name of ["width", "height", "dpi"]) {
         if (!query.has(name)) continue;
         const text = query.get(name);
-        if (!/^\d+$/.test(text)) throw RangeError(`WinWAM display: ${name}=${text} is not a whole number`);
+        if (!/^\d+$/.test(text)) throw RangeError(`Win32Web display: ${name}=${text} is not a whole number`);
         options[name] = Number(text);
     }
     if (query.has("style")) options.style = query.get("style");

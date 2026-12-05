@@ -1,4 +1,4 @@
-// Serves a published WinWAM app folder (its wwwroot) for a browser, with the cross-origin isolation
+// Serves a published Win32Web app folder (its wwwroot) for a browser, with the cross-origin isolation
 // headers the .NET browser runtime expects. Usage: node serve.mjs <wwwroot> [port]
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -23,4 +23,4 @@ http.createServer(async (request, response) => {
         response.writeHead(404);
         response.end();
     }
-}).listen(+port, '127.0.0.1', () => console.log(`WinWAM: serving ${base} on http://localhost:${port}/`));
+}).listen(+port, '127.0.0.1', () => console.log(`Win32Web: serving ${base} on http://localhost:${port}/`));

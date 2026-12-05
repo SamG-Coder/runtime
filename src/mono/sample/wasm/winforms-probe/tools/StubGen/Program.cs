@@ -20,7 +20,7 @@ using System.Text;
 // their stubs are JSPI suspending imports (EM_ASYNC_JS) calling win32Host.callSuspending, which may
 // return a Promise; the app must then link with -sJSPI and run Main through a promising export.
 // Entries named with --native=USER32!DispatchMessageW,... get no generated stub: hand-written C defines
-// their WinWAM_ symbols (the window-procedure calls that must run from wasm; see win32-direct-calls.c).
+// their Win32Web_ symbols (the window-procedure calls that must run from wasm; see win32-direct-calls.c).
 // They stay in win32.pinvokes.txt.
 // Usage: StubGen <outDir> [--suspending=MODULE!Entry,...] [--native=MODULE!Entry,...] <assembly.dll>...
 static class Program
@@ -203,7 +203,7 @@ static class Program
 
     static string CType(string t) => t switch { "void" => "void", "i64" => "int64_t", "f32" => "float", "f64" => "double", _ => "int32_t" };
     static string CsType(string t) => t switch { "void" => "void", "i64" => "long", "f32" => "float", "f64" => "double", _ => "int" };
-    static string Symbol(string module, string entry) => "WinWAM_" + Ident(module.ToUpperInvariant()) + "_" + entry;
+    static string Symbol(string module, string entry) => "Win32Web_" + Ident(module.ToUpperInvariant()) + "_" + entry;
     static string Ident(string module) => new(module.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
 
     // The wasm32 size and alignment of a value type, from metadata: primitives by their size, pointers

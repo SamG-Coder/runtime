@@ -2,6 +2,6 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_wtsapi32_dll_0, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("wtsapi32.dll", "WTSRegisterSessionNotification", [a0, a1]); });
-int32_t WinWAM_WTSAPI32_DLL_WTSRegisterSessionNotification(int32_t a0, int32_t a1) { return h_wtsapi32_dll_0(a0, a1); }
+int32_t Win32Web_WTSAPI32_DLL_WTSRegisterSessionNotification(int32_t a0, int32_t a1) { return h_wtsapi32_dll_0(a0, a1); }
 EM_JS(int32_t, h_wtsapi32_dll_1, (int32_t a0), { return globalThis.win32Host.call("wtsapi32.dll", "WTSUnRegisterSessionNotification", [a0]); });
-int32_t WinWAM_WTSAPI32_DLL_WTSUnRegisterSessionNotification(int32_t a0) { return h_wtsapi32_dll_1(a0); }
+int32_t Win32Web_WTSAPI32_DLL_WTSUnRegisterSessionNotification(int32_t a0) { return h_wtsapi32_dll_1(a0); }

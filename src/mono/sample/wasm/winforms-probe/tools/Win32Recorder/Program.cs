@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
-// Reference values for WinWAM's Win32 host, recorded on Windows (no window is created).
+// Reference values for Win32Web's Win32 host, recorded on Windows (no window is created).
 static unsafe class Program
 {
     [DllImport("user32.dll", SetLastError = true)] static extern int SystemParametersInfoW(uint action, uint param, void* pv, uint winIni);

@@ -78,7 +78,7 @@ export function createWindowGeometry(windows) {
     // Stage 494: hidden children with WS_BORDER, WS_EX_CLIENTEDGE or WS_EX_STATICEDGE (edgeInset).
     // Stage 632: SetWindowPos may size a visible child in place (visibleChild), as WinForms' AutoSize labels do.
     function requireSupported(entry, hwnd, visibleChild = false) {
-        // WinWAM: for a child only WS_CAPTION, WS_SYSMENU and WS_THICKFRAME make a frame; 0x00020000 and 0x00010000
+        // Win32Web: for a child only WS_CAPTION, WS_SYSMENU and WS_THICKFRAME make a frame; 0x00020000 and 0x00010000
         // are WS_GROUP and WS_TABSTOP on a child, not the minimize and maximize boxes.
         if (isChild(hwnd) && ((!visibleChild && windows.isWindowVisible(hwnd)) || (style(hwnd) & childFrameStyles & ~0x00800000) !== 0 ||
             (extendedStyle(hwnd) & dialogModalFrame) !== 0))
@@ -103,7 +103,7 @@ export function createWindowGeometry(windows) {
         requireSupported("SetWindowPos", hwnd, true);
         if ((flags & ~supportedFlags) !== 0) throw diagnostic("SetWindowPos", "with flags 0x" + flags.toString(16));
         // Stage 494: a child restacks among its siblings: HWND_TOP, HWND_BOTTOM or after a sibling.
-        // WinWAM: a top-level window restacks in the tracked z-order: HWND_TOP, HWND_BOTTOM or after another
+        // Win32Web: a top-level window restacks in the tracked z-order: HWND_TOP, HWND_BOTTOM or after another
         // top-level window; HWND_TOPMOST and HWND_NOTOPMOST (the topmost band) are not implemented.
         if ((flags & noZOrder) === 0 && !isChild(hwnd)) {
             const target = after >>> 0;

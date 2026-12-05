@@ -50,7 +50,7 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         const { canvas } = entry;
         if (canvas.width !== frame.width || canvas.height !== frame.height) { canvas.width = frame.width; canvas.height = frame.height; }
         // 0x00RRGGBB little-endian words are bytes B, G, R, 0; ImageData wants R, G, B, A, which read as a
-        // little-endian word is 0xAABBGGRR. One word at a time (WinWAM: the byte loop was the largest
+        // little-endian word is 0xAABBGGRR. One word at a time (Win32Web: the byte loop was the largest
         // cost of a live resize), reusing the ImageData while the size holds.
         const source = new Uint32Array(frame.pixels, 0, frame.width * frame.height);
         if (entry.image?.width !== frame.width || entry.image?.height !== frame.height)

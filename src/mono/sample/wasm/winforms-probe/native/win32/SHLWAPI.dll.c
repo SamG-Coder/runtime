@@ -2,4 +2,4 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_SHLWAPI_dll_0, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("SHLWAPI.dll", "SHAutoComplete", [a0, a1]); });
-int32_t WinWAM_SHLWAPI_DLL_SHAutoComplete(int32_t a0, int32_t a1) { return h_SHLWAPI_dll_0(a0, a1); }
+int32_t Win32Web_SHLWAPI_DLL_SHAutoComplete(int32_t a0, int32_t a1) { return h_SHLWAPI_dll_0(a0, a1); }

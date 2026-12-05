@@ -488,7 +488,7 @@ namespace Microsoft.Win32
                 }
                 catch (PlatformNotSupportedException)
                 {
-                    // WinWAM: a runtime without threads (single-threaded browser WebAssembly). The window
+                    // Win32Web: a runtime without threads (single-threaded browser WebAssembly). The window
                     // is created on the calling thread instead, the app's UI thread, whose own message loop
                     // (Application.Run, DoEvents) pumps its messages; the events then fire on that thread.
                     // There is no pumping thread to shut down, so OnShutdown runs only at process exit.

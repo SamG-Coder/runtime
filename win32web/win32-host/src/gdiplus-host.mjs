@@ -645,7 +645,7 @@ export function createGdiplusHost({ gdi, windowDC, iconImage, callbacks, extensi
             if (!region) return InvalidParameter;
             return setClip(graphics, transformRegion(region.shape, deviceMatrix(graphics)), mode);
         }),
-        // WinWAM: GdipIsVisibleRect(I): whether any device pixel the world rectangle covers is inside the
+        // Win32Web: GdipIsVisibleRect(I): whether any device pixel the world rectangle covers is inside the
         // visible clip (the DC's clip and the Graphics' own), tested per pixel with the same rule as drawing.
         GdipIsVisibleRect: withGraphics("GdipIsVisibleRect", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x, y, width, height, out)),
         GdipIsVisibleRectI: withGraphics("GdipIsVisibleRectI", (state, graphics, x, y, width, height, out) => isVisibleRect(state, graphics, x | 0, y | 0, width | 0, height | 0, out)),

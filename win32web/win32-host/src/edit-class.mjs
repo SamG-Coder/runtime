@@ -139,7 +139,7 @@ export function createEditClass(context) {
     function formatRect(hwnd, lineHeight) {
         const [width, height] = clientSize(hwnd);
         if ((exStyle(hwnd) & WS_EX_CLIENTEDGE) === 0) {
-            // WinWAM, TO RECORD: Wine's EDIT_SetRectNP, which agrees with the client-edge case Stage 521
+            // Win32Web, TO RECORD: Wine's EDIT_SetRectNP, which agrees with the client-edge case Stage 521
             // records below. With WS_BORDER (drawn by the edit) the rectangle comes in SM_CXBORDER + 1
             // on each side, and vertically by SM_CYBORDER + 1 when a line still fits; with no border it is
             // the whole client area (NumericUpDown's inner edit).

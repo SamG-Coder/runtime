@@ -2,6 +2,6 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_ADVAPI32_dll_0, (int32_t a0), { return globalThis.win32Host.call("ADVAPI32.dll", "RegCloseKey", [a0]); });
-int32_t WinWAM_ADVAPI32_DLL_RegCloseKey(int32_t a0) { return h_ADVAPI32_dll_0(a0); }
+int32_t Win32Web_ADVAPI32_DLL_RegCloseKey(int32_t a0) { return h_ADVAPI32_dll_0(a0); }
 EM_JS(int32_t, h_ADVAPI32_dll_1, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6), { return globalThis.win32Host.call("ADVAPI32.dll", "RegLoadMUIStringW", [a0, a1, a2, a3, a4, a5, a6]); });
-int32_t WinWAM_ADVAPI32_DLL_RegLoadMUIStringW(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6) { return h_ADVAPI32_dll_1(a0, a1, a2, a3, a4, a5, a6); }
+int32_t Win32Web_ADVAPI32_DLL_RegLoadMUIStringW(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6) { return h_ADVAPI32_dll_1(a0, a1, a2, a3, a4, a5, a6); }

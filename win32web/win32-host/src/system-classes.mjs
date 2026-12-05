@@ -671,16 +671,16 @@ export function createSystemClasses({ memory, windows, defWindowProc: basicDefau
         // Lane C3, decision 0167 (Stage 521).
         createEditClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, windowDC, drawBuffered, cursor: systemCursorHandle(32513) }),
-        // WinWAM: comctl32's progress bar (progress-class.mjs).
+        // Win32Web: comctl32's progress bar (progress-class.mjs).
         createProgressClass({ windows, call, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             style, clientSize, cursor: arrow }),
-        // WinWAM: user32's list box (listbox-class.mjs).
+        // Win32Web: user32's list box (listbox-class.mjs).
         createListBoxClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, cursor: arrow }),
-        // WinWAM: user32's scroll bar control (scrollbar-class.mjs).
+        // Win32Web: user32's scroll bar control (scrollbar-class.mjs).
         createScrollBarClass({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, style, clientSize, systemMetric, cursor: arrow }),
-        // WinWAM: user32's combo box and its drop-down list (combobox-class.mjs).
+        // Win32Web: user32's combo box and its drop-down list (combobox-class.mjs).
         ...createComboBoxClasses({ windows, call, send, withFrame, view, writeString, writeRect, fail, defWindowProc, paintWindow,
             parentOf, idOf, style, clientSize, systemMetric, createWindow, cursor: arrow })
     ];

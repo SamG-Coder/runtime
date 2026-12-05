@@ -2,4 +2,4 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_POWRPROF_dll_0, (int32_t a0, int32_t a1, int32_t a2), { return globalThis.win32Host.call("POWRPROF.dll", "SetSuspendState", [a0, a1, a2]); });
-int32_t WinWAM_POWRPROF_DLL_SetSuspendState(int32_t a0, int32_t a1, int32_t a2) { return h_POWRPROF_dll_0(a0, a1, a2); }
+int32_t Win32Web_POWRPROF_DLL_SetSuspendState(int32_t a0, int32_t a1, int32_t a2) { return h_POWRPROF_dll_0(a0, a1, a2); }

@@ -1072,7 +1072,7 @@ namespace System.Runtime.InteropServices
         internal static Delegate GetDelegateForFunctionPointerInternal(IntPtr ptr, RuntimeType t)
         {
 #if TARGET_BROWSER
-            // WinWAM: a browser delegate entry point maps back to its delegate, as a UMEntryThunk does.
+            // Win32Web: a browser delegate entry point maps back to its delegate, as a UMEntryThunk does.
             if (BrowserDelegateEntrypoints.TryGetDelegate(ptr, t) is Delegate original)
                 return original;
 #endif
@@ -1088,7 +1088,7 @@ namespace System.Runtime.InteropServices
         internal static IntPtr GetFunctionPointerForDelegateInternal(Delegate d)
         {
 #if TARGET_BROWSER
-            // WinWAM: the VM cannot allocate an executable UMEntryThunk under portable entry points,
+            // Win32Web: the VM cannot allocate an executable UMEntryThunk under portable entry points,
             // so the browser host instantiates a wasm entry point for the delegate. A delegate created
             // from a native function pointer still returns that pointer (the VM path below).
             if (!d.IsUnmanagedFunctionPtr)

@@ -22,7 +22,7 @@ EM_JS(int32_t, win32_call_target, (const char* entry, const int32_t* args, int32
 });
 
 // MSG on wasm32: hwnd, message, wParam, lParam, time, pt (x, y), lPrivate.
-int32_t WinWAM_USER32_DLL_DispatchMessageW(const int32_t* msg)
+int32_t Win32Web_USER32_DLL_DispatchMessageW(const int32_t* msg)
 {
     int32_t args[1] = { (int32_t)(intptr_t)msg };
     int32_t result = 0;
@@ -30,7 +30,7 @@ int32_t WinWAM_USER32_DLL_DispatchMessageW(const int32_t* msg)
     return target ? ((WindowProcedure)(intptr_t)target)(msg[0], msg[1], msg[2], msg[3]) : result;
 }
 
-int32_t WinWAM_USER32_DLL_SendMessageW(int32_t hwnd, int32_t message, int32_t wparam, int32_t lparam)
+int32_t Win32Web_USER32_DLL_SendMessageW(int32_t hwnd, int32_t message, int32_t wparam, int32_t lparam)
 {
     int32_t args[4] = { hwnd, message, wparam, lparam };
     int32_t result = 0;
@@ -38,7 +38,7 @@ int32_t WinWAM_USER32_DLL_SendMessageW(int32_t hwnd, int32_t message, int32_t wp
     return target ? ((WindowProcedure)(intptr_t)target)(hwnd, message, wparam, lparam) : result;
 }
 
-int32_t WinWAM_USER32_DLL_CallWindowProcW(int32_t procedure, int32_t hwnd, int32_t message, int32_t wparam, int32_t lparam)
+int32_t Win32Web_USER32_DLL_CallWindowProcW(int32_t procedure, int32_t hwnd, int32_t message, int32_t wparam, int32_t lparam)
 {
     int32_t args[5] = { procedure, hwnd, message, wparam, lparam };
     int32_t result = 0;

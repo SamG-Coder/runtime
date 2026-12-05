@@ -156,7 +156,7 @@ function createMouseState(windows) {
 
     // The window under a screen point and its hit code, or null. Sends WM_NCHITTEST.
     function hitTest(x, y) {
-        // WinWAM: the topmost visible top-level window under the point, from the tracked z-order.
+        // Win32Web: the topmost visible top-level window under the point, from the tracked z-order.
         const order = windows.zOrder();
         const tops = windows.topLevelWindows().filter(hwnd => windows.isWindowVisible(hwnd) && contains(geometry(hwnd).outer, x, y))
             .sort((a, b) => order.indexOf(a) - order.indexOf(b));
@@ -201,7 +201,7 @@ function createMouseState(windows) {
         const captured = getCapture();
         let found = captured ? { target: captured, hit: client } : hitTest(x, y);
         if (found?.disabled) {
-            // WinWAM (documented, TO RECORD): over a disabled window the pointer is the arrow and a click
+            // Win32Web (documented, TO RECORD): over a disabled window the pointer is the arrow and a click
             // goes nowhere; a button press on it activates the window's enabled, visible owned popup (the
             // modal dialog), as Windows brings the dialog forward (it also flashes it and beeps; not modelled).
             const owner = found.disabled;
@@ -334,7 +334,7 @@ function createMouseState(windows) {
         if (size) {
             // The track limits as Windows proposes them (SM_CXMINTRACK, the virtual screen), then
             // whatever the window procedure sets.
-            // WinWAM: the screen is the launch's display (GetDeviceCaps HORZRES/VERTRES), not the browser's;
+            // Win32Web: the screen is the launch's display (GetDeviceCaps HORZRES/VERTRES), not the browser's;
             // the maximum track size is that screen plus 20 (recorded SM_CXMAXTRACK at 96 DPI).
             const caps = windows.displayCapabilities?.();
             const width = caps?.[8] ?? (globalThis.screen?.width || 1024), height = caps?.[10] ?? (globalThis.screen?.height || 768);
@@ -366,7 +366,7 @@ function createMouseState(windows) {
             return false;
         }
         if (loop.mode === "custom") {
-            // WinWAM: a loop owned by another host module (window scroll bars): it gets the moves and the
+            // Win32Web: a loop owned by another host module (window scroll bars): it gets the moves and the
             // release; capture ends with the release.
             const current = loop;
             if (entry.kind === "move") current.handlers.move?.(entry.pt);
@@ -671,7 +671,7 @@ function createMouseState(windows) {
         }
         if (!contains(outer, x, y)) return nowhere;
         if (contains(clientRect, x, y)) return client;
-        // WinWAM (documented, TO RECORD): a child window whose non-client area is only edges (WS_BORDER,
+        // Win32Web (documented, TO RECORD): a child window whose non-client area is only edges (WS_BORDER,
         // WS_EX_CLIENTEDGE, WS_EX_STATICEDGE) answers HTBORDER (18) there; scroll bars are answered before
         // this by window-scrollbars.mjs.
         if ((windowStyle & 0x40000000) !== 0 && (windowStyle & nonClientStyles & ~0x00800000) === 0 &&
@@ -690,7 +690,7 @@ function createMouseState(windows) {
         useSetWindowPosition(fn) { setPosition = fn; },
         setStrictModalLoops(strict) { strictLoops = strict === true; },
         inModalLoop: () => loop !== null,
-        // WinWAM: a modal mouse loop driven by handlers { move([x, y]), up([x, y]) } in screen coordinates,
+        // Win32Web: a modal mouse loop driven by handlers { move([x, y]), up([x, y]) } in screen coordinates,
         // with the mouse captured to hwnd until the left button comes up (window scroll bars).
         beginCustomLoop(hwnd, handlers) {
             setCapture({ system: 0 }, hwnd >>> 0);
@@ -767,7 +767,7 @@ export function createMouseInput(windows) {
     }
     // The cursor stays on the screen, as on Windows: each axis is clamped to [0, size - 1] on its own
     // (recorded: SetCursorPos(-500, -500) reads back (0, 0), (w + 500, h + 500) reads back (w - 1, h - 1),
-    // (-200, h + 300) reads back (0, h - 1); WinWAM tools/Win32Recorder/recorded-cursor.json). So a drag
+    // (-200, h + 300) reads back (0, h - 1); Win32Web tools/Win32Recorder/recorded-cursor.json). So a drag
     // past the edge of the page, while the guest holds capture, reports the edge pixel. The screen is
     // GetDeviceCaps HORZRES/VERTRES of the display the launch supplies; without one (no screen size),
     // coordinates pass unchanged.
@@ -818,7 +818,7 @@ export function createMouseInput(windows) {
 
 // Feeds a DOM element's pointer and wheel events to the guest and shows the guest's cursor on it.
 // The element's top-left corner is the screen point origin (default 0, 0); one CSS pixel is
-// scale() guest pixels (default 1; WinWAM: dpi / 96 for a DPI-aware app on a high-DPI display). Browser defaults (the context menu, page scrolling) are suppressed. While the guest
+// scale() guest pixels (default 1; Win32Web: dpi / 96 for a DPI-aware app on a high-DPI display). Browser defaults (the context menu, page scrolling) are suppressed. While the guest
 // holds capture, the element holds the browser's pointer capture, so a drag that leaves the page
 // keeps reporting to the capture window, as on Windows.
 export function attachMouseInput(element, windows, { origin = [0, 0], scale = () => 1, onUnsupported = error => { throw error; } } = {}) {
@@ -833,7 +833,7 @@ export function attachMouseInput(element, windows, { origin = [0, 0], scale = ()
                 timeStamp: event.timeStamp, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode });
             if (event.type === "wheel") event.preventDefault();
             // The element holds the browser's pointer capture while the guest holds capture, and from a
-            // button press to its release (WinWAM): Windows' move and size loops track the mouse until the
+            // button press to its release (Win32Web): Windows' move and size loops track the mouse until the
             // button comes up, even off the window, and so must the page (the coordinates are clamped to
             // the screen). Without it a release outside the page was lost and the loop's cursor stayed.
             if (event.pointerId !== undefined && event.type !== "pointerleave") {

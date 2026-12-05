@@ -24,10 +24,10 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
 {
     ("BUTTON", new[] { (1, 6), (2, 8), (3, 20), (4, 2) }),
     ("EDIT", new[] { (1, 6), (6, 4) }),
-    // WinWAM: STATUS, SP_PANE (1), SP_GRIPPERPANE (2) and SP_GRIPPER (3), stateless: the size grip a sizable
+    // Win32Web: STATUS, SP_PANE (1), SP_GRIPPERPANE (2) and SP_GRIPPER (3), stateless: the size grip a sizable
     // form draws (SizeGripStyle.Auto shows it on a modal dialog).
     ("STATUS", new[] { (1, 0), (2, 0), (3, 0) }),
-    // WinWAM: the common-control classes WinForms draws or wraps, with their parts and highest states from
+    // Win32Web: the common-control classes WinForms draws or wraps, with their parts and highest states from
     // vsstyle.h (SPNP_*, HP_*, TP_*, TABP_*, PP_*, TKP_*, SBP_*, CP_*, TVP_*).
     ("SPIN", new[] { (1, 4), (2, 4), (3, 4), (4, 4) }),
     ("HEADER", new[] { (1, 9), (2, 3), (3, 3), (4, 2), (5, 3), (6, 3), (7, 2) }),
@@ -39,14 +39,14 @@ var classes = new (string Name, (int Part, int States)[] Parts)[]
     ("COMBOBOX", new[] { (1, 4), (2, 0), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4) }),
     ("TREEVIEW", new[] { (1, 6), (2, 2), (3, 0), (4, 2) }),
 };
-// WinWAM: parts whose drawing the model cannot reproduce, recorded as rendered at the sizes the controls draw
+// Win32Web: parts whose drawing the model cannot reproduce, recorded as rendered at the sizes the controls draw
 // them at: the scroll-bar arrows and size box at SM_CXVSCROLL x SM_CYVSCROLL (17 x 17 at 96 DPI).
 var RenderedSizes = new Dictionary<(string, int), (int, int)[]>
 {
     [("SCROLLBAR", 1)] = new[] { (17, 17) },
     [("SCROLLBAR", 10)] = new[] { (17, 17) },
 };
-// WinWAM: classes added below each need their documented parts and states (vsstyle.h): automatic
+// Win32Web: classes added below each need their documented parts and states (vsstyle.h): automatic
 // discovery is unreliable (IsThemePartDefined answers FALSE for states that inherit from their part,
 // and TRUE for every part number of some classes).
 Model.Relaxed = new HashSet<string> { "SPIN", "HEADER", "TOOLBAR", "TAB", "PROGRESS", "TRACKBAR", "SCROLLBAR", "COMBOBOX", "TREEVIEW" };
@@ -92,7 +92,7 @@ foreach (var (name, parts) in classes)
             // radio buttons) answer property 3 with the image for the DC's DPI, 96 here.
             IntPtr bitmap = IntPtr.Zero;
             int imageProperty = 0;
-            // WinWAM (measured with GetThemeBitmap over property ids): an image-glyph part (GLYPHTYPE 1) keeps
+            // Win32Web (measured with GetThemeBitmap over property ids): an image-glyph part (GLYPHTYPE 1) keeps
             // its background under 2 and, when its images are DPI-selected (IMAGESELECTTYPE 2), its 96-DPI
             // glyph under 3 (120 and 144 DPI under 4 and 5). A DPI-selected part without a glyph draws its
             // 96-DPI image, 3, even when 2 also answers (HEADER's sort arrow).
@@ -113,7 +113,7 @@ foreach (var (name, parts) in classes)
                 record["image"] = image.Index;
                 record["imageProperty"] = imageProperty;
             }
-            // WinWAM: an image glyph (GLYPHTYPE 1) drawn over the background: TMT_GLYPHDIBDATA (8).
+            // Win32Web: an image glyph (GLYPHTYPE 1) drawn over the background: TMT_GLYPHDIBDATA (8).
             // A size-selected glyph (IMAGESELECTTYPE 1) keeps its candidates under 3, 4, 5...: all are recorded
             // ("glyphs", smallest first) and the model picks one per rectangle.
             bool sizeSelected = Native.GetThemeEnumValue(theme, part, state, 4013, out int selectBySize) == 0 && selectBySize == 1;
@@ -154,7 +154,7 @@ foreach (var (name, parts) in classes)
                      catch (Exception e)
                      {
                          record["modelMismatch"] = e.Message;
-                         // WinWAM: a part the model cannot reproduce is recorded as drawn at the sizes it is used at
+                         // Win32Web: a part the model cannot reproduce is recorded as drawn at the sizes it is used at
                          // ("rendered": "<w>x<h>" -> image), over a fully transparent bitmap, which leaves uxtheme's
                          // premultiplied result exactly; the host draws it only at those sizes.
                          if (RenderedSizes.TryGetValue((name, part), out var renderSizes))
@@ -199,7 +199,7 @@ foreach (int dpi in new[] { 144 })
         foreach (var (part, states) in parts)
         {
             if (Native.GetThemeEnumValue(theme, part, 0, 4013, out int select) != 0 || select != 2) continue;
-            if (Model.Relaxed.Contains(name)) continue; // WinWAM: 96-DPI records only for discovered classes, for now
+            if (Model.Relaxed.Contains(name)) continue; // Win32Web: 96-DPI records only for discovered classes, for now
             var stateRecords = new Dictionary<string, object>();
             var baseStates = (Dictionary<string, object>)((Dictionary<string, object>)classRecords[name])[part.ToString()];
             for (int state = 1; state <= states; state++)
@@ -264,7 +264,7 @@ static byte[] Deflate(byte[] data)
 
 static class Model
 {
-    // WinWAM: the classes added for the common controls (see Program's list).
+    // Win32Web: the classes added for the common controls (see Program's list).
     public static HashSet<string> Relaxed = new();
     // Checks the nine-grid model for stretchable image backgrounds (BGTYPE imagefile, SIZINGTYPE
     // stretch, vertical layout): DrawThemeBackground must equal it at every probed size.
@@ -281,7 +281,7 @@ static class Model
         int sizingType = Get(properties, 4004);
         int[] sizing = properties.TryGetValue("3601", out object? m) ? (int[])m : new[] { 0, 0, 0, 0 };
         bool borderOnly = Get(properties, 2203) == 1;
-        // WinWAM: a size-selected glyph part is checked at the sizes it is drawn at, recorded in "checkedSizes"
+        // Win32Web: a size-selected glyph part is checked at the sizes it is drawn at, recorded in "checkedSizes"
         // (scroll-bar arrows: SM_CXVSCROLL x SM_CYVSCROLL, 17 x 17 at 96 DPI); the host draws it only there.
         var sizes = record.ContainsKey("glyphs") ? new[] { (17, 17) }
             : new[] { (75, 23), (40, 30), (image.Width, subHeight), (120, 60), (17, 13), (14, 16), (10, 10), (8, 5), (11, 9), (5, 4), (3, 2) };
@@ -294,12 +294,12 @@ static class Model
                 // Neither is an EDIT part smaller than its margins: uxtheme draws those differently from
                 // BUTTON's, and the host's EDIT class raises an error for them (decision 0167).
                 if ((name == "EDIT" || Relaxed.Contains(name)) && (width < sizing[0] + sizing[1] || height < sizing[2] + sizing[3])) continue;
-                // WinWAM: nor, for the added classes, a true-size image larger than the rectangle (uxtheme
+                // Win32Web: nor, for the added classes, a true-size image larger than the rectangle (uxtheme
                 // shrinks it with a rule the host does not model; the host refuses it).
                 if (Relaxed.Contains(name) && sizingType == 0 && (width < image.Width || height < subHeight)) continue;
                 target.Fill(background);
                 int[] drawn = target.DrawBackground(theme, part, state, 3, 4, width, height);
-                // WinWAM: the glyph, at its own size, centred (HALIGN/VALIGN centre, the default) in the part's
+                // Win32Web: the glyph, at its own size, centred (HALIGN/VALIGN centre, the default) in the part's
                 // rectangle less its CONTENTMARGINS (3602), one sub-image per state like the background.
                 ((int Index, int Width, int Height, int[] Pixels), int, int, int, int)? glyph = null;
                 object? glyphRecord = null;
@@ -377,7 +377,7 @@ static class Model
             }
     }
 
-    // WinWAM: BGTYPE borderfill (1) with a solid fill (FILLTYPE 0), a rectangular border (BORDERTYPE 0) and square corners: BORDERSIZE pixels of BORDERCOLOR
+    // Win32Web: BGTYPE borderfill (1) with a solid fill (FILLTYPE 0), a rectangular border (BORDERTYPE 0) and square corners: BORDERSIZE pixels of BORDERCOLOR
     // inside the rectangle's edge, the rest FILLCOLOR (unless BORDERONLY), each as a GDI fill writes it
     // (alpha 0); outside the rectangle nothing changes. Anything else about such a part throws.
     static void CheckBorderFill(Target target, IntPtr theme, string name, int part, int state, Dictionary<string, object> properties)

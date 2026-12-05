@@ -252,7 +252,7 @@ export function createWindowState() {
         return true;
     }
 
-    // WinWAM (documented, TO RECORD): the window that takes activation when the active window's tree
+    // Win32Web (documented, TO RECORD): the window that takes activation when the active window's tree
     // (handle) goes away: its owner when that is visible and enabled, else the topmost other visible,
     // enabled top-level window; 0 when there is none.
     function successor(handle) {
@@ -531,7 +531,7 @@ export function createWindowState() {
             rest.forEach((sibling, index) => { windows.get(sibling).order = index; });
             return true;
         },
-        // WinWAM: SetWindowPos z-order for a top-level window: HWND_TOP (0), HWND_BOTTOM (1) or after another
+        // Win32Web: SetWindowPos z-order for a top-level window: HWND_TOP (0), HWND_BOTTOM (1) or after another
         // top-level window, in the tracked z-order (topmost first). True when the order changed.
         restackTopLevel(handle, insertAfter) {
             handle >>>= 0;
@@ -677,7 +677,7 @@ export function createWindowState() {
             setError(invalidIndex);
             return 0;
         },
-        // WinWAM: SetWindowLong(Ptr)W for the plain fields: GWL_ID (-12), GWLP_USERDATA (-21), the window's
+        // Win32Web: SetWindowLong(Ptr)W for the plain fields: GWL_ID (-12), GWLP_USERDATA (-21), the window's
         // extra bytes (0 and up), GWL_STYLE (-16) and GWL_EXSTYLE (-20). Each returns the previous value
         // (0 with ERROR_INVALID_INDEX for any other index or extra bytes out of range). A style change
         // sends WM_STYLECHANGING then WM_STYLECHANGED (wParam the index, lParam a STYLESTRUCT { old, new }),
@@ -940,7 +940,7 @@ const windowEdgeStyle = 0x00000100;
 const supportedFramedStyles = 0x00cf0000 | clipSiblingsStyle | 0x02000000 | disabledStyle;
 const supportedFramedExtendedStyles = windowEdgeStyle | 0x00010000 | 0x00040000; // WS_EX_CONTROLPARENT, WS_EX_APPWINDOW
 // Stage 494: what a child of a guest-registered class may carry. The low word is the class's own.
-// WinWAM: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
+// Win32Web: WS_VSCROLL and WS_HSCROLL (0x00300000) are accepted at creation; a class that does not need its
 // scroll bar clears the style in WM_NCCREATE (ListBox), and any child non-client calculation with one still
 // set is diagnosed (window-geometry.mjs), since scroll bars are not implemented.
 const supportedChildStyles = (childStyle | 0x10000000 | 0x08000000 | 0x04000000 | 0x02000000 | 0x00800000 | 0x00300000 | 0x00020000 | 0x00010000 | 0xffff) >>> 0;

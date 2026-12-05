@@ -32,7 +32,7 @@ function classifyManifest(bytes) {
 
 // filesystem: the launch's platform.win32FileSystem, whose mount (long-path-host.mjs) holds the
 // manifest files that the lpSource form names.
-// runtimeFiles(): when there is no such mount (WinWAM), the files the app's own runtime wrote, such as
+// runtimeFiles(): when there is no such mount (Win32Web), the files the app's own runtime wrote, such as
 // the manifest .NET 12 WinForms writes with System.IO before CreateActCtxW: { read(path) } returning
 // { bytes } or { error: <Win32 error> }. With neither, the lpSource form fails with ERROR_NOT_SUPPORTED.
 export function createActivationContexts(memory, findManifest, setSystemError, filesystem, runtimeFiles = () => undefined) {

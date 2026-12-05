@@ -82,7 +82,7 @@ namespace System.Threading
             return ThreadState.Unstarted | (_isBackground ? ThreadState.Background : (ThreadState)0);
         }
 
-        // WinWAM: the apartment the entry point declares. There is no COM here, but the only thread is the
+        // Win32Web: the apartment the entry point declares. There is no COM here, but the only thread is the
         // one that runs Main and pumps its messages, which is what [STAThread] promises; code that picks a
         // thread by apartment (Microsoft.Win32.SystemEvents creates its window on an STA caller and would
         // otherwise start a thread, which this runtime cannot) then behaves as on Windows. No attribute:

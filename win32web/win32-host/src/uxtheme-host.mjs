@@ -105,7 +105,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         return record;
     }
 
-    // WinWAM: BGTYPE borderfill (1), as tools/GdiThemes measures and verifies it against DrawThemeBackground:
+    // Win32Web: BGTYPE borderfill (1), as tools/GdiThemes measures and verifies it against DrawThemeBackground:
     // a one-pixel BORDERCOLOR edge inside the rectangle and FILLCOLOR inside (unless BORDERONLY); the left
     // and right edges only when the rectangle is at least 2 wide, the top and bottom only when at least 2
     // tall. A gradient or patterned fill (FILLTYPE), a non-rectangular border (BORDERTYPE), rounded corners
@@ -129,7 +129,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
         const record = recordOf(entry, theme, part, stateId);
         const p = record.properties;
         const where = "uxtheme!" + entry + ": " + theme.name + " part " + part + " state " + stateId;
-        // WinWAM: the recorder could not reproduce this part's drawing with the host's model (most are an
+        // Win32Web: the recorder could not reproduce this part's drawing with the host's model (most are an
         // image background with a glyph drawn over it, which is not modelled yet), so it is not drawn.
         if (record.modelMismatch) {
             // Recorded as uxtheme rendered it at the sizes the controls use (premultiplied, over transparency).
@@ -176,7 +176,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             sample = (x, y) => borderOnly && x >= margins[0] && x < width - margins[1] && y >= margins[2] && y < height - margins[3] ? null
                 : pixel(tileOffset(x, width, image.width, margins[0], margins[1]), tileOffset(y, height, subHeight, margins[2], margins[3]));
         } else throw Error("StandardWasm " + where + ": sizing type " + sizing + " is not implemented");
-        // WinWAM: an image glyph over the background (tools/GdiThemes records it and verifies this model):
+        // Win32Web: an image glyph over the background (tools/GdiThemes records it and verifies this model):
         // the glyph at its own size, one sub-image per state, centred in the rectangle less CONTENTMARGINS.
         // A glyph that does not fit, or one aligned other than centred, or at another DPI, is not recorded.
         if (record.glyph !== undefined) {
@@ -269,7 +269,7 @@ export function createUxThemeHost({ gdi, appThemed = true, dpi = 96, windows }) 
             const clip = (clipPointer >>> 0) !== 0 ? readRect(state, "uxtheme!DrawThemeBackground", clipPointer) : null;
             return drawBackground("DrawThemeBackground", theme, hdc, part, stateId, rect, clip);
         },
-        // WinWAM: GetThemePartSize as recorded (tools/GdiThemes partSize: TS_MIN 0, TS_TRUE 1, TS_DRAW 2,
+        // Win32Web: GetThemePartSize as recorded (tools/GdiThemes partSize: TS_MIN 0, TS_TRUE 1, TS_DRAW 2,
         // each with no bounding rectangle, at 96 DPI). A bounding rectangle or another DPI is not recorded.
         GetThemePartSize(state, handle, hdc, part, stateId, rectPointer, kind, sizePointer) {
             const theme = themes.get(handle >>> 0);

@@ -1,4 +1,4 @@
-// WinWAM: a window's own scroll bars (WS_VSCROLL, WS_HSCROLL): the standard bars in the non-client area of
+// Win32Web: a window's own scroll bars (WS_VSCROLL, WS_HSCROLL): the standard bars in the non-client area of
 // any window, as DefWindowProc provides them, and SetScrollInfo & co. for SB_HORZ (0) / SB_VERT (1).
 //
 // Documented behaviour (Microsoft's scroll bar reference; TO RECORD against a Windows oracle):

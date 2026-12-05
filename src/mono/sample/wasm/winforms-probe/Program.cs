@@ -1,4 +1,4 @@
-// WinWAM probe on the CoreCLR browser runtime (.NET 12, this fork).
+// Win32Web probe on the CoreCLR browser runtime (.NET 12, this fork).
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -26,7 +26,7 @@ static class Program
         }
     }
 
-    // Every WinForms app's Main is [STAThread]; WinWAM's runtime reports the main thread as an STA for it.
+    // Every WinForms app's Main is [STAThread]; Win32Web's runtime reports the main thread as an STA for it.
     [STAThread]
     static int Main()
     {
@@ -71,7 +71,7 @@ static class Program
         Step("Color/Rectangle (managed)", () => Rectangle.Inflate(new Rectangle(0, 0, 10, 10), 2, 2));
         // As the .NET WinForms templates' ApplicationConfiguration.Initialize does, when the page asks for
         // it (?highdpi=SystemAware): the app opts into DPI awareness before creating any window.
-        string highDpi = Environment.GetEnvironmentVariable("WINWAM_HIGHDPI");
+        string highDpi = Environment.GetEnvironmentVariable("WIN32WEB_HIGHDPI");
         if (!string.IsNullOrEmpty(highDpi))
             Step("Application.SetHighDpiMode(" + highDpi + ")", () => Application.SetHighDpiMode(Enum.Parse<HighDpiMode>(highDpi)));
         Step("Application.EnableVisualStyles", () => { Application.EnableVisualStyles(); return "done"; });
@@ -81,9 +81,9 @@ static class Program
         Application.ThreadException += (_, e) => Console.WriteLine("ThreadException: " + e.Exception);
         Form form = null;
         // ?control=<Name>: the control gallery (ControlGallery.cs) instead of the probe's own form.
-        string galleryControl = Environment.GetEnvironmentVariable("WINWAM_CONTROL");
+        string galleryControl = Environment.GetEnvironmentVariable("WIN32WEB_CONTROL");
         if (!string.IsNullOrEmpty(galleryControl)) return ControlGallery.Run(galleryControl, Step);
-        Step("new Form()", () => { form = new Form { Text = "Hello from WinWAM", ClientSize = new Size(360, 144) }; return form.Text; });
+        Step("new Form()", () => { form = new Form { Text = "Hello from Win32Web", ClientSize = new Size(360, 144) }; return form.Text; });
         Step("add Label and Button", () =>
         {
             var label = new Label { Text = "A real WinForms Label", Location = new Point(12, 12), AutoSize = true };
@@ -120,7 +120,7 @@ static class Program
         // The app's message loop, as every WinForms app runs it. GetMessageW suspends the app (JSPI)
         // while the queue is empty, so the page stays responsive; closing the form ends the loop.
         // ?run=0 instead pumps once (Application.DoEvents) and returns.
-        if (Environment.GetEnvironmentVariable("WINWAM_RUN") == "0")
+        if (Environment.GetEnvironmentVariable("WIN32WEB_RUN") == "0")
         {
             Step("Application.DoEvents (paint)", () => { Application.DoEvents(); return "done"; });
             return 0;

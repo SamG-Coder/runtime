@@ -1,4 +1,4 @@
-// Adapter: WinWAM's Win32 hosts (winwam/win32-host in this repo, published as ./win32-host/) behind the
+// Adapter: Win32Web's Win32 hosts (win32web/win32-host in this repo, published as ./win32-host/) behind the
 // generated C stubs' globalThis.win32Host.call(module, entry, args) on .NET's browser-wasm runtime.
 //
 // Two host shapes exist (inherited from StandardWasm, where these hosts started):
@@ -174,7 +174,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
     const windowDC = hwnd => { const hdc = win32.getDC(hwnd); return { hdc, release: () => win32.releaseDC(hwnd, hdc) }; };
     Object.assign(registry, createGdiplusHost({ gdi, iconImage: icons.iconImage, windowDC,
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
-    // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
+    // Win32Web: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
     // A window's own scroll bars (WS_VSCROLL/WS_HSCROLL), with the host helpers their painter needs.
     let barScratch = 0;
@@ -242,7 +242,7 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
     // runtime's table; FALSE from it stops the enumeration (the call still succeeds).
     let monitorRect = 0;
     registry['user32!EnumDisplayMonitors'] = (state, hdc, clip, callback, lParam) => {
-        if ((hdc >>> 0) !== 0) throw Error('WinWAM: EnumDisplayMonitors with an HDC is not implemented');
+        if ((hdc >>> 0) !== 0) throw Error('Win32Web: EnumDisplayMonitors with an HDC is not implemented');
         const procedure = callback >>> 0;
         if (!managed(procedure)) throw Error('win32 bridge: EnumDisplayMonitors callback 0x' + procedure.toString(16) + ' is not a function');
         const monitor = registry['user32!MonitorFromPoint'](state, 0, 0, 1);

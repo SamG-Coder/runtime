@@ -2,6 +2,6 @@
 #include <emscripten.h>
 #include <stdint.h>
 EM_JS(int32_t, h_dwmapi_dll_0, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("dwmapi.dll", "DwmGetWindowAttribute", [a0, a1, a2, a3]); });
-int32_t WinWAM_DWMAPI_DLL_DwmGetWindowAttribute(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_dwmapi_dll_0(a0, a1, a2, a3); }
+int32_t Win32Web_DWMAPI_DLL_DwmGetWindowAttribute(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_dwmapi_dll_0(a0, a1, a2, a3); }
 EM_JS(int32_t, h_dwmapi_dll_1, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("dwmapi.dll", "DwmSetWindowAttribute", [a0, a1, a2, a3]); });
-int32_t WinWAM_DWMAPI_DLL_DwmSetWindowAttribute(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_dwmapi_dll_1(a0, a1, a2, a3); }
+int32_t Win32Web_DWMAPI_DLL_DwmSetWindowAttribute(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_dwmapi_dll_1(a0, a1, a2, a3); }
