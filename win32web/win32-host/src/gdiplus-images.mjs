@@ -534,7 +534,6 @@ export function createGdiplusImages(context) {
         // draws nothing and answers Ok; a negative one mirrors the image (a named error below, as for the destination).
         if ([dw, dh, sw, sh].some(v => !Number.isFinite(v))) return InvalidParameter;
         if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return Ok;
-        if (sw < 0 || sh < 0) throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing (a negative source size) is not implemented");
         const m = deviceMatrix(graphics);
         if (!Raster.isAxisAligned(m))
             throw Error("StandardWasm gdiplus!" + entryName + ": drawing images under rotation or shear is not implemented");
@@ -542,8 +541,22 @@ export function createGdiplusImages(context) {
         const [x0, y0] = Raster.apply(m, dx, dy), [x1, y1] = Raster.apply(m, dx + dw, dy + dh);
         const shift = pixelShift(graphics);
         let left = Math.min(x0, x1) + shift, right = Math.max(x0, x1) + shift, top = Math.min(y0, y1) + shift, bottom = Math.max(y0, y1) + shift;
-        if (x1 < x0 || y1 < y0)
-            throw Error("StandardWasm gdiplus!" + entryName + ": mirrored image drawing is not implemented");
+        // A negative destination or source size mirrors the image. Recorded on Windows 11 (GdipDrawImageRectRect, Bilinear
+        // and NearestNeighbor): the draw is the one with both rectangles normalized (positive sizes), flipped within the
+        // destination's pixels: pixel x (of the covered columns first..last) shows what pixel first + last - x would
+        // (source x 3 width -3 into 3 pixels draws source columns 2, 1, 0; a source wholly outside the image draws
+        // nothing). Both flips cancel. Win32Web: the normalized draw takes this host's paths below.
+        const mirrorX = (x1 < x0) !== (sw < 0), mirrorY = (y1 < y0) !== (sh < 0);
+        if (sw < 0) { sx += sw; sw = -sw; }
+        if (sh < 0) { sy += sh; sh = -sh; }
+        const fixedEdge = v => Math.ceil(Math.floor(v * 16 + 0.5) / 16);   // fillMask's covered-pixel edges
+        const flipX = fixedEdge(left) + fixedEdge(right) - 1, flipY = fixedEdge(top) + fixedEdge(bottom) - 1;
+        const mirrored = shade => {
+            if (!mirrorX && !mirrorY) return shade;
+            const flipped = (x, y) => shade(mirrorX ? flipX - x : x, mirrorY ? flipY - y : y);
+            if (shade.packed) flipped.packed = true;
+            return flipped;
+        };
         const scaleX = sw / (right - left), scaleY = sh / (bottom - top);
         let identity = scaleX === 1 && scaleY === 1 && Number.isInteger(left) && Number.isInteger(top) && Number.isInteger(sx) && Number.isInteger(sy);
         // Win32Web (measured on Windows 11 x64 gdiplus.dll by tools/GdiPlusHalfOffset): with PixelOffsetMode Half, an
@@ -603,11 +616,11 @@ export function createGdiplusImages(context) {
             // HighQualityBicubic's, which is declared).
             const gamma = !!graphics.target?.gammaCompositing;
             if (gamma && mode === 7) context.approximate("gamma-corrected HighQualityBicubic images");
-            Raster.compositeMask(graphics.target, mask, (x, y) => {
+            Raster.compositeMask(graphics.target, mask, mirrored((x, y) => {
                 const p = drawn[(y - top) * width + (x - left)];
                 if (gamma) { const q = unpremultiplyArgb(p); return [q >>> 24, q >>> 16 & 0xff, q >>> 8 & 0xff, q & 0xff, true]; }
                 return [p >>> 24, p >>> 16 & 0xff, p >>> 8 & 0xff, p & 0xff, false];
-            }, clipTest(graphics), false);
+            }), clipTest(graphics), false);
             return Ok;
         }
         // As a source, 32bppRGB is opaque whatever its fourth byte holds.
@@ -667,7 +680,7 @@ export function createGdiplusImages(context) {
                 return out >>> 0;
             };
             packed.packed = true;
-            Raster.compositeMask(graphics.target, mask, packed, clipTest(graphics), false);
+            Raster.compositeMask(graphics.target, mask, mirrored(packed), clipTest(graphics), false);
             return Ok;
         }
         const shade = (x, y) => {
@@ -700,7 +713,7 @@ export function createGdiplusImages(context) {
             }
             return filtered.concat(false);
         };
-        Raster.compositeMask(graphics.target, mask, shade, clipTest(graphics), false);
+        Raster.compositeMask(graphics.target, mask, mirrored(shade), clipTest(graphics), false);
         return Ok;
     }
 
