@@ -795,6 +795,16 @@ export function createGdiHost({ backend = createCanvasBackend(), displayCapabili
         CreateRectRgn(state, left, top, right, bottom) {
             return mint(tagRegion, { kind: "region", region: Region.rectRegion(left, top, right, bottom) });
         },
+        // Win32Web: CreateRoundRectRgn. Recorded on Windows 11 (GetRegionData): with a zero corner width or height the
+        // region is the rectangle with ordered edges and its right and bottom edges one pixel in ((0,0,301,301) is
+        // [0,0,300,300], (10,20,0,0) is [0,0,9,19], (0,0,1,1) is empty). Rounded corners follow GDI's own ellipse
+        // rasterization (recorded samples do not pin it down yet): a named error.
+        CreateRoundRectRgn(state, left, top, right, bottom, ellipseWidth, ellipseHeight) {
+            if ((ellipseWidth | 0) !== 0 && (ellipseHeight | 0) !== 0)
+                throw Error("StandardWasm gdi32!CreateRoundRectRgn with rounded corners (" + ellipseWidth + " x " + ellipseHeight + ") is not implemented");
+            const [l, r] = [Math.min(left, right), Math.max(left, right)], [t, b] = [Math.min(top, bottom), Math.max(top, bottom)];
+            return gdi.CreateRectRgn(state, l, t, r - 1, b - 1);
+        },
         CreateRectRgnIndirect(state, pointer) {
             return gdi.CreateRectRgn(state, ...readInts(guest(state, "gdi32!CreateRectRgnIndirect", pointer, 16), 4));
         },
