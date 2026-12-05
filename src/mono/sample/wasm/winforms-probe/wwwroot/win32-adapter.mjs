@@ -97,7 +97,12 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
     };
     const slots = new Map();                 // host token -> table index
     const wasmType = t => /^(?:i|u|p)64$/.test(t) ? 0x7e : t === 'f32' ? 0x7d : t === 'f64' ? 0x7c : 0x7f;
-    function thunk(signature, call) {
+    // JavaScript frames between the app's wasm and the browser: a host call (call() below, a function-table
+    // thunk) is one while it runs, and app code it calls (a window procedure, a callback) runs above it.
+    // JSPI cannot suspend through them, so a wait (the swap barrier) is only taken at depth 0.
+    let hostDepth = 0;
+    function thunk(signature, hostCall) {
+        const call = (...args) => { hostDepth++; try { return hostCall(...args); } finally { hostDepth--; } };
         const m = /^[a-z]+:(\w+)\(([^)]*)\)$/.exec(signature);
         if (!m) throw Error('win32 bridge: unparsed signature ' + signature);
         const params = m[2] ? m[2].split(',').map(wasmType) : [];
@@ -390,7 +395,9 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
             throw Error(`win32Host: ${key} is not implemented`);
         }
         errors.system = 0;
-        const value = f(...args);
+        hostDepth++;
+        let value;
+        try { value = f(...args); } finally { hostDepth--; }
         // Only a suspending stub (callSuspending) can wait for a Promise; anywhere else it is a bug.
         if (value && typeof value.then === 'function')
             throw Error(`win32Host: ${module}!${entry} returned a Promise to a stub that cannot suspend`);
@@ -441,5 +448,10 @@ export function createWin32Bridge({ log, desktop, display: displayOptions, shell
         if (direct) return { target: direct };
         return { result: call(module, entry, args) };
     }
-    return { call, callSuspending, target, missing, windows, gdi, gl, glfw };
+    // native/win32-graphics.c: glfwSwapBuffers swaps, then waits for the browser's next animation frame when
+    // it may (no JavaScript frame under it): the presentation barrier that paces render loops which never
+    // wait for a message, as a vsync'd swap paces them on Windows.
+    const swapBuffers = window => { call('glfw3.dll', 'glfwSwapBuffers', [window]); return hostDepth === 0; };
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+    return { call, callSuspending, target, swapBuffers, nextFrame, missing, windows, gdi, gl, glfw };
 }

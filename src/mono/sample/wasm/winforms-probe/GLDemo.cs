@@ -4,6 +4,8 @@
 //
 // It draws, every timer tick:
 //   - a textured quad spinning in the middle (a texture uploaded once from managed memory);
+//   - the render loop (?loop=): timer (default), a WinForms Timer ticking as fast as it can, or idle, the
+//     classic game loop: Application.Idle renders frame after frame while PeekMessage finds no message;
 //   - N sprites around it (?sprites=N, default 2000), in one of two ways (?spritemode=):
 //       instanced (default): one instanced draw, per-sprite data uploaded once, animated on the GPU;
 //       cpu: a sprite batch as MonoGame's SpriteBatch does it, every vertex written by the CPU and the
@@ -12,6 +14,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -56,7 +59,16 @@ void main()
     fragColor = texture(uTexture, vUv) * vec4(vTint, 1.0);
 }";
 
-    public static Form Create(int sprites, bool cpuSprites)
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeMessage { public IntPtr Window; public uint Message; public IntPtr WParam, LParam; public uint Time; public int X, Y; }
+
+    [DllImport("USER32.dll", EntryPoint = "PeekMessageW", ExactSpelling = true)]
+    static extern int PeekMessage(out NativeMessage message, IntPtr window, uint first, uint last, uint remove);
+
+    // True while the thread's message queue is empty (PM_NOREMOVE).
+    static bool IsApplicationIdle() => PeekMessage(out _, IntPtr.Zero, 0, 0, 0) == 0;
+
+    public static Form Create(int sprites, bool cpuSprites, bool idleLoop = false)
     {
         var form = new Form { Text = "OpenTK GLControl on Win32Web", ClientSize = new Size(800, 560), StartPosition = FormStartPosition.CenterScreen };
         var glControl = new GLControl(new GLControlSettings
@@ -211,8 +223,8 @@ void main()
             {
                 double fps = framesInWindow / (now - fpsWindowStart);
                 double renderMs = 1000 * renderSeconds / framesInWindow;
-                status.Text = $"{fps:F1} fps, {renderMs:F2} ms/frame rendering (app-measured)  |  {sprites} sprites, {(cpuSprites ? "cpu sprite batch" : "instanced")}  |  {glControl.ClientSize.Width}x{glControl.ClientSize.Height}";
-                Console.WriteLine($"GLDemo fps={fps:F1} renderMs={renderMs:F2} sprites={sprites} mode={(cpuSprites ? "cpu" : "instanced")}");
+                status.Text = $"{fps:F1} fps, {renderMs:F2} ms/frame rendering (app-measured), {(idleLoop ? "idle loop" : "timer")}  |  {sprites} sprites, {(cpuSprites ? "cpu sprite batch" : "instanced")}  |  {glControl.ClientSize.Width}x{glControl.ClientSize.Height}";
+                Console.WriteLine($"GLDemo fps={fps:F1} renderMs={renderMs:F2} loop={(idleLoop ? "idle" : "timer")} sprites={sprites} mode={(cpuSprites ? "cpu" : "instanced")}");
                 framesInWindow = 0;
                 renderSeconds = 0;
                 fpsWindowStart = now;
@@ -223,10 +235,20 @@ void main()
         // The render loop: a timer as fast as the message loop allows, drawing one frame per tick. (Not
         // glControl.Invalidate(): GLControl is covered by its GLFW child window, and a WS_CLIPCHILDREN window's
         // update region leaves its visible children out, so it would get no WM_PAINT; as on Windows.)
-        var timer = new Timer { Interval = 1 };
-        timer.Tick += (_, _) => Render();
-        form.Shown += (_, _) => timer.Start();
-        form.FormClosed += (_, _) => timer.Stop();
+        if (idleLoop)
+        {
+            // The game loop: render while no message is waiting, then let the message loop handle what arrived.
+            bool shown = false;
+            form.Shown += (_, _) => shown = true;
+            Application.Idle += (_, _) => { while (shown && !form.IsDisposed && IsApplicationIdle()) Render(); };
+        }
+        else
+        {
+            var timer = new Timer { Interval = 1 };
+            timer.Tick += (_, _) => Render();
+            form.Shown += (_, _) => timer.Start();
+            form.FormClosed += (_, _) => timer.Stop();
+        }
         return form;
     }
 

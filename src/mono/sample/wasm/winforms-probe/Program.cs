@@ -92,7 +92,8 @@ static class Program
         {
             int.TryParse(Environment.GetEnvironmentVariable("WIN32WEB_SPRITES"), out int sprites);
             bool cpu = Environment.GetEnvironmentVariable("WIN32WEB_SPRITEMODE") == "cpu";
-            Step("OpenGL demo", () => { form = GLDemo.Create(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WIN32WEB_SPRITES")) ? 2000 : sprites, cpu); return form.Text; });
+            bool idle = Environment.GetEnvironmentVariable("WIN32WEB_LOOP") == "idle";
+            Step("OpenGL demo", () => { form = GLDemo.Create(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WIN32WEB_SPRITES")) ? 2000 : sprites, cpu, idle); return form.Text; });
             Step("OpenGL demo Show()", () => { form.Show(); return form.Visible; });
             Console.WriteLine("OPENGL DEMO READY");
             Application.Run(form);

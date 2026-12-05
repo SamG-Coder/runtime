@@ -66,6 +66,8 @@
     <!-- DispatchMessageW, SendMessageW and CallWindowProcW: they call the app's window procedures from
          wasm (StubGen leaves them out with its native option). -->
     <NativeFileReference Include="native\win32-direct-calls.c" ScanForPInvokes="false" />
+    <!-- glfwSwapBuffers with its presentation barrier (StubGen leaves it out with its native option). -->
+    <NativeFileReference Include="native\win32-graphics.c" ScanForPInvokes="false" />
     <!-- Not a P/Invoke module: the runtime pieces the JS host needs. -->
     <NativeFileReference Include="native\win32runtime.c" ScanForPInvokes="false" />
   </ItemGroup>
