@@ -62,7 +62,17 @@ static class Program
         Step("load System.Windows.Forms", () => typeof(Form).Assembly.FullName);
         Step("Color/Rectangle (managed)", () => Rectangle.Inflate(new Rectangle(0, 0, 10, 10), 2, 2));
         Step("Application.EnableVisualStyles", () => { Application.EnableVisualStyles(); return "done"; });
-        Step("new Form()", () => new Form { Text = "probe" }.Text);
+        Step("Application.SetCompatibleTextRenderingDefault", () => { Application.SetCompatibleTextRenderingDefault(false); return "done"; });
+        Form form = null;
+        Step("new Form()", () => { form = new Form { Text = "Hello from WinWAM", ClientSize = new Size(360, 144) }; return form.Text; });
+        Step("add Label and Button", () =>
+        {
+            form.Controls.Add(new Label { Text = "A real WinForms Label", Location = new Point(12, 12), AutoSize = true });
+            form.Controls.Add(new Button { Text = "OK", Location = new Point(12, 48) });
+            return form.Controls.Count;
+        });
+        Step("form.Handle (CreateWindowEx + WNDPROC)", () => $"0x{form.Handle:x}");
+        Step("form.Show()", () => { form.Show(); return form.Visible; });
         return 0;
     }
 }

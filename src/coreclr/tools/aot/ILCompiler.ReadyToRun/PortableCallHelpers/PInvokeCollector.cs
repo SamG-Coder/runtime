@@ -124,7 +124,7 @@ namespace ILCompiler.PortableCallHelpers
     /// Scans assemblies for the interop surface the wasm interpreter needs thunks for: P/Invokes,
     /// methods callable from native code, native function pointer signatures, and InternalCalls.
     /// </summary>
-    internal sealed class PInvokeCollector(InteropLogger log, string targetOS)
+    internal sealed class PInvokeCollector(InteropLogger log, string targetOS, Func<MethodDesc, bool> isStaticallyLinked = null)
     {
         private readonly Dictionary<TypeDesc, bool> _typeUnsupportedOnPlatform = [];
         private readonly Dictionary<EcmaAssembly, bool> _assemblyUnsupportedOnPlatform = [];
@@ -168,10 +168,12 @@ namespace ILCompiler.PortableCallHelpers
                 if (!method.IsPInvoke)
                     return;
 
-                if (IsUnsupportedOnPlatform(method))
+                PInvokeMetadata metadata = method.GetPInvokeMethodMetadata();
+                // Platform attributes describe where the managed API is meant to run. A module the app
+                // (or entry point) links statically is available here whatever they say, so its P/Invokes are kept.
+                if (IsUnsupportedOnPlatform(method) && isStaticallyLinked?.Invoke(method) != true)
                     return;
 
-                PInvokeMetadata metadata = method.GetPInvokeMethodMetadata();
                 bool wasmLinkage = method.HasCustomAttribute("System.Runtime.InteropServices", "WasmImportLinkageAttribute");
 
                 pinvokes.Add(new PInvokeInfo(metadata.Name, metadata.Module, method, wasmLinkage));

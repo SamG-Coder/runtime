@@ -20,9 +20,13 @@ namespace ILCompiler.PortableCallHelpers
     /// </summary>
     internal sealed class PInvokeTableGenerator(InteropLogger log)
     {
+        // The direct P/Invoke set of the table being emitted; supplies module!entry=symbol mappings.
+        private DirectPInvokeSet _linked;
+
         public void EmitPInvokeTable(TextWriter w, TargetDetails target, ModuleDesc systemModule, IEnumerable<string> pinvokeModules, List<PInvokeInfo> pinvokes, IEnumerable<string> pinvokeModuleLists = null)
         {
             var linked = new DirectPInvokeSet(target, pinvokeModules, pinvokeModuleLists ?? []);
+            _linked = linked;
 
             // Modules an unresolved P/Invoke has already been reported for, so each is logged once.
             // Only the logging is suppressed: a module a later P/Invoke does resolve - through
@@ -573,6 +577,10 @@ namespace ILCompiler.PortableCallHelpers
                 string namespaceName = TypeNames.GetNamespace(pinvoke.Method.OwningType);
                 return FixupSymbolName($"{namespaceName}#{pinvoke.Module}#{pinvoke.EntryPoint}");
             }
+
+            // A linked entry may name its own native symbol (module!entrypoint=symbol in a direct list).
+            if (_linked is not null && _linked.TryGetSymbol(pinvoke.Module, pinvoke.EntryPoint, out string symbol))
+                return FixupSymbolName(symbol);
 
             return FixupSymbolName(pinvoke.EntryPoint);
         }

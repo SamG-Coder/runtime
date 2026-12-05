@@ -13,7 +13,9 @@ namespace ILCompiler
     /// <summary>
     /// The P/Invokes to call directly, given as <c>--directpinvoke</c> entries and
     /// <c>--directpinvokelist</c> files. An entry names a whole module, or a single entry point as
-    /// <c>module!entrypoint</c>. Module <c>*</c> is always direct.
+    /// <c>module!entrypoint</c>. Module <c>*</c> is always direct. An entry point may name the native
+    /// symbol that implements it, <c>module!entrypoint=symbol</c>, when that symbol differs from the
+    /// entry point's name (for instance to avoid colliding with a same-named runtime symbol).
     /// </summary>
     public sealed class DirectPInvokeSet
     {
@@ -22,9 +24,13 @@ namespace ILCompiler
         // A null set means every entry point of the module is direct.
         private readonly Dictionary<string, HashSet<string>> _entries;
 
+        // "module!entrypoint" -> native symbol, for entries given as module!entrypoint=symbol.
+        private readonly Dictionary<string, string> _symbols;
+
         public DirectPInvokeSet(TargetDetails target, IEnumerable<string> directPInvokes, IEnumerable<string> directPInvokeLists)
         {
             _target = target;
+            _symbols = new Dictionary<string, string>(target.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             _entries = new Dictionary<string, HashSet<string>>(target.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             {
                 { "*", null },
@@ -60,7 +66,32 @@ namespace ILCompiler
             if (!_entries.TryGetValue(module, out HashSet<string> entryPoints))
                 _entries.Add(module, entryPoints = new HashSet<string>());
 
-            entryPoints?.Add(entry.Substring(separator + 1));
+            string entryPoint = entry.Substring(separator + 1);
+            int equals = entryPoint.IndexOf('=');
+            if (equals != -1)
+            {
+                string symbol = entryPoint.Substring(equals + 1).Trim();
+                entryPoint = entryPoint.Substring(0, equals).Trim();
+                if (symbol.Length != 0)
+                    _symbols[module + "!" + entryPoint] = symbol;
+            }
+
+            entryPoints?.Add(entryPoint);
+        }
+
+        /// <summary>
+        /// The native symbol given for a direct entry point as <c>module!entrypoint=symbol</c>, if any.
+        /// </summary>
+        public bool TryGetSymbol(string module, string entryPoint, out string symbol)
+        {
+            foreach (string variation in ModuleNameVariations(module))
+            {
+                if (_symbols.TryGetValue(variation + "!" + entryPoint, out symbol))
+                    return true;
+            }
+
+            symbol = null;
+            return false;
         }
 
         /// <summary>Whether every entry point of <paramref name="module"/> is direct.</summary>

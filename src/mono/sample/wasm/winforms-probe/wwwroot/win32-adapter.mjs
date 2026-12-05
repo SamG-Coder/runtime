@@ -1,0 +1,154 @@
+// Adapter: the StandardWasm Win32 hosts (served from /sw/ = a StandardWasm checkout) behind the
+// generated C stubs' globalThis.win32Host.call(module, entry, args) on .NET's browser-wasm runtime.
+//
+// Two host shapes exist in StandardWasm:
+//  - the native registry, keyed "<dll without .dll, lower case>!<Entry>", each f(state, ...args)
+//    (kernel32, user32 basics, gdi32, gdiplus, uxtheme, ole32...);
+//  - win32-host (window manager: classes, windows, messages, paint), camelCase f(...args).
+// Pointers are addresses in the .NET runtime's linear memory, which both hosts read through
+// `memory.buffer`. Managed callbacks (WNDPROCs) arrive as wasm table indices: the dynamic-library
+// host is extended to call those through the runtime's table.
+const base = '/sw/demos/stage-74-executable-entry/';
+const { createWindowState } = await import(base + 'window-state.mjs');
+const { createPlatformServices } = await import(base + 'platform-services.mjs');
+const { createUser32Registry } = await import(base + 'user32-host.mjs');
+const { createWindowClassQueries } = await import(base + 'window-class-queries.mjs');
+const { createGdiHost } = await import(base + 'gdi-host.mjs');
+const { createGdiPalettes } = await import(base + 'gdi-palettes.mjs');
+const { createUxThemeHost } = await import(base + 'uxtheme-host.mjs');
+const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
+const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
+const { windowsScalars, windowsClock, normalizeDll } = await import('/sw/scripts/native-imports.mjs');
+const { registerDesktopKernel32 } = await import(base + 'desktop-kernel32.mjs');
+const { registerDesktopSystemModules } = await import(base + 'desktop-system-modules.mjs');
+const { applyHostExtras } = await import('./win32-host-extras.mjs');
+const { addSystemMetrics, systemMetric } = await import(base + 'system-metrics.mjs');
+
+export function createWin32Bridge({ log } = {}) {
+    const rt = globalThis.win32Runtime;
+    if (!rt) throw Error('win32Runtime was not published (native/win32runtime.c)');
+    // The hosts read memory.buffer and reserve space with memory.grow(pages). Give them the runtime's
+    // memory with grow() backed by the runtime's allocator (page-aligned blocks), so emscripten's heap
+    // views and allocator stay consistent. grow() returns the first page index, as WebAssembly's does.
+    // It inherits WebAssembly.Memory.prototype (hosts check `instanceof WebAssembly.Memory`); its own
+    // buffer and grow shadow the prototype's, which only work on a real Memory.
+    const memory = Object.create(WebAssembly.Memory.prototype, {
+        buffer: { get: () => rt.memory.buffer },
+        grow: {
+            value: pages => {
+                const address = rt.allocPages(pages);
+                if (!address) throw new RangeError('win32 bridge: out of memory allocating ' + pages + ' pages');
+                return address / 65536;
+            },
+        },
+    });
+    const errors = { system: 0, pinvoke: 0, memory };
+    const windows = createWindowState();
+
+    // Managed callbacks: wasm table indices from the .NET runtime.
+    const libraries = createDynamicLibraryHost(errors);
+    const hostHasTarget = libraries.hasTarget, hostInvoke = libraries.invoke;
+    const managed = token => { const t = token >>> 0; return t !== 0 && t < rt.table.length && typeof rt.table.get(t) === 'function'; };
+    libraries.hasTarget = (token, signature) => hostHasTarget(token, signature) || managed(token);
+    libraries.invoke = (token, signature, ...args) => {
+        if (hostHasTarget(token, signature)) return hostInvoke(token, signature, ...args);
+        if (!managed(token)) throw Error('win32 bridge: call through unknown function pointer 0x' + (token >>> 0).toString(16));
+        return rt.table.get(token >>> 0)(...args);
+    };
+
+    // Host exports reached through GetProcAddress: StandardWasm returns a host token, but .NET calls
+    // a function pointer with call_indirect into its table. Remember each registered export's
+    // signature, and give a returned token a real table slot: a one-function wasm module that
+    // imports the host function with the export's exact wasm type and exports it again.
+    const exportSignatures = new Map();      // "library!Entry" (library lower case) -> signature
+    const hostRegisterLibrary = libraries.registerLibrary;
+    libraries.registerLibrary = (name, entries, ...rest) => {
+        for (const [entry, info] of entries) exportSignatures.set(name.toLowerCase() + '!' + entry, info.signature);
+        return hostRegisterLibrary(name, entries, ...rest);
+    };
+    const slots = new Map();                 // host token -> table index
+    const wasmType = t => /^(?:i|u|p)64$/.test(t) ? 0x7e : t === 'f32' ? 0x7d : t === 'f64' ? 0x7c : 0x7f;
+    function thunk(signature, call) {
+        const m = /^[a-z]+:(\w+)\(([^)]*)\)$/.exec(signature);
+        if (!m) throw Error('win32 bridge: unparsed signature ' + signature);
+        const params = m[2] ? m[2].split(',').map(wasmType) : [];
+        const results = m[1] === 'void' ? [] : [wasmType(m[1])];
+        const type = [0x60, params.length, ...params, results.length, ...results];
+        const section = (id, bytes) => [id, bytes.length, ...bytes];
+        const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+            ...section(1, [1, ...type]),
+            ...section(2, [1, 1, 0x65, 1, 0x66, 0, 0]),        // import "e"."f" : type 0
+            ...section(7, [1, 1, 0x66, 0, 0])]);                // export "f" = func 0
+        const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f: call } });
+        const index = rt.table.grow(1);
+        rt.table.set(index, instance.exports.f);
+        return index;
+    }
+    const decodeAnsi = address => { const heap = new Uint8Array(memory.buffer); let s = '', i = address >>> 0; while (heap[i]) s += String.fromCharCode(heap[i++]); return s; };
+
+    // As a StandardWasm desktop launch does: kernel32 resident, comctl32 and uxtheme loadable.
+    registerDesktopKernel32(libraries, 'C:\\StandardWasm\\Temp\\');
+    registerDesktopSystemModules(libraries);
+
+    const registry = { ...windowsScalars, ...windowsClock,
+        ...createPlatformServices({ windows }) };
+    Object.assign(registry, createUser32Registry(windows, {}));
+    Object.assign(registry, createWindowClassQueries(windows));
+    windows.useMemory(memory);
+    const gdi = createGdiHost({ extensions: [createGdiPalettes] });
+    Object.assign(registry, gdi.registry);
+    windows.useGdi(gdi);
+    Object.assign(registry, createUxThemeHost({ gdi, appThemed: true, dpi: 96, windows }).registry);
+    // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
+    applyHostExtras(registry, memory, { addSystemMetrics, systemMetric });
+
+    const win32 = createWin32Host(memory, 'C:\\StandardWasm\\App\\App.exe', [], windows, errors, libraries,
+        undefined, undefined, true, undefined, undefined, gdi);
+    win32.useNativeRegistry?.(registry);
+    // GetProcAddress: a host token becomes a table slot with the export's own signature.
+    const moduleNames = new Map();          // module handle -> library name, from GetModuleHandleW/LoadLibraryExW
+    const hostGetProcAddress = win32.getProcAddress;
+    win32.getProcAddress = (module, name, ...rest) => {
+        const token = hostGetProcAddress(module, name, ...rest);
+        if (!token) return token;
+        if (slots.has(token)) return slots.get(token);
+        const entry = (name >>> 0) < 0x10000 ? '#' + name : decodeAnsi(name);
+        const signature = [...exportSignatures].find(([key]) => key.endsWith('!' + entry))?.[1];
+        if (!signature) throw Error(`win32 bridge: no signature for GetProcAddress export ${entry}`);
+        const index = thunk(signature, (...args) => libraries.invoke(token, signature, ...args));
+        slots.set(token, index);
+        log?.(`GetProcAddress ${entry} -> table slot ${index} (${signature})`);
+        return index;
+    };
+
+    const camel = entry => entry[0].toLowerCase() + entry.slice(1);
+    const seen = new Map();
+    function resolve(module, entry) {
+        const key = normalizeDll(module) + '!' + entry;
+        let f = seen.get(key);
+        if (f !== undefined) return f;
+        const name = camel(entry);
+        if (win32ImportNames.has(name) && typeof win32[name] === 'function') f = (...args) => win32[name](...args);
+        else if (Object.hasOwn(registry, key)) f = (...args) => registry[key](errors, ...args);
+        else f = null;
+        seen.set(key, f);
+        return f;
+    }
+
+    const missing = new Map();
+    function call(module, entry, args) {
+        const f = resolve(module, entry);
+        if (!f) {
+            const key = normalizeDll(module) + '!' + entry;
+            missing.set(key, (missing.get(key) ?? 0) + 1);
+            log?.(`MISSING ${key}(${args.join(', ')})`);
+            throw Error(`win32Host: ${key} is not implemented`);
+        }
+        errors.system = 0;
+        const value = f(...args);
+        if (value && typeof value.then === 'function') throw Error(`win32Host: ${module}!${entry} wants to suspend (needs the threaded loop)`);
+        rt.setLastError(errors.system);
+        return typeof value === 'boolean' ? (value ? 1 : 0) : value ?? 0;
+    }
+    return { call, missing, windows, gdi };
+}

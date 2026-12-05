@@ -78,7 +78,12 @@ namespace ILCompiler.PortableCallHelpers
         {
             ConfigureCompilationGroup(context);
 
-            var collector = new PInvokeCollector(log, options.TargetOS);
+            // A module or entry point the app links statically (--directpinvoke/--directpinvokelist) has an implementation
+            // the app provided, so its P/Invokes are collected even where platform attributes say the
+            // calling code targets another OS (WinWAM: Windows-only assemblies with bridged Win32 modules).
+            var linked = new DirectPInvokeSet(context.Target, options.PInvokeModules, options.PInvokeModuleLists ?? []);
+            var collector = new PInvokeCollector(log, options.TargetOS,
+                method => linked.ContainsModule(method.GetPInvokeMethodMetadata().Module) || linked.TryGetDirectEntryPoint(method, out _));
             var internalCallCollector = new InternalCallSignatureCollector(log);
 
             List<PInvokeInfo> pinvokes = [];
