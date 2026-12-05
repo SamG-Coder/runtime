@@ -7,12 +7,17 @@ static unsafe class Program
 {
     [DllImport("user32.dll", SetLastError = true)] static extern int SystemParametersInfoW(uint action, uint param, void* pv, uint winIni);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll", SetLastError = true)] static extern int SetCursorPos(int x, int y);
+    [DllImport("user32.dll", SetLastError = true)] static extern int GetCursorPos(out long point);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
     [DllImport("user32.dll", SetLastError = true)] static extern int SystemParametersInfoForDpi(uint action, uint param, void* pv, uint winIni, uint dpi);
 
-    static int Main()
+    static int Main(string[] args)
     {
+        // --cursor: how Windows clamps the cursor to the screen. This moves the real cursor for a moment
+        // (SetCursorPos) and puts it back; no window is created.
+        if (args.Contains("--cursor")) return RecordCursor();
         var o = new Dictionary<string, object>();
         o["os"] = Environment.OSVersion.VersionString;
         o["dpiForSystem"] = GetDpiForSystem();
@@ -65,7 +70,20 @@ static unsafe class Program
         var single = new Dictionary<string, uint>();
         foreach (var (name, action) in new (string, uint)[] {
             ("SPI_GETCLIENTAREAANIMATION", 0x1042), ("SPI_GETKEYBOARDCUES", 0x100a), ("SPI_GETCARETWIDTH", 0x2006),
-            ("SPI_GETFOCUSBORDERWIDTH", 0x200e), ("SPI_GETFOCUSBORDERHEIGHT", 0x2010) })
+            ("SPI_GETFOCUSBORDERWIDTH", 0x200e), ("SPI_GETFOCUSBORDERHEIGHT", 0x2010),
+            ("SPI_GETSNAPTODEFBUTTON", 0x5f), ("SPI_GETKEYBOARDSPEED", 0x0a), ("SPI_GETKEYBOARDDELAY", 0x16),
+            ("SPI_GETFONTSMOOTHING", 0x4a), ("SPI_GETDRAGFULLWINDOWS", 0x26), ("SPI_GETMOUSEHOVERWIDTH", 0x62),
+            ("SPI_GETMOUSEHOVERHEIGHT", 0x64), ("SPI_GETMOUSEHOVERTIME", 0x66), ("SPI_GETWHEELSCROLLLINES", 0x68),
+            ("SPI_GETMENUSHOWDELAY", 0x6a), ("SPI_GETWHEELSCROLLCHARS", 0x6c), ("SPI_GETMENUANIMATION", 0x1002),
+            ("SPI_GETCOMBOBOXANIMATION", 0x1004), ("SPI_GETLISTBOXSMOOTHSCROLLING", 0x1006),
+            ("SPI_GETGRADIENTCAPTIONS", 0x1008), ("SPI_GETHOTTRACKING", 0x100e), ("SPI_GETMENUFADE", 0x1012),
+            ("SPI_GETSELECTIONFADE", 0x1014), ("SPI_GETTOOLTIPANIMATION", 0x1016), ("SPI_GETTOOLTIPFADE", 0x1018),
+            ("SPI_GETCURSORSHADOW", 0x101a), ("SPI_GETUIEFFECTS", 0x103e), ("SPI_GETDROPSHADOW", 0x1024),
+            ("SPI_GETFOREGROUNDLOCKTIMEOUT", 0x2000), ("SPI_GETCARETWIDTH_", 0x2006), ("SPI_GETFONTSMOOTHINGTYPE", 0x200a),
+            ("SPI_GETFONTSMOOTHINGCONTRAST", 0x200c), ("SPI_GETMENUDROPALIGNMENT", 0x1b), ("SPI_GETICONTITLEWRAP", 0x19),
+            ("SPI_GETBEEP", 0x01), ("SPI_GETBORDER", 0x05), ("SPI_GETSCREENSAVEACTIVE", 0x10), ("SPI_GETKEYBOARDPREF", 0x44),
+            ("SPI_GETSCREENREADER", 0x46), ("SPI_GETACTIVEWINDOWTRACKING", 0x1000), ("SPI_GETMOUSEVANISH", 0x1020),
+            ("SPI_GETCARETBROWSING", 0x104c), ("SPI_GETMOUSESPEED", 0x70), ("SPI_GETMOUSESONAR", 0x101c) })
         {
             uint v = 0;
             SystemParametersInfoW(action, 0, &v, 0);
@@ -75,6 +93,28 @@ static unsafe class Program
         o["singleValueParameters"] = single;
         o["systemMetrics"] = new Dictionary<string, int> { ["0"] = GetSystemMetrics(0), ["1"] = GetSystemMetrics(1), ["59"] = GetSystemMetrics(59), ["60"] = GetSystemMetrics(60), ["5"] = GetSystemMetrics(5), ["6"] = GetSystemMetrics(6), ["7"] = GetSystemMetrics(7), ["8"] = GetSystemMetrics(8), ["32"] = GetSystemMetrics(32), ["33"] = GetSystemMetrics(33), ["92"] = GetSystemMetrics(92), ["76"] = GetSystemMetrics(76), ["77"] = GetSystemMetrics(77), ["78"] = GetSystemMetrics(78), ["79"] = GetSystemMetrics(79) };
         Console.WriteLine(JsonSerializer.Serialize(o, new JsonSerializerOptions { WriteIndented = true }));
+        return 0;
+    }
+
+    static int RecordCursor()
+    {
+        static (int x, int y) Get() { GetCursorPos(out long p); return ((int)p, (int)(p >> 32)); }
+        var original = Get();
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        var results = new List<object>();
+        try
+        {
+            foreach (var (x, y) in new[] { (-500, -500), (-1, -1), (0, 0), (w - 1, h - 1), (w, h), (w + 500, h + 500), (-200, h + 300), (w / 2, -7) })
+            {
+                int ok = SetCursorPos(x, y);
+                var got = Get();
+                results.Add(new { set = new[] { x, y }, result = ok, get = new[] { got.x, got.y } });
+            }
+        }
+        finally { SetCursorPos(original.x, original.y); }
+        Console.WriteLine(JsonSerializer.Serialize(new { screen = new[] { w, h },
+            virtualScreen = new[] { GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79) }, cursor = results },
+            new JsonSerializerOptions { WriteIndented = false }));
         return 0;
     }
 

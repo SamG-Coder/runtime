@@ -34,14 +34,53 @@ const recordedNonClientMetrics = new Map([
     [288, "+AEAAAMAAAAzAAAAMwAAAG0AAABCAAAA3P///wAAAAAAAAAAAAAAAJABAAAAAAABAAAAAFMAZQBnAG8AZQAgAFUASQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABCAAAAQgAAANz///8AAAAAAAAAAAAAAACQAQAAAAAAAQAAAABTAGUAZwBvAGUAIABVAEkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOQAAADkAAADc////AAAAAAAAAAAAAAAAkAEAAAAAAAEAAAAAUwBlAGcAbwBlACAAVQBJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANz///8AAAAAAAAAAAAAAACQAQAAAAAAAQAAAABTAGUAZwBvAGUAIABVAEkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3P///wAAAAAAAAAAAAAAAJABAAAAAAABAAAAAFMAZQBnAG8AZQAgAFUASQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAA"],
 ].map(([dpi, base64]) => [dpi, Uint8Array.from(atob(base64), c => c.charCodeAt(0))]));
 
-// SystemParametersInfoW actions .NET 12 WinForms queries that return one 32-bit value through pvParam.
-// Recorded (they match the Windows 11 defaults).
+// SystemParametersInfoW actions that return one 32-bit value through pvParam, recorded on the reference
+// machine (tools/Win32Recorder, recorded.json): the user's settings there, e.g. ClearType font smoothing
+// (SPI_GETFONTSMOOTHINGTYPE 2) and 3 wheel lines. SPI_GETFOREGROUNDLOCKTIMEOUT is left out: its recorded
+// value (2398220824) is not a plausible timeout, so it stays a diagnostic until recorded again.
 const singleValueParameters = new Map([
-    [0x1042, 1], // SPI_GETCLIENTAREAANIMATION: animation effects on
-    [0x100a, 0], // SPI_GETKEYBOARDCUES: access-key underlines hidden until Alt
-    [0x2006, 1], // SPI_GETCARETWIDTH: 1 pixel
-    [0x200e, 1], // SPI_GETFOCUSBORDERWIDTH: 1 pixel
-    [0x2010, 1], // SPI_GETFOCUSBORDERHEIGHT: 1 pixel
+    [0x1042, 1], // SPI_GETCLIENTAREAANIMATION,
+    [0x100a, 0], // SPI_GETKEYBOARDCUES,
+    [0x2006, 1], // SPI_GETCARETWIDTH,
+    [0x200e, 1], // SPI_GETFOCUSBORDERWIDTH,
+    [0x2010, 1], // SPI_GETFOCUSBORDERHEIGHT,
+    [0x5f, 0], // SPI_GETSNAPTODEFBUTTON,
+    [0xa, 31], // SPI_GETKEYBOARDSPEED,
+    [0x16, 1], // SPI_GETKEYBOARDDELAY,
+    [0x4a, 1], // SPI_GETFONTSMOOTHING,
+    [0x26, 1], // SPI_GETDRAGFULLWINDOWS,
+    [0x62, 4], // SPI_GETMOUSEHOVERWIDTH,
+    [0x64, 4], // SPI_GETMOUSEHOVERHEIGHT,
+    [0x66, 400], // SPI_GETMOUSEHOVERTIME,
+    [0x68, 3], // SPI_GETWHEELSCROLLLINES,
+    [0x6a, 400], // SPI_GETMENUSHOWDELAY,
+    [0x6c, 3], // SPI_GETWHEELSCROLLCHARS,
+    [0x1002, 1], // SPI_GETMENUANIMATION,
+    [0x1004, 1], // SPI_GETCOMBOBOXANIMATION,
+    [0x1006, 1], // SPI_GETLISTBOXSMOOTHSCROLLING,
+    [0x1008, 1], // SPI_GETGRADIENTCAPTIONS,
+    [0x100e, 1], // SPI_GETHOTTRACKING,
+    [0x1012, 1], // SPI_GETMENUFADE,
+    [0x1014, 1], // SPI_GETSELECTIONFADE,
+    [0x1016, 1], // SPI_GETTOOLTIPANIMATION,
+    [0x1018, 1], // SPI_GETTOOLTIPFADE,
+    [0x101a, 0], // SPI_GETCURSORSHADOW,
+    [0x103e, 1], // SPI_GETUIEFFECTS,
+    [0x1024, 1], // SPI_GETDROPSHADOW,
+    [0x200a, 2], // SPI_GETFONTSMOOTHINGTYPE,
+    [0x200c, 1200], // SPI_GETFONTSMOOTHINGCONTRAST,
+    [0x1b, 0], // SPI_GETMENUDROPALIGNMENT,
+    [0x19, 1], // SPI_GETICONTITLEWRAP,
+    [0x1, 1], // SPI_GETBEEP,
+    [0x5, 1], // SPI_GETBORDER,
+    [0x10, 0], // SPI_GETSCREENSAVEACTIVE,
+    [0x44, 0], // SPI_GETKEYBOARDPREF,
+    [0x46, 0], // SPI_GETSCREENREADER,
+    [0x1000, 0], // SPI_GETACTIVEWINDOWTRACKING,
+    [0x1020, 1], // SPI_GETMOUSEVANISH,
+    [0x104c, 0], // SPI_GETCARETBROWSING,
+    [0x70, 10], // SPI_GETMOUSESPEED,
+    [0x101c, 0], // SPI_GETMOUSESONAR,
 ]);
 
 // display: win32-display.mjs's resolved display. windows: the window state, whose process DPI
@@ -73,11 +112,71 @@ export function applyHostExtras(registry, memory, { display, windows }) {
         index |= 0;
         if (screenMetrics.has(index)) return screenMetrics.get(index)();
         const dpi = metricsDpi();
-        if (dpi === 96) return getSystemMetrics(state, index);
+        // At 96 DPI the host's own table, and for an index it lacks, the recorded 96-DPI table
+        // (GetSystemMetricsForDpi, e.g. SM_CXMINIMIZED/SM_CYMINIMIZED 160 x 28).
+        if (dpi === 96 && !Object.hasOwn(metricsByDpi[96], index)) return getSystemMetrics(state, index);
+        if (dpi === 96) { try { return getSystemMetrics(state, index); } catch { return metricsByDpi[96][index]; } }
         const table = metricsByDpi[dpi];
         if (!table || !Object.hasOwn(table, index))
             throw Error(`WinWAM: user32!GetSystemMetrics(${index}) has no recorded value at ${dpi} DPI`);
         return table[index];
+    };
+
+    // Monitors: the display is one monitor at the origin, the whole virtual screen, and with no taskbar
+    // its work area is the whole monitor. MONITOR_DEFAULTTONULL (0) answers no monitor for a rectangle
+    // that misses the screen (a minimized window at -32000); MONITOR_DEFAULTTOPRIMARY (1) and
+    // MONITOR_DEFAULTTONEAREST (2) answer the monitor. Sizes are the process's view (DPI virtualization).
+    const primaryMonitor = 0x00010001;
+    const screenRect = () => [0, 0, screenSize(0), screenSize(1)];
+    const meets = ([l, t, r, b]) => { const [, , w, h] = screenRect(); return l < w && r > 0 && t < h && b > 0 && r > l && b > t; };
+    const monitorFor = (rect, flags) => (flags >>> 0) === 0 && !meets(rect) ? 0 : primaryMonitor;
+    registry["user32!MonitorFromWindow"] = (state, hwnd, flags) => {
+        const outer = windows.getWindowGeometry(hwnd >>> 0)?.outer;
+        if (!outer) { state.system = 1400; return (flags >>> 0) === 0 ? 0 : primaryMonitor; }
+        return monitorFor(outer, flags);
+    };
+    registry["user32!MonitorFromPoint"] = (_state, x, y, flags) => monitorFor([x | 0, y | 0, (x | 0) + 1, (y | 0) + 1], flags);
+    registry["user32!MonitorFromRect"] = (_state, pointer, flags) => {
+        const at = pointer >>> 0, view = new DataView(memory.buffer);
+        return monitorFor([0, 4, 8, 12].map(o => view.getInt32(at + o, true)), flags);
+    };
+    // MONITORINFO { cbSize; rcMonitor; rcWork; dwFlags } (40 bytes), MONITORINFOEXW adds szDevice[32] (104).
+    registry["user32!GetMonitorInfoW"] = (state, monitor, pointer) => {
+        const at = pointer >>> 0, view = new DataView(memory.buffer);
+        if ((monitor >>> 0) !== primaryMonitor || at === 0) { state.system = 87; return 0; }
+        const size = view.getUint32(at, true);
+        if (size !== 40 && size !== 104) { state.system = 87; return 0; }
+        [...screenRect(), ...screenRect(), 1].forEach((value, i) => view.setInt32(at + 4 + 4 * i, value, true)); // MONITORINFOF_PRIMARY
+        if (size === 104) {
+            const device = "\\\\.\\DISPLAY1"; // the device name \\.\DISPLAY1
+            for (let i = 0; i < 32; i++) view.setUint16(at + 40 + 2 * i, i < device.length ? device.charCodeAt(i) : 0, true);
+        }
+        return 1;
+    };
+
+    // CreateDCW for the display ("DISPLAY") or its monitor (\\.\DISPLAY1, from GetMonitorInfoW): a DC
+    // with the screen's device capabilities (GetDeviceCaps), deleted with DeleteDC. WinForms' Screen
+    // reads BITSPIXEL from it. Limitation: it is a memory DC, so drawing on it does not reach the
+    // screen as it would on Windows. Any other device (a printer) is not implemented.
+    registry["gdi32!CreateDCW"] = (state, driver, device, _output, _devmode) => {
+        const read = at => { if (!at) return ""; let text = "", view = new DataView(memory.buffer);
+            for (let i = at >>> 0; view.getUint16(i, true) !== 0; i += 2) text += String.fromCharCode(view.getUint16(i, true)); return text; };
+        const names = [read(driver), read(device)].map(name => name.toUpperCase());
+        if (!names.some(name => name === "DISPLAY" || name === "\\\\.\\DISPLAY1"))
+            throw Error(`WinWAM: gdi32!CreateDCW for ${JSON.stringify(names)} (not the display) is not implemented`);
+        return registry["gdi32!CreateCompatibleDC"](state, 0);
+    };
+
+    // IsChild(parent, window): whether window descends from parent through WS_CHILD windows only (an
+    // owned top-level window is not a child). FALSE for an invalid handle.
+    registry["user32!IsChild"] = (_state, parent, window) => {
+        parent >>>= 0;
+        let current = window >>> 0;
+        while (windows.hasWindow(current) && (windows.getWindowLong(current, -16, () => {}) & 0x40000000) !== 0) {
+            current = windows.getWindowAttributes(current).parent >>> 0;
+            if (current === parent) return windows.hasWindow(parent) ? 1 : 0;
+        }
+        return 0;
     };
 
     // DefWindowProc's window icons (WM_SETICON 0x80 / WM_GETICON 0x7f), for every window: three slots

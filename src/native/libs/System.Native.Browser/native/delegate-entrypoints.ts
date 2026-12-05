@@ -8,7 +8,7 @@
 // the function table so native code can call it through call_indirect like any C function pointer.
 // The function packs its arguments into 8-byte slots on the wasm stack and calls the managed
 // SystemJS_ExecuteDelegateEntrypoint (BrowserDelegateEntrypoints.CoreCLR.cs) with the delegate's GC
-// handle, then returns the result slot.
+// handle, then returns the result slot, all in wasm (see the thunk's comment below).
 //
 // signature: an ASCII string, the return kind then each parameter kind: v (void), i (i32), l (i64),
 // f (f32), d (f64). Returns the table index, or 0 when this host cannot create one.
@@ -38,54 +38,74 @@ export function SystemJS_CreateDelegateEntrypoint(delegateHandle: number, signat
     const returnKind = signature[0];
     const parameterKinds = signature.slice(1).split("");
 
-    const call = (...args: any[]): any => {
-        const stackPointer = _ems_.wasmExports.__stack_pointer;
-        const saved = stackPointer.value as number;
-        // One 8-byte slot per argument plus one for the result, 16-byte aligned like stackAlloc.
-        const bytes = (parameterKinds.length + 1) * 8;
-        const base = ((saved - bytes) & ~15) >>> 0;
-        stackPointer.value = base;
-        try {
-            const view = new DataView(_ems_.wasmMemory.buffer);
-            for (let i = 0; i < parameterKinds.length; i++) {
-                const slot = base + i * 8;
-                const value = args[i];
-                switch (parameterKinds[i]) {
-                    case "l": view.setBigInt64(slot, BigInt.asIntN(64, value), true); break;
-                    case "f": view.setBigInt64(slot, 0n, true); view.setFloat32(slot, value, true); break;
-                    case "d": view.setFloat64(slot, value, true); break;
-                    default: view.setBigInt64(slot, BigInt(value | 0), true); break; // i32, sign-extended
-                }
-            }
-            const result = base + parameterKinds.length * 8;
-            view.setBigInt64(result, 0n, true);
-            _ems_._SystemJS_ExecuteDelegateEntrypoint(delegateHandle, base, parameterKinds.length, result);
-            // Memory may have grown during the call: read through a fresh view.
-            const after = new DataView(_ems_.wasmMemory.buffer);
-            switch (returnKind) {
-                case "v": return undefined;
-                case "l": return after.getBigInt64(result, true);
-                case "f": return after.getFloat32(result, true);
-                case "d": return after.getFloat64(result, true);
-                default: return after.getInt32(result, true);
-            }
-        } finally {
-            stackPointer.value = saved;
+    const sleb = (value: number): number[] => {
+        const out: number[] = [];
+        value |= 0;
+        for (;;) {
+            const byte = value & 0x7f;
+            value >>= 7;
+            if ((value === 0 && (byte & 0x40) === 0) || (value === -1 && (byte & 0x40) !== 0)) { out.push(byte); return out; }
+            out.push(byte | 0x80);
         }
     };
 
-    // (module (type (func (param ...) (result ...))) (import "e" "f" (func (type 0))) (export "f" (func 0)))
+    // The thunk is pure wasm, with no JavaScript frame between native code and the managed delegate:
+    // JSPI cannot suspend through JavaScript frames, and a window procedure (a delegate) may run a nested
+    // message loop that suspends. It imports the runtime's linear memory, its __stack_pointer global and
+    // the exported SystemJS_ExecuteDelegateEntrypoint, and does what a C caller would:
+    //   saved = sp; base = (sp - 8 * (n + 1)) & ~15; sp = base
+    //   store each argument in its 8-byte slot (i32 sign-extended; f32 in a zeroed slot); zero the result
+    //   SystemJS_ExecuteDelegateEntrypoint(handle, base, n, base + 8n)
+    //   result = load(base + 8n); sp = saved; return result
+    const count = parameterKinds.length;
     const params = parameterKinds.map(kind => kindTypes[kind]);
     const results = returnKind === "v" ? [] : [kindTypes[returnKind]];
+    const saved = count, base = count + 1, result = count + 2;
+    const body: number[] = [];
+    body.push(0x23, 0x00, 0x22, ...leb(saved));                               // global.get sp; local.tee saved
+    body.push(0x41, ...sleb((count + 1) * 8), 0x6b, 0x41, ...sleb(-16), 0x71); // i32.const bytes; i32.sub; & ~15
+    body.push(0x22, ...leb(base), 0x24, 0x00);                                // local.tee base; global.set sp
+    for (let i = 0; i < count; i++) {
+        const offset = leb(i * 8);
+        switch (parameterKinds[i]) {
+            case "l": body.push(0x20, ...leb(base), 0x20, ...leb(i), 0x37, 0x03, ...offset); break;         // i64.store
+            case "d": body.push(0x20, ...leb(base), 0x20, ...leb(i), 0x39, 0x03, ...offset); break;         // f64.store
+            case "f": body.push(0x20, ...leb(base), 0x42, 0x00, 0x37, 0x03, ...offset,                     // zero the slot
+                0x20, ...leb(base), 0x20, ...leb(i), 0x38, 0x02, ...offset); break;                         // f32.store
+            default: body.push(0x20, ...leb(base), 0x20, ...leb(i), 0xac, 0x37, 0x03, ...offset); break;   // i64.extend_i32_s; i64.store
+        }
+    }
+    body.push(0x20, ...leb(base), 0x42, 0x00, 0x37, 0x03, ...leb(count * 8));   // the result slot starts zeroed
+    body.push(0x41, ...sleb(delegateHandle), 0x20, ...leb(base), 0x41, ...sleb(count),
+        0x20, ...leb(base), 0x41, ...sleb(count * 8), 0x6a, 0x10, 0x00);        // call ExecuteDelegateEntrypoint
+    const loads: { [kind: string]: number[] } = { i: [0x28, 0x02], l: [0x29, 0x03], f: [0x2a, 0x02], d: [0x2b, 0x03] };
+    if (returnKind !== "v") body.push(0x20, ...leb(base), ...loads[returnKind], ...leb(count * 8), 0x21, ...leb(result));
+    body.push(0x20, ...leb(saved), 0x24, 0x00);                               // restore sp
+    if (returnKind !== "v") body.push(0x20, ...leb(result));
+    body.push(0x0b);
+    const locals = returnKind === "v" ? [1, 2, 0x7f] : [2, 2, 0x7f, 1, kindTypes[returnKind]];
+    const functionBody = [...locals, ...body];
+
     const type = [0x60, ...leb(params.length), ...params, ...leb(results.length), ...results];
-    const section = (id: number, body: number[]): number[] => [id, ...leb(body.length), ...body];
+    const executeType = [0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 0];
+    const section = (id: number, content: number[]): number[] => [id, ...leb(content.length), ...content];
+    const name = (text: string): number[] => [...leb(text.length), ...Array.from(text, ch => ch.charCodeAt(0))];
     const bytes = new Uint8Array([
         0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-        ...section(1, [1, ...type]),
-        ...section(2, [1, 1, 0x65, 1, 0x66, 0x00, 0x00]),
-        ...section(7, [1, 1, 0x66, 0x00, 0x00]),
+        ...section(1, [2, ...type, ...executeType]),
+        ...section(2, [3,
+            ...name("e"), ...name("x"), 0x00, 0x01,          // func ExecuteDelegateEntrypoint : type 1
+            ...name("e"), ...name("m"), 0x02, 0x00, 0x00,    // memory, at least 0 pages
+            ...name("e"), ...name("s"), 0x03, 0x7f, 0x01]),  // global __stack_pointer : mut i32
+        ...section(3, [1, 0]),
+        ...section(7, [1, ...name("f"), 0x00, 0x01]),
+        ...section(10, [1, ...leb(functionBody.length), ...functionBody]),
     ]);
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f: call } });
+    // _ems_._SystemJS_ExecuteDelegateEntrypoint is the raw wasm export (emscripten binds and keeps an
+    // export only when library code names it this way); a wasm function import keeps the call in wasm.
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+        e: { x: _ems_._SystemJS_ExecuteDelegateEntrypoint, m: _ems_.wasmMemory, s: _ems_.wasmExports.__stack_pointer },
+    });
     const table = _ems_.wasmTable;
     const index = table.grow(1);
     table.set(index, instance.exports.f as Function);

@@ -102,3 +102,42 @@ Known limit: JSPI cannot suspend through JavaScript frames. A nested message loo
 window procedure (ShowDialog or MessageBox in a click handler, a modal menu) is reached through the
 host's DispatchMessageW (JS), so its wait fails with a SuspendError. Next step: dispatch window
 procedures from wasm so nested loops suspend too.
+
+## Window behaviour round (2026-12-05)
+
+- **Nested message loops** (ShowDialog, MessageBox from a click handler) suspend like the main loop:
+  - Delegate entry points are pure wasm. The thunk module imports the runtime's memory,
+    `__stack_pointer` and the `SystemJS_ExecuteDelegateEntrypoint` export, so no JavaScript frame sits
+    under a window procedure (JSPI cannot suspend through one).
+  - DispatchMessageW, SendMessageW and CallWindowProcW call the app's own window procedures from wasm
+    (`native/win32-direct-calls.c`; StubGen `--native`).
+  - The portable call-helper generator keeps [UnmanagedCallersOnly] callbacks and unmanaged calli
+    sites of any module whose P/Invokes the app links statically, even under `[SupportedOSPlatform]`.
+    WinForms' EnumThreadWindows callback needs this.
+  - The host enumerates thread windows and orders paint by its tracked z-order. Single-monitor APIs
+    (MonitorFrom*, GetMonitorInfoW), CreateDCW for the display, and IsChild are added. The theme
+    snapshot now has the STATUS class (the size grip), via `tools/GdiThemes`.
+- **Maximize, minimize and restore** (`win32-host/src/window-states.mjs`), with WM_SIZE reporting the
+  state:
+  - Minimized windows appear in a small taskbar under the desktop; a click posts SC_RESTORE.
+  - Dragging a maximized window's caption restores it under the cursor.
+  - Exact message order and activation are TO RECORD.
+- **Mouse:**
+  - The cursor is clamped to the screen per axis, as recorded on Windows (`recorded-cursor.json`).
+  - The desktop holds pointer capture from press to release and blocks the browser's selection and
+    drag gestures, so a resize released outside the page still ends.
+  - The empty desktop shows the arrow cursor.
+  - The size loop uses the app's display, not the browser's screen.
+- **Paint:**
+  - A resized window invalidates its children too (uncovered child areas were black).
+  - The page converts pixels a word at a time and flushes once per animation frame. In a 30-step
+    resize, the presenter went from 100 ms to 12 ms and backend reads from 40 ms to 11 ms. The rest is
+    the interpreter running WinForms' paint code, so AOT for the hot assemblies is the next speed-up.
+- **System parameters:** 42 single-value SystemParametersInfoW settings are recorded on the reference
+  machine.
+
+Still to do:
+- Caption-button hover and pressed looks from the theme. On Windows 11 DWM draws them from the
+  DWMWINDOW class, which keeps them as image streams; this needs recording before the frame can draw
+  them.
+- The browser-drawn frame's maximize glyph does not change to "restore" while maximized.

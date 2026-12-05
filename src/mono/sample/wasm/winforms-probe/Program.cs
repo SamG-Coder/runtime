@@ -93,8 +93,23 @@ static class Program
                 label.Text = $"Clicked {clicks} time{(clicks == 1 ? "" : "s")}";
                 Console.WriteLine("Button.Click " + clicks);
             };
+            // A modal dialog from a click handler: ShowDialog runs a nested message loop inside the
+            // button's window procedure, which must suspend while it waits (JSPI), like the main loop.
+            var dialogButton = new Button { Text = "Dialog...", Location = new Point(100, 48) };
+            dialogButton.Click += (_, _) =>
+            {
+                using var dialog = new Form { Text = "A modal dialog", ClientSize = new Size(240, 96), StartPosition = FormStartPosition.CenterParent };
+                var ok = new Button { Text = "OK", Location = new Point(12, 48), DialogResult = DialogResult.OK };
+                dialog.Controls.Add(ok);
+                dialog.AcceptButton = ok;
+                Console.WriteLine("ShowDialog: opening");
+                DialogResult result = dialog.ShowDialog(form);
+                Console.WriteLine("ShowDialog returned " + result);
+                label.Text = "Dialog closed: " + result;
+            };
             form.Controls.Add(label);
             form.Controls.Add(button);
+            form.Controls.Add(dialogButton);
             return form.Controls.Count;
         });
         Step("form.Handle (CreateWindowEx + WNDPROC)", () => $"0x{form.Handle:x}");

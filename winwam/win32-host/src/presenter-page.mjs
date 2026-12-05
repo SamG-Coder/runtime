@@ -49,17 +49,18 @@ export function createPresenterView(container, { ratio = () => globalThis.device
         if (!frame) return;
         const { canvas } = entry;
         if (canvas.width !== frame.width || canvas.height !== frame.height) { canvas.width = frame.width; canvas.height = frame.height; }
-        // 0x00RRGGBB little-endian words are bytes B, G, R, 0; ImageData wants R, G, B, A.
-        const source = new Uint8Array(frame.pixels);
-        const image = new ImageData(frame.width, frame.height);
-        const target = image.data;
-        for (let i = 0; i < source.length; i += 4) {
-            target[i] = source[i + 2];
-            target[i + 1] = source[i + 1];
-            target[i + 2] = source[i];
-            target[i + 3] = 255;
+        // 0x00RRGGBB little-endian words are bytes B, G, R, 0; ImageData wants R, G, B, A, which read as a
+        // little-endian word is 0xAABBGGRR. One word at a time (WinWAM: the byte loop was the largest
+        // cost of a live resize), reusing the ImageData while the size holds.
+        const source = new Uint32Array(frame.pixels, 0, frame.width * frame.height);
+        if (entry.image?.width !== frame.width || entry.image?.height !== frame.height)
+            entry.image = new ImageData(frame.width, frame.height);
+        const target = new Uint32Array(entry.image.data.buffer);
+        for (let i = 0; i < source.length; i++) {
+            const word = source[i];
+            target[i] = 0xff000000 | ((word & 0xff) << 16) | (word & 0xff00) | ((word >>> 16) & 0xff);
         }
-        canvas.getContext("2d").putImageData(image, 0, 0);
+        (entry.context ??= canvas.getContext("2d")).putImageData(entry.image, 0, 0);
     }
 
     function layout(entry, window, z) {

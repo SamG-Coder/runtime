@@ -21,6 +21,16 @@ globalThis.win32Host = {
         try { record.result = bridge.call(module, entry, args); } finally { traced(record); }
         return record.result;
     },
+    // The window-procedure entries (native/win32-direct-calls.c): a procedure to call from wasm, or a result.
+    target(module, entry, args) {
+        const record = { name: `${module}!${entry}`, args: args.map(a => (a >>> 0).toString(16)) };
+        calls.push(record);
+        const answer = bridge.target(module, entry, args);
+        record.result = answer.target ? 0 : answer.result;
+        if (answer.target) record.name += ' (direct)';
+        traced(record);
+        return answer;
+    },
     async callSuspending(module, entry, args) {
         const record = { name: `${module}!${entry}`, args: args.map(a => (a >>> 0).toString(16)) };
         calls.push(record);

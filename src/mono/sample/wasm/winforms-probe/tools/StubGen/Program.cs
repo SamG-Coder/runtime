@@ -19,7 +19,10 @@ using System.Text;
 // Entries named with --suspending=USER32!GetMessageW,... wait for the page (an empty message queue):
 // their stubs are JSPI suspending imports (EM_ASYNC_JS) calling win32Host.callSuspending, which may
 // return a Promise; the app must then link with -sJSPI and run Main through a promising export.
-// Usage: StubGen <outDir> [--suspending=MODULE!Entry,...] <assembly.dll>...
+// Entries named with --native=USER32!DispatchMessageW,... get no generated stub: hand-written C defines
+// their WinWAM_ symbols (the window-procedure calls that must run from wasm; see win32-direct-calls.c).
+// They stay in win32.pinvokes.txt.
+// Usage: StubGen <outDir> [--suspending=MODULE!Entry,...] [--native=MODULE!Entry,...] <assembly.dll>...
 static class Program
 {
     static readonly HashSet<string> Modules = new(StringComparer.OrdinalIgnoreCase);
@@ -40,11 +43,16 @@ static class Program
         const string suspendingOption = "--suspending=";
         var suspending = new HashSet<string>(args.Skip(1).Where(a => a.StartsWith(suspendingOption, StringComparison.Ordinal))
             .SelectMany(a => a.Substring(suspendingOption.Length).Split(',', StringSplitOptions.RemoveEmptyEntries)), StringComparer.OrdinalIgnoreCase);
+        const string nativeOption = "--native=";
+        var native = new HashSet<string>(args.Skip(1).Where(a => a.StartsWith(nativeOption, StringComparison.Ordinal))
+            .SelectMany(a => a.Substring(nativeOption.Length).Split(',', StringSplitOptions.RemoveEmptyEntries)), StringComparer.OrdinalIgnoreCase);
+        args = args.Where(a => !a.StartsWith(nativeOption, StringComparison.Ordinal)).ToArray();
         const string typesOption = "--types=";
         var typeOnly = args.Skip(1).Where(a => a.StartsWith(typesOption, StringComparison.Ordinal))
             .SelectMany(a => a.Substring(typesOption.Length).Split(';', StringSplitOptions.RemoveEmptyEntries)).ToList();
         args = args.Where(a => !a.StartsWith(suspendingOption, StringComparison.Ordinal) && !a.StartsWith(typesOption, StringComparison.Ordinal)).ToArray();
-        var unmatched = new HashSet<string>(suspending, StringComparer.OrdinalIgnoreCase);
+
+        var unmatched = new HashSet<string>(suspending.Concat(native), StringComparer.OrdinalIgnoreCase);
         var entries = new SortedDictionary<string, (string module, string entry, string ret, string[] ps)>(StringComparer.Ordinal);
         var skipped = new List<string>();
         var conflicts = new List<string>();
@@ -119,6 +127,12 @@ static class Program
                     ? $"...HEAP32.subarray(a{i} >>> 2, (a{i} >>> 2) + {p.Split(':')[2]})" : $"a{i}"));
                 string helper = $"h_{Ident(module)}_{n++}";
                 string name = Path.GetFileNameWithoutExtension(module) + "!" + e.entry;
+                if (native.Contains(name))
+                {
+                    unmatched.Remove(name);
+                    c.AppendLine($"// {e.entry}: hand-written ({Symbol(module, e.entry)}), see --native.");
+                    continue;
+                }
                 bool suspends = suspending.Contains(name);
                 if (suspends) unmatched.Remove(name);
                 string js = suspends

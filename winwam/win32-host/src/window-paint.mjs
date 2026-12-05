@@ -205,8 +205,14 @@ export function createWindowPaint(memory, windows, contexts, setError) {
             for (const child of clipping.visibleChildren(hwnd)) paintSynchronously(child);
     }
 
-    // Stage 442/445: a resized shown window is invalidated, with an erase request.
-    windows.setShownWindowInvalidator?.(hwnd => invalidateRect(hwnd, 0, 1));
+    // Stage 442/445: a resized shown window is invalidated, with an erase request, and so are its
+    // children (WinWAM): a child the old size cut off is uncovered when the window grows, and Windows
+    // repaints what it uncovers. Without this the uncovered part of a child kept the new surface's
+    // black pixels. The whole window and every child is a superset of what Windows exposes (0134).
+    windows.setShownWindowInvalidator?.(hwnd => {
+        invalidateRect(hwnd, 0, 1);
+        invalidateTree(hwnd, [clipping.outer(hwnd)], { erase: true, frame: false, allChildren: true });
+    });
 
     // Stage 520: window-show.mjs reports windows that appear or disappear on the screen, between
     // WM_WINDOWPOSCHANGING and WM_WINDOWPOSCHANGED.
@@ -388,11 +394,10 @@ export function createWindowPaint(memory, windows, contexts, setError) {
         for (const [handle, state] of states)
             if (needsPaint(handle, state) && (filter === 0 || handle === filter || windows.isWindowChild(filter, handle))) dirty.add(handle);
         if (dirty.size === 0) return 0;
-        // Windows delivers paint in z-order. The host's z-order among top-level windows is creation
-        // order, newest on top, until activation reorders windows.
+        // Windows delivers paint in z-order: the topmost top-level window with something to paint
+        // first, from the tracked z-order (creation puts a window on top, activation reorders).
         const tops = new Set([...dirty].map(topLevelOf));
-        if (tops.size > 1 && windows.getActiveWindow() !== 0)
-            throw new Error("StandardWasm: paint order among several dirty windows after activation requires z-order tracking.");
+        const top = windows.zOrder().find(handle => tops.has(handle)) ?? Math.max(...tops);
         // Within a window tree, a window comes before its children, and children top of the
         // z-order first (Stage 520).
         const visit = hwnd => {
@@ -403,7 +408,7 @@ export function createWindowPaint(memory, windows, contexts, setError) {
             }
             return 0;
         };
-        return visit(Math.max(...tops));
+        return visit(top);
     }
 
     // Stage 446: whether any live window has an update region, the queue's QS_PAINT wake bit.

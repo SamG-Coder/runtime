@@ -17,8 +17,7 @@ EM_JS(int32_t, h_USER32_dll_6, (int32_t a0), { return globalThis.win32Host.call(
 int32_t WinWAM_USER32_DLL_BlockInput(int32_t a0) { return h_USER32_dll_6(a0); }
 EM_JS(int32_t, h_USER32_dll_7, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("USER32.dll", "CallNextHookEx", [a0, a1, a2, a3]); });
 int32_t WinWAM_USER32_DLL_CallNextHookEx(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_USER32_dll_7(a0, a1, a2, a3); }
-EM_JS(int32_t, h_USER32_dll_8, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4), { return globalThis.win32Host.call("USER32.dll", "CallWindowProcW", [a0, a1, a2, a3, a4]); });
-int32_t WinWAM_USER32_DLL_CallWindowProcW(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4) { return h_USER32_dll_8(a0, a1, a2, a3, a4); }
+// CallWindowProcW: hand-written (WinWAM_USER32_DLL_CallWindowProcW), see --native.
 EM_JS(int32_t, h_USER32_dll_9, (int32_t a0, const int32_t* a1, int32_t a2), { return globalThis.win32Host.call("USER32.dll", "ChildWindowFromPointEx", [a0, ...HEAP32.subarray(a1 >>> 2, (a1 >>> 2) + 2), a2]); });
 int32_t WinWAM_USER32_DLL_ChildWindowFromPointEx(int32_t a0, const int32_t* a1, int32_t a2) { return h_USER32_dll_9(a0, a1, a2); }
 EM_JS(int32_t, h_USER32_dll_10, (int32_t a0, int32_t a1), { return globalThis.win32Host.call("USER32.dll", "ClientToScreen", [a0, a1]); });
@@ -59,8 +58,7 @@ EM_JS(int32_t, h_USER32_dll_27, (int32_t a0), { return globalThis.win32Host.call
 int32_t WinWAM_USER32_DLL_DestroyWindow(int32_t a0) { return h_USER32_dll_27(a0); }
 EM_JS(int32_t, h_USER32_dll_28, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "DispatchMessageA", [a0]); });
 int32_t WinWAM_USER32_DLL_DispatchMessageA(int32_t a0) { return h_USER32_dll_28(a0); }
-EM_JS(int32_t, h_USER32_dll_29, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "DispatchMessageW", [a0]); });
-int32_t WinWAM_USER32_DLL_DispatchMessageW(int32_t a0) { return h_USER32_dll_29(a0); }
+// DispatchMessageW: hand-written (WinWAM_USER32_DLL_DispatchMessageW), see --native.
 EM_JS(int32_t, h_USER32_dll_30, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("USER32.dll", "DrawEdge", [a0, a1, a2, a3]); });
 int32_t WinWAM_USER32_DLL_DrawEdge(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_USER32_dll_30(a0, a1, a2, a3); }
 EM_JS(int32_t, h_USER32_dll_31, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("USER32.dll", "DrawFrameControl", [a0, a1, a2, a3]); });
@@ -319,8 +317,7 @@ EM_JS(int32_t, h_USER32_dll_157, (int32_t a0, int32_t a1, int32_t a2, int32_t a3
 int32_t WinWAM_USER32_DLL_SendMessageCallbackW(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5) { return h_USER32_dll_157(a0, a1, a2, a3, a4, a5); }
 EM_JS(int32_t, h_USER32_dll_158, (int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6), { return globalThis.win32Host.call("USER32.dll", "SendMessageTimeoutW", [a0, a1, a2, a3, a4, a5, a6]); });
 int32_t WinWAM_USER32_DLL_SendMessageTimeoutW(int32_t a0, int32_t a1, int32_t a2, int32_t a3, int32_t a4, int32_t a5, int32_t a6) { return h_USER32_dll_158(a0, a1, a2, a3, a4, a5, a6); }
-EM_JS(int32_t, h_USER32_dll_159, (int32_t a0, int32_t a1, int32_t a2, int32_t a3), { return globalThis.win32Host.call("USER32.dll", "SendMessageW", [a0, a1, a2, a3]); });
-int32_t WinWAM_USER32_DLL_SendMessageW(int32_t a0, int32_t a1, int32_t a2, int32_t a3) { return h_USER32_dll_159(a0, a1, a2, a3); }
+// SendMessageW: hand-written (WinWAM_USER32_DLL_SendMessageW), see --native.
 EM_JS(int32_t, h_USER32_dll_160, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "SetActiveWindow", [a0]); });
 int32_t WinWAM_USER32_DLL_SetActiveWindow(int32_t a0) { return h_USER32_dll_160(a0); }
 EM_JS(int32_t, h_USER32_dll_161, (int32_t a0), { return globalThis.win32Host.call("USER32.dll", "SetCapture", [a0]); });

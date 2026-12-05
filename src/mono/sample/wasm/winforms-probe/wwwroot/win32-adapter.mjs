@@ -28,6 +28,8 @@ const { createWindowManagerAdapter } = await import(base + 'window-adapter.mjs')
 const { createPresenterView } = await import(base + 'presenter-page.mjs');
 const { attachMouseInput } = await import(base + 'mouse-input.mjs');
 const { attachKeyboardInput } = await import(base + 'keyboard-input.mjs');
+const { applyWindowStates } = await import(base + 'window-states.mjs');
+const { threadMessageQueue } = await import(base + 'window-messages.mjs');
 const { createDynamicLibraryHost } = await import(base + 'dynamic-library-host.mjs');
 const { createWin32Host, win32ImportNames } = await import(base + 'win32-host.mjs');
 const { windowsScalars, windowsClock, normalizeDll } = await import(base + 'native-imports.mjs');
@@ -138,12 +140,21 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         desktop.dataset.win32Display = `${display.width}x${display.height}@${display.dpi} ${display.style}`;
         const view = createPresenterView(desktop, { ratio: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1 });
         const presenter = createPresenterSource({ adapter: createWindowManagerAdapter(windows), post: message => view.handle(message) });
-        gdi.onWindowDCReleased(surface => { presenter.surfaceReleased(surface); presenter.flush(); });
+        // Released surfaces are sent once per animation frame, not on every ReleaseDC/EndPaint: one
+        // resize step paints the form and each control, and each paint used to send the whole window.
+        let flushPending = false;
+        gdi.onWindowDCReleased(surface => {
+            presenter.surfaceReleased(surface);
+            if (flushPending) return;
+            flushPending = true;
+            requestAnimationFrame(() => { flushPending = false; presenter.flush(); });
+        });
         // Input: the desktop's pointer, wheel and keyboard events become the app's raw input (StandardWasm's
         // mouse-input.mjs / keyboard-input.mjs), in the same coordinates the presenter draws in. The desktop
         // takes keyboard focus when clicked. Input the hosts cannot express yet is reported, not dropped.
         const reportInput = error => log?.('INPUT ' + (error?.message ?? error));
         desktop.tabIndex = 0;
+        desktop.style.outline = 'none'; // the windows show focus themselves
         desktop.addEventListener('pointerdown', () => desktop.focus());
         attachMouseInput(desktop, windows, { scale: () => isProcessDpiAware(windows) ? display.dpi / 96 : 1, onUnsupported: reportInput });
         attachKeyboardInput(desktop, windows, reportInput);
@@ -160,6 +171,27 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         extensions: [createGdiplusCodecs, createGdiplusFonts, createGdiplusText] }).registry);
     // WinWAM: entry points .NET 12 WinForms reaches that the StandardWasm hosts don't implement yet.
     applyHostExtras(registry, memory, { display, windows });
+    // Maximized and minimized windows (win32-host/src/window-states.mjs). A minimized window has no place
+    // on the screen, so the page lists it in a taskbar under the desktop; a click posts SC_RESTORE.
+    const taskbar = desktop ? document.createElement('div') : null;
+    if (taskbar) {
+        taskbar.style.cssText = 'display:flex;gap:4px;min-height:28px;padding:2px;background:#202020';
+        desktop.after(taskbar);
+    }
+    const states = applyWindowStates(registry, memory, windows, {
+        screenSize: screen.screenSize,
+        metric: index => registry['user32!GetSystemMetrics'](errors, index),
+        onChange: () => {
+            if (!taskbar) return;
+            taskbar.replaceChildren(...states.minimizedWindows().map(hwnd => {
+                const entry = document.createElement('button');
+                entry.textContent = windows.getWindowTitle(hwnd) || '(untitled)';
+                entry.dataset.win32Minimized = String(hwnd);
+                entry.addEventListener('click', () => threadMessageQueue(windows).post(hwnd, 0x0112, 0xf120, 0));
+                return entry;
+            }));
+        },
+    });
 
     // user32.dll's exports through GetProcAddress are the same functions its P/Invokes reach, as on
     // Windows: WinForms takes DefWindowProcW's address as every window's default procedure. (Without
@@ -173,6 +205,21 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
     win32.useNativeRegistry?.(registry);
     // Files the app wrote with System.IO live in the runtime's filesystem (CreateActCtxW reads one).
     win32.useRuntimeFiles({ read: path => rt.readFile(path) });
+    // GetDeviceCaps: the GDI host knows every DC (window DCs are GDI DCs too); the window-DC binding
+    // answers 0 for memory DCs and display DCs from CreateDCW.
+    win32.getDeviceCaps = (hdc, index) => registry['gdi32!GetDeviceCaps'](errors, hdc, index);
+
+    // EnumThreadWindows: the host binding takes StandardWasm's compiled callback (a table slot plus its
+    // compiled entry, decision 0098); here the WNDENUMPROC is a function in the runtime's table. Windows
+    // top to bottom; a callback returning FALSE stops the enumeration and the call returns FALSE.
+    win32.enumThreadWindows = (thread, callback, lParam) => {
+        const procedure = callback >>> 0;
+        if (!managed(procedure)) throw Error('win32 bridge: EnumThreadWindows callback 0x' + procedure.toString(16) + ' is not a function');
+        const next = windows.openThreadWindows(thread);
+        for (let window = next(); window !== 0; window = next())
+            if ((rt.table.get(procedure)(window, lParam) | 0) === 0) return 0;
+        return 1;
+    };
     // GetProcAddress: a host token becomes a table slot with the export's own signature.
     const moduleNames = new Map();          // module handle -> library name, from GetModuleHandleW/LoadLibraryExW
     const hostGetProcAddress = win32.getProcAddress;
@@ -233,5 +280,33 @@ export function createWin32Bridge({ log, desktop, display: displayOptions } = {}
         const value = await f(...args);
         return finish(value);
     }
-    return { call, callSuspending, missing, windows, gdi };
+    // native/win32-direct-calls.c: DispatchMessageW, SendMessageW and CallWindowProcW ask here first. A
+    // procedure that is the app's own (a function in the runtime's table, not a host procedure token)
+    // is returned for the stub to call from wasm, with no JavaScript frame under it, so a nested message
+    // loop inside it can suspend. Every other case runs in the host and its result is returned. The
+    // checks before a direct call are the host's own (an invalid HWND fails, HWND 0 answers 0, a
+    // WM_TIMER with a TIMERPROC is diagnosed), so both paths behave the same.
+    const view = () => new DataView(memory.buffer);
+    const appProcedure = token => {
+        const t = token >>> 0;
+        return managed(t) && !hostHasTarget(t, 'stdcall:i32(p32,u32,u32,i32)') ? t : 0;
+    };
+    const windowProcedure = hwnd => windows.hasWindow(hwnd >>> 0) ? appProcedure(windows.getWindowLong(hwnd >>> 0, -4, () => {})) : 0;
+    function target(module, entry, args) {
+        let direct = 0;
+        if (entry === 'DispatchMessageW') {
+            const at = args[0] >>> 0;
+            if (at !== 0 && at + 28 <= memory.buffer.byteLength) {
+                const hwnd = view().getUint32(at, true), message = view().getUint32(at + 4, true), lParam = view().getInt32(at + 12, true);
+                if (hwnd !== 0 && !(message === 0x113 && lParam !== 0)) direct = windowProcedure(hwnd);
+            }
+        } else if (entry === 'SendMessageW') {
+            if ((args[0] >>> 0) !== 0xffff) direct = windowProcedure(args[0]);
+        } else if (entry === 'CallWindowProcW') {
+            direct = appProcedure(args[0]);
+        } else throw Error(`win32Host.target: ${entry} is not a direct-call entry`);
+        if (direct) return { target: direct };
+        return { result: call(module, entry, args) };
+    }
+    return { call, callSuspending, target, missing, windows, gdi };
 }

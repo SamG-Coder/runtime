@@ -40,6 +40,9 @@
     <!-- Link exactly the generated entry points (every spelling of each module), not whole modules:
          Windows-only P/Invokes elsewhere in the framework stay unbound and fail at run time if called. -->
     <DirectPInvokeList Include="native\win32\win32.pinvokes.txt" />
+    <!-- DispatchMessageW, SendMessageW and CallWindowProcW: they call the app's window procedures from
+         wasm (StubGen leaves them out with its native option). -->
+    <NativeFileReference Include="native\win32-direct-calls.c" ScanForPInvokes="false" />
     <!-- Not a P/Invoke module: the runtime pieces the JS host needs. -->
     <NativeFileReference Include="native\win32runtime.c" ScanForPInvokes="false" />
   </ItemGroup>

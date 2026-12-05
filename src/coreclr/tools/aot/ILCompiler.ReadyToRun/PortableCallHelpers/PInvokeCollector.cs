@@ -128,6 +128,7 @@ namespace ILCompiler.PortableCallHelpers
     {
         private readonly Dictionary<TypeDesc, bool> _typeUnsupportedOnPlatform = [];
         private readonly Dictionary<EcmaAssembly, bool> _assemblyUnsupportedOnPlatform = [];
+        private readonly Dictionary<EcmaModule, bool> _moduleLinksNativeCode = [];
 
         public void CollectPInvokes(List<PInvokeInfo> pinvokes, List<PInvokeCallback> callbacks, Dictionary<string, MethodDesc> signatures, EcmaType type)
         {
@@ -212,7 +213,7 @@ namespace ILCompiler.PortableCallHelpers
                     continue;
                 }
 
-                if (IsUnsupportedOnPlatform(method))
+                if (IsUnsupportedOnPlatform(method) && !LinksNativeCode(method.Module))
                     return;
 
                 // A signature over the enclosing generic parameters has no single native shape.
@@ -268,10 +269,33 @@ namespace ILCompiler.PortableCallHelpers
             if (!method.IsUnmanagedCallersOnly)
                 return false;
 
-            if (IsUnsupportedOnPlatform(method))
+            if (IsUnsupportedOnPlatform(method) && !LinksNativeCode(method.Module))
                 return false;
 
             return true;
+        }
+
+        // Whether the app links any of this module's P/Invokes statically. Such a module's native code is
+        // present whatever its platform attributes say, so the native code may call back into it: its
+        // [UnmanagedCallersOnly] callbacks and unmanaged calli sites need their thunks too (WinForms is
+        // [SupportedOSPlatform("windows")], and EnumThreadWindows calls back into it).
+        private bool LinksNativeCode(EcmaModule module)
+        {
+            if (isStaticallyLinked is null)
+                return false;
+            if (_moduleLinksNativeCode.TryGetValue(module, out bool cached))
+                return cached;
+
+            bool links = false;
+            foreach (MethodDefinitionHandle handle in module.MetadataReader.MethodDefinitions)
+            {
+                if (module.GetMethod(handle) is EcmaMethod candidate && candidate.IsPInvoke && isStaticallyLinked(candidate))
+                {
+                    links = true;
+                    break;
+                }
+            }
+            return _moduleLinksNativeCode[module] = links;
         }
 
         private bool IsUnsupportedOnPlatform(EcmaMethod method)

@@ -1,4 +1,4 @@
-import { attachCursor, defaultSetCursor } from "./window-cursor.mjs";
+import { attachCursor, cursorState, defaultSetCursor, systemCursorHandle } from "./window-cursor.mjs";
 import { closeEnabled } from "./system-menu.mjs";
 import { createWindowFrame } from "./window-frame.mjs";
 import { doubleClickTime, systemMetric, systemParameter } from "./system-metrics.mjs";
@@ -201,7 +201,12 @@ function createMouseState(windows) {
         const captured = getCapture();
         const found = captured ? { target: captured, hit: client } : hitTest(x, y);
         if (entry.kind !== "wheel") moveOver(found?.target ?? 0, found?.hit ?? nowhere, entry.pt);
-        if (!found) return false;
+        if (!found) {
+            // Over no window the pointer is over the desktop window, whose class cursor is the arrow
+            // (IDC_ARROW, 32512): Windows shows it there whatever the last window set.
+            if (entry.kind === "move") cursorState(windows).set(systemCursorHandle(32512));
+            return false;
+        }
         const { target, hit } = found;
         entry.hwnd = target;
         entry.hit = hit;
@@ -315,9 +320,12 @@ function createMouseState(windows) {
         if (size) {
             // The track limits as Windows proposes them (SM_CXMINTRACK, the virtual screen), then
             // whatever the window procedure sets.
-            const width = globalThis.screen?.width || 1024, height = globalThis.screen?.height || 768;
+            // WinWAM: the screen is the launch's display (GetDeviceCaps HORZRES/VERTRES), not the browser's;
+            // the maximum track size is that screen plus 20 (recorded SM_CXMAXTRACK at 96 DPI).
+            const caps = windows.displayCapabilities?.();
+            const width = caps?.[8] ?? (globalThis.screen?.width || 1024), height = caps?.[10] ?? (globalThis.screen?.height || 768);
             const buffer = scratch();
-            writeWords(buffer, [0, 0, width, height, 0, 0, systemMetric(34), systemMetric(35), width + 16, height + 16]);
+            writeWords(buffer, [0, 0, width, height, 0, 0, systemMetric(34), systemMetric(35), width + 20, height + 20]);
             send(hwnd, getMinMaxInfo, 0, buffer.at);
             if (!live(hwnd)) return;
             const view = new DataView(buffer.memory.buffer);
@@ -326,7 +334,9 @@ function createMouseState(windows) {
         }
         setCapture({ system: 0 }, hwnd);
         loop = { mode: size ? "size" : "move", hwnd, edge: command & 0xf, start: queue.cursorPosition(),
-            startOuter: geometry(hwnd).outer, minTrack, maxTrack };
+            startOuter: geometry(hwnd).outer, minTrack, maxTrack,
+            // A maximized window restores when the drag passes SM_CXDRAG/SM_CYDRAG, then keeps moving.
+            restoreOnDrag: !size && (style(hwnd) & 0x01000000) !== 0 };
     }
 
     // WM_NCLBUTTONDOWN on a caption box.
@@ -351,6 +361,24 @@ function createMouseState(windows) {
         const { hwnd, start, startOuter, edge } = loop;
         const dx = x - start[0], dy = y - start[1];
         const buffer = scratch();
+        if (loop.mode === "move" && loop.restoreOnDrag) {
+            if (Math.abs(dx) <= systemMetric(68) && Math.abs(dy) <= systemMetric(69)) return;
+            // Restore (WM_SYSCOMMAND SC_RESTORE, as Windows' move loop does), then place the restored
+            // window so the cursor keeps its place across the caption proportionally, and its height
+            // above the caption, and carry on moving from here.
+            loop.restoreOnDrag = false;
+            const [left, top, right] = startOuter;
+            send(hwnd, sysCommandMessage, 0xf120, pack(x, y));
+            if (!live(hwnd) || (style(hwnd) & 0x01000000) !== 0) return;
+            const [l, t, r, b] = geometry(hwnd).outer;
+            const width = r - l, height = b - t;
+            const newLeft = Math.round(x - (start[0] - left) * width / Math.max(1, right - left));
+            const newTop = y - (start[1] - top);
+            setPosition(hwnd, newLeft, newTop, 0, 0, 0x1 | 0x4 | 0x10);
+            loop.start = [x, y];
+            loop.startOuter = [newLeft, newTop, newLeft + width, newTop + height];
+            return;
+        }
         if (loop.mode === "move") {
             writeWords(buffer, [startOuter[0] + dx, startOuter[1] + dy, startOuter[2] + dx, startOuter[3] + dy]);
             send(hwnd, moving, 0, buffer.at);
@@ -700,8 +728,18 @@ export function createMouseInput(windows) {
         browserButtonBits.forEach((bit, index) => { if ((event.buttons & bit) !== 0) value |= buttons[index][0]; });
         return value;
     }
+    // The cursor stays on the screen, as on Windows: each axis is clamped to [0, size - 1] on its own
+    // (recorded: SetCursorPos(-500, -500) reads back (0, 0), (w + 500, h + 500) reads back (w - 1, h - 1),
+    // (-200, h + 300) reads back (0, h - 1); WinWAM tools/Win32Recorder/recorded-cursor.json). So a drag
+    // past the edge of the page, while the guest holds capture, reports the edge pixel. The screen is
+    // GetDeviceCaps HORZRES/VERTRES of the display the launch supplies; without one (no screen size),
+    // coordinates pass unchanged.
+    function onScreen(value, axis) {
+        const size = windows.displayCapabilities?.()?.[axis === 0 ? 8 : 10];
+        return Number.isInteger(size) && size > 0 ? Math.min(Math.max(value, 0), size - 1) : value;
+    }
     function post(kind, event, extra = {}) {
-        const x = Math.floor(event.x), y = Math.floor(event.y);
+        const x = onScreen(Math.floor(event.x), 0), y = onScreen(Math.floor(event.y), 1);
         queue.setCursorPosition(x, y);
         const time = Math.floor(event.timeStamp ?? performance.now());
         queue.postMouseInput({ kind, pt: [x, y], time: time >>> 0, keys: keysOf(event),
@@ -757,10 +795,17 @@ export function attachMouseInput(element, windows, { origin = [0, 0], scale = ()
                 button: event.button, buttons: event.buttons, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey,
                 timeStamp: event.timeStamp, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode });
             if (event.type === "wheel") event.preventDefault();
+            // The element holds the browser's pointer capture while the guest holds capture, and from a
+            // button press to its release (WinWAM): Windows' move and size loops track the mouse until the
+            // button comes up, even off the window, and so must the page (the coordinates are clamped to
+            // the screen). Without it a release outside the page was lost and the loop's cursor stayed.
             if (event.pointerId !== undefined && event.type !== "pointerleave") {
-                if (mouse.getCapture() !== 0) element.setPointerCapture(event.pointerId);
+                const held = mouse.getCapture() !== 0 || (event.type !== "pointerup" && event.buttons !== 0);
+                if (held) element.setPointerCapture(event.pointerId);
                 else if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId);
             }
+            // The browser's own gestures (text selection, image drag) never start on the desktop.
+            if (event.type === "pointerdown") event.preventDefault();
         } catch (error) {
             onUnsupported(error);
         }
@@ -770,6 +815,10 @@ export function attachMouseInput(element, windows, { origin = [0, 0], scale = ()
     for (const type of types) element.addEventListener(type, listener);
     element.addEventListener("wheel", listener, { passive: false });
     element.addEventListener("contextmenu", suppress);
+    element.addEventListener("selectstart", suppress);
+    element.addEventListener("dragstart", suppress);
+    element.style.userSelect = "none";
+    element.style.touchAction = "none";
     const detachCursor = attachCursor(element, windows, onUnsupported);
     return () => {
         for (const type of types) element.removeEventListener(type, listener);

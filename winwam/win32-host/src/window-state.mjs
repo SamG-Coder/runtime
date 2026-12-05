@@ -562,18 +562,16 @@ export function createWindowState() {
             return geometry && { outer: geometry.outer.slice(), client: geometry.client.slice() };
         },
         openThreadWindows(thread) {
+            // The thread's top-level windows top to bottom, as Windows enumerates them: the tracked
+            // z-order (creation puts a window on top, activation reorders), hidden windows included.
+            // Popped from the end, so the list is kept bottom first.
             const candidates = [];
-            let visibleCount = 0;
             if ((thread >>> 0) === owner.threadId) {
-                for (const [handle, window] of windows) {
-                    if (handle === messageRoot || window.attributes.messageOnly || (window.style & childStyle) !== 0) continue;
-                    if ((window.style & visibleStyle) !== 0) visibleCount++;
-                    candidates.push(handle);
+                for (const handle of zOrder) {
+                    const window = windows.get(handle);
+                    if (!window || handle === messageRoot || window.attributes.messageOnly || (window.style & childStyle) !== 0) continue;
+                    candidates.unshift(handle);
                 }
-                // Creation order describes the supported initial z-order for
-                // same-visibility siblings. Activation and mixed styles may reorder it.
-                if (candidates.length > 1 && (reorderedWindows || visibleCount !== 0 && visibleCount !== candidates.length))
-                    throw new Error("StandardWasm: EnumThreadWindows requires z-order tracking for mixed or activated windows.");
             }
             return () => {
                 while (candidates.length !== 0) {

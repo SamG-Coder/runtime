@@ -233,7 +233,9 @@ export function createWindowGeometry(windows) {
         const client = relative(geometry.client, origin(hwnd));
         if ((flags & noClientMove) === 0) windows.dispatchWindowMessage(hwnd, moveMessage, 0, packPair(client[0], client[1]));
         if ((flags & noClientSize) === 0 && windows.hasWindow(hwnd))
-            windows.dispatchWindowMessage(hwnd, sizeMessage, 0, packPair(client[2] - client[0], client[3] - client[1]));
+            // WM_SIZE's type is the window's state: SIZE_MINIMIZED (1), SIZE_MAXIMIZED (2) or SIZE_RESTORED (0).
+            windows.dispatchWindowMessage(hwnd, sizeMessage, (style(hwnd) & 0x20000000) !== 0 ? 1 : (style(hwnd) & 0x01000000) !== 0 ? 2 : 0,
+                packPair(client[2] - client[0], client[3] - client[1]));
     }
 
     const entries = {
