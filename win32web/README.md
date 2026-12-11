@@ -4,6 +4,10 @@ Win32Web runs unchanged .NET WinForms applications in the browser on this fork's
 runtime, with the Win32 surface (user32, gdi32, GDI+, uxtheme, kernel32...) provided by JavaScript hosts.
 The probe app is `src/mono/sample/wasm/winforms-probe`; the plan and results are in D:\WinWAM\README.md.
 
+**Live demo: <https://samg-coder.github.io/runtime/>** (Edge or Chrome 137+). The workflow
+`.github/workflows/win32web-demo-pages.yml` rebuilds and republishes it from `Win32Web/main` when the runtime,
+the hosts or the probe change (or on demand from the Actions tab); `version.txt` on the site names the commit.
+
 ## win32-host/
 
 The Win32 hosts, as JavaScript modules in `win32-host/src/`. The probe publishes them as
