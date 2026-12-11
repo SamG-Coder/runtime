@@ -100,9 +100,11 @@ export function createGlfwHost({ memory, gl, call, windows, elementOf, tableFunc
         if (state) switch (message) {
             case WM_ERASEBKGND: return 1; // the context covers the client area
             case WM_PAINT:
-                call('user32!ValidateRect', hwnd, 0);
+                // As GLFW's own window procedure: report the damage, then DefWindowProcW paints (BeginPaint /
+                // EndPaint), which empties the whole update region, frame included. ValidateRect alone would
+                // leave a pending frame repaint (a SetParent repaint) and WM_PAINT would come back forever.
                 if (state.callbacks.refresh) callFunction(state.callbacks.refresh, state.pointer);
-                return 0;
+                break;
             case WM_SIZE: {
                 const width = lParam & 0xffff, height = (lParam >>> 16) & 0xffff;
                 layout(state);
